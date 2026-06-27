@@ -9,6 +9,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from game_engine import Camp, GameEngine, GamePhase, PERSONALITIES, Player, Role
+from app.core.runtime import get_game_manager
 
 
 APP_PATH = ROOT / "app.py"
@@ -20,8 +21,9 @@ SPEC.loader.exec_module(APPFILE)
 
 
 def load_config():
-    APPFILE.game_manager.load_config()
-    return APPFILE.game_manager.config
+    game_manager = get_game_manager()
+    game_manager.load_config()
+    return game_manager.config
 
 
 def make_engine(game_id: str) -> GameEngine:
@@ -360,6 +362,215 @@ class ExtensionRoleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(engine.players[1].scapegoat_allow_voters, [2, 3])
         self.assertTrue(any("替罪羊替死出局" in log["content"] for log in engine.logs))
         self.assertTrue(any(log["type"] == "scapegoat_choice" for log in engine.logs))
+
+
+    async def test_wolf_king_vote_out_can_shoot_target(self):
+        engine = make_engine("test-wolf-king-vote")
+        engine.players = {
+            1: Player(seat=1, role=Role.WOLF_KING, camp=Camp.WOLF, is_human=True),
+            2: Player(seat=2, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+            3: Player(seat=3, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+            4: Player(seat=4, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+        }
+
+        async def fake_wait_for_human(seat, action_type, options, timeout=120):
+            if action_type == "wolf_king":
+                return {"target": 3}
+            return None
+
+        engine.wait_for_human = fake_wait_for_human  # type: ignore[method-assign]
+
+        eliminated = await engine.eliminate_player(1, "vote", allow_hunter=False)
+
+        self.assertIn(1, eliminated)
+        self.assertFalse(engine.players[1].alive)
+        self.assertFalse(engine.players[3].alive)
+        self.assertTrue(any(log["type"] == "wolf_king" and (log.get("meta") or {}).get("target") == 3 for log in engine.logs))
+
+    async def test_wolf_king_does_not_shoot_when_last_wolf(self):
+        engine = make_engine("test-wolf-king-last-wolf")
+        engine.players = {
+            1: Player(seat=1, role=Role.WOLF_KING, camp=Camp.WOLF, is_human=True),
+            2: Player(seat=2, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+            3: Player(seat=3, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+        }
+
+        call_marker = {"called": False}
+
+        async def fake_wait_for_human(seat, action_type, options, timeout=120):
+            if action_type == "wolf_king":
+                call_marker["called"] = True
+                return {"target": 2}
+            return None
+
+        engine.wait_for_human = fake_wait_for_human  # type: ignore[method-assign]
+
+        eliminated = await engine.eliminate_player(1, "vote", allow_hunter=False)
+
+        self.assertEqual(eliminated, [1])
+        self.assertFalse(call_marker["called"])
+        self.assertTrue(engine.players[2].alive)
+        self.assertTrue(any(
+            log["type"] == "wolf_king" and (log.get("meta") or {}).get("action") == "skip_last_wolf"
+            for log in engine.logs
+        ))
+
+    async def test_wolf_king_poisoned_cannot_shoot(self):
+        engine = make_engine("test-wolf-king-poison")
+        engine.players = {
+            1: Player(seat=1, role=Role.WOLF_KING, camp=Camp.WOLF, is_human=True),
+            2: Player(seat=2, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+            3: Player(seat=3, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+            4: Player(seat=4, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+        }
+
+        call_marker = {"called": False}
+
+        async def fake_wait_for_human(seat, action_type, options, timeout=120):
+            if action_type == "wolf_king":
+                call_marker["called"] = True
+            return None
+
+        engine.wait_for_human = fake_wait_for_human  # type: ignore[method-assign]
+
+        eliminated = await engine.eliminate_player(1, "poison", allow_hunter=False)
+
+        self.assertEqual(eliminated, [1])
+        self.assertFalse(call_marker["called"])
+        self.assertTrue(engine.players[3].alive)
+        self.assertTrue(engine.players[4].alive)
+
+    async def test_beauty_vote_out_drags_charm_target_silently(self):
+        engine = make_engine("test-beauty-charm-chain")
+        engine.players = {
+            1: Player(seat=1, role=Role.BEAUTY, camp=Camp.WOLF, is_human=True, charm_target=3),
+            2: Player(seat=2, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+            3: Player(seat=3, role=Role.HUNTER, camp=Camp.GOOD, is_human=False),
+            4: Player(seat=4, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+        }
+
+        hunter_called = {"called": False}
+
+        async def fake_hunter_action(hunter_seat):
+            hunter_called["called"] = True
+
+        engine.hunter_action = fake_hunter_action  # type: ignore[method-assign]
+
+        eliminated = await engine.eliminate_player(1, "vote")
+
+        self.assertIn(1, eliminated)
+        self.assertIn(3, eliminated)
+        self.assertFalse(engine.players[3].alive)
+        self.assertFalse(hunter_called["called"])
+        self.assertTrue(any(log["type"] == "beauty_charm_chain" for log in engine.logs))
+
+    async def test_beauty_poisoned_does_not_drag_charm_target(self):
+        engine = make_engine("test-beauty-poison")
+        engine.players = {
+            1: Player(seat=1, role=Role.BEAUTY, camp=Camp.WOLF, is_human=True, charm_target=3),
+            2: Player(seat=2, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+            3: Player(seat=3, role=Role.SEER, camp=Camp.GOOD, is_human=False),
+        }
+
+        eliminated = await engine.eliminate_player(1, "poison")
+
+        self.assertEqual(eliminated, [1])
+        self.assertTrue(engine.players[3].alive)
+        self.assertFalse(any(log["type"] == "beauty_charm_chain" for log in engine.logs))
+
+    async def test_beauty_action_cannot_repeat_last_target(self):
+        engine = make_engine("test-beauty-no-repeat")
+        engine.players = {
+            1: Player(seat=1, role=Role.BEAUTY, camp=Camp.WOLF, is_human=False, charm_target=2),
+            2: Player(seat=2, role=Role.SEER, camp=Camp.GOOD, is_human=False),
+            3: Player(seat=3, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+            4: Player(seat=4, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+        }
+        engine.night_count = 2
+
+        original_choice = __import__("random").choice
+        __import__("random").choice = lambda options: options[0]
+        try:
+            await engine.beauty_action()
+        finally:
+            __import__("random").choice = original_choice
+
+        self.assertNotEqual(engine.players[1].charm_target, 2)
+        self.assertIn(engine.players[1].charm_target, {3, 4})
+
+    async def test_white_wolf_self_explode_kills_target_and_aborts_day(self):
+        engine = make_engine("test-white-wolf-explode")
+        engine.players = {
+            1: Player(seat=1, role=Role.WHITE_WOLF, camp=Camp.WOLF, is_human=True),
+            2: Player(seat=2, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+            3: Player(seat=3, role=Role.SEER, camp=Camp.GOOD, is_human=False),
+            4: Player(seat=4, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+        }
+
+        ok = await engine.white_wolf_self_explode(1, 3)
+
+        self.assertTrue(ok)
+        self.assertFalse(engine.players[1].alive)
+        self.assertFalse(engine.players[3].alive)
+        self.assertTrue(engine.players[1].white_wolf_exploded)
+        self.assertTrue(engine.day_aborted)
+        self.assertTrue(any(log["type"] == "white_wolf_explode" for log in engine.logs))
+
+    async def test_hunter_poisoned_cannot_shoot(self):
+        engine = make_engine("test-hunter-poison")
+        engine.players = {
+            1: Player(seat=1, role=Role.HUNTER, camp=Camp.GOOD, is_human=True),
+            2: Player(seat=2, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+            3: Player(seat=3, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+        }
+
+        hunter_called = {"called": False}
+
+        async def fake_hunter_action(seat):
+            hunter_called["called"] = True
+
+        engine.hunter_action = fake_hunter_action  # type: ignore[method-assign]
+
+        eliminated = await engine.eliminate_player(1, "poison")
+
+        self.assertEqual(eliminated, [1])
+        self.assertFalse(hunter_called["called"])
+        self.assertFalse(engine.players[1].alive)
+
+    async def test_hunter_vote_out_can_shoot(self):
+        engine = make_engine("test-hunter-vote")
+        engine.players = {
+            1: Player(seat=1, role=Role.HUNTER, camp=Camp.GOOD, is_human=True),
+            2: Player(seat=2, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+            3: Player(seat=3, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+        }
+
+        hunter_called = {"called": False}
+
+        async def fake_hunter_action(seat):
+            hunter_called["called"] = True
+
+        engine.hunter_action = fake_hunter_action  # type: ignore[method-assign]
+
+        await engine.eliminate_player(1, "vote")
+
+        self.assertTrue(hunter_called["called"])
+
+    async def test_white_wolf_non_explode_death_grants_no_skill(self):
+        engine = make_engine("test-white-wolf-vote")
+        engine.players = {
+            1: Player(seat=1, role=Role.WHITE_WOLF, camp=Camp.WOLF, is_human=True),
+            2: Player(seat=2, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+            3: Player(seat=3, role=Role.SEER, camp=Camp.GOOD, is_human=False),
+            4: Player(seat=4, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+        }
+
+        eliminated = await engine.eliminate_player(1, "vote", allow_hunter=False)
+
+        self.assertEqual(eliminated, [1])
+        self.assertTrue(engine.players[3].alive)
+        self.assertTrue(engine.players[4].alive)
+        self.assertFalse(engine.day_aborted)
 
 
 if __name__ == "__main__":

@@ -7,14 +7,16 @@ export function showTimedToast(toast, message, type = 'info', duration = 3000) {
   }, duration)
 }
 
+import { formatInUserTimezone } from '@/timezone'
+
 export function formatTokenExpiry(dateStr) {
   if (!dateStr) return ''
-  const date = new Date(dateStr)
-  return date.toLocaleString('zh-CN', {
+  return formatInUserTimezone(dateStr, {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+    hour12: false,
   })
 }
 

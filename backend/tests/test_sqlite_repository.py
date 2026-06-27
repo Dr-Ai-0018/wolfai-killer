@@ -1,0 +1,204 @@
+"""SqliteGameRepository 单元测试：核对聚合数学 + 分页 + 详情正确。"""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+from typing import Any, Dict
+
+BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BACKEND_DIR not in sys.path:
+    sys.path.insert(0, BACKEND_DIR)
+
+from app.storage.db import create_engine, init_db  # noqa: E402
+from app.storage.repository import SqliteGameRepository  # noqa: E402
+
+
+def _build_repo(tmpdir: str) -> SqliteGameRepository:
+    db_path = os.path.join(tmpdir, "werewolf.db")
+    engine = create_engine(db_path)
+    init_db(engine)
+    return SqliteGameRepository(engine)
+
+
+class _RepoCtx:
+    """tempdir + repo 一起开/关，避免 Windows 上 SQLite 文件残留锁。"""
+
+    def __init__(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.path = self._tmp.name
+        self.repo = _build_repo(self.path)
+
+    def __enter__(self):
+        return self.repo
+
+    def __exit__(self, *exc):
+        self.repo.close()
+        self._tmp.cleanup()
+
+
+def _make_record(
+    game_id: str,
+    *,
+    winner: str = "好人阵营",
+    duration: int = 100,
+    rounds: int = 5,
+    players: list = None,
+    logs: list = None,
+) -> Dict[str, Any]:
+    return {
+        "game_id": game_id,
+        "start_time": "2026-06-25T10:00:00Z",
+        "end_time": f"2026-06-25T10:0{rounds}:00Z",
+        "duration": duration,
+        "total_players": len(players or []),
+        "num_wolves": sum(1 for p in (players or []) if p.get("camp") == "狼人阵营"),
+        "num_humans": sum(1 for p in (players or []) if p.get("is_human")),
+        "winner_camp": winner,
+        "total_rounds": rounds,
+        "players": players or [],
+        "logs": logs or [],
+        "public_logs": [],
+        "private_logs": logs or [],
+        "day_summary": {"summary": "ok"},
+        "log_counts": {"speech": 12, "vote": 4},
+        "llm_usage_summary": {"request_count": 3, "input_tokens": 100, "output_tokens": 20, "cached_tokens": 50},
+        "phantom_actions": [],
+    }
+
+
+def _wolf(seat: int, role: str = "狼人", *, model: str = "gpt-test", personality: str = "勇敢领袖型", alive: bool = False):
+    return {"seat": seat, "role": role, "camp": "狼人阵营", "is_human": False,
+            "alive": alive, "model_name": model, "personality_name": personality}
+
+
+def _good(seat: int, role: str = "村民", *, model: str = "gpt-test", personality: str = "理性分析型", alive: bool = True):
+    return {"seat": seat, "role": role, "camp": "好人阵营", "is_human": False,
+            "alive": alive, "model_name": model, "personality_name": personality}
+
+
+class SqliteRepoBasicTests(unittest.TestCase):
+    def test_record_and_get_overview(self):
+        with _RepoCtx() as repo:
+            repo.record_game(_make_record("g1", winner="好人阵营", duration=120, rounds=4))
+            repo.record_game(_make_record("g2", winner="狼人阵营", duration=80, rounds=6))
+
+            overview = repo.get_overview()
+            self.assertEqual(overview["total_games"], 2)
+            self.assertEqual(overview["good_wins"], 1)
+            self.assertEqual(overview["wolf_wins"], 1)
+            self.assertAlmostEqual(overview["good_win_rate"], 0.5)
+            self.assertAlmostEqual(overview["wolf_win_rate"], 0.5)
+            self.assertAlmostEqual(overview["avg_duration"], 100.0)
+            self.assertAlmostEqual(overview["avg_rounds"], 5.0)
+
+    def test_record_is_idempotent(self):
+        with _RepoCtx() as repo:
+            rec = _make_record("g1", players=[_wolf(1), _good(2)])
+            repo.record_game(rec)
+            repo.record_game(rec)  # 第二次：覆盖
+            self.assertEqual(repo.get_overview()["total_games"], 1)
+            self.assertEqual(repo.get_history()["total"], 1)
+
+    def test_get_history_paginates(self):
+        with _RepoCtx() as repo:
+            for i in range(5):
+                repo.record_game(_make_record(f"g{i}", rounds=i + 1))
+
+            page1 = repo.get_history(page=1, per_page=2)
+            self.assertEqual(page1["total"], 5)
+            self.assertEqual(page1["page"], 1)
+            self.assertEqual(page1["per_page"], 2)
+            self.assertEqual(page1["pages"], 3)
+            self.assertEqual(len(page1["games"]), 2)
+
+            page3 = repo.get_history(page=3, per_page=2)
+            self.assertEqual(len(page3["games"]), 1)
+
+
+class SqliteRepoAggregationTests(unittest.TestCase):
+    def test_role_stats_counts_games_wins_deaths(self):
+        with _RepoCtx() as repo:
+            repo.record_game(_make_record("g1", winner="好人阵营", players=[
+                _wolf(1, "狼人", alive=False),
+                _wolf(2, "狼王", alive=False),
+                _good(3, "预言家", alive=True),
+                _good(4, "村民", alive=True),
+            ]))
+            repo.record_game(_make_record("g2", winner="狼人阵营", players=[
+                _wolf(1, "狼人", alive=True),
+                _good(3, "预言家", alive=False),
+            ]))
+
+            stats = repo.get_role_stats()
+            # 狼人：2 局，赢 1，死 1
+            self.assertEqual(stats["狼人"]["games"], 2)
+            self.assertEqual(stats["狼人"]["wins"], 1)
+            self.assertEqual(stats["狼人"]["deaths"], 1)
+            # 狼王：1 局，赢 0，死 1
+            self.assertEqual(stats["狼王"]["games"], 1)
+            self.assertEqual(stats["狼王"]["wins"], 0)
+            self.assertEqual(stats["狼王"]["deaths"], 1)
+            # 预言家：2 局，赢 1，死 1
+            self.assertEqual(stats["预言家"]["games"], 2)
+            self.assertEqual(stats["预言家"]["wins"], 1)
+            self.assertEqual(stats["预言家"]["deaths"], 1)
+            # 未出现的角色仍有键、计数为 0
+            self.assertEqual(stats["白痴"]["games"], 0)
+
+    def test_personality_and_model_stats(self):
+        with _RepoCtx() as repo:
+            repo.record_game(_make_record("g1", winner="好人阵营", players=[
+                _wolf(1, model="m-alpha", personality="冲锋"),
+                _good(2, model="m-beta", personality="谨慎"),
+            ]))
+            repo.record_game(_make_record("g2", winner="狼人阵营", players=[
+                _wolf(1, model="m-alpha", personality="冲锋"),
+                _good(2, model="m-beta", personality="谨慎"),
+            ]))
+
+            pstats = repo.get_personality_stats()
+            self.assertEqual(pstats["冲锋"]["games"], 2)
+            self.assertEqual(pstats["冲锋"]["wolf_games"], 2)
+            self.assertEqual(pstats["冲锋"]["wins"], 1)
+            self.assertEqual(pstats["冲锋"]["wolf_wins"], 1)
+            self.assertAlmostEqual(pstats["冲锋"]["wolf_win_rate"], 0.5)
+
+            self.assertEqual(pstats["谨慎"]["good_games"], 2)
+            self.assertEqual(pstats["谨慎"]["good_wins"], 1)
+
+            mstats = repo.get_model_stats()
+            self.assertEqual(mstats["m-alpha"]["wolf_games"], 2)
+            self.assertEqual(mstats["m-beta"]["good_games"], 2)
+
+    def test_get_game_detail_returns_players_and_logs(self):
+        with _RepoCtx() as repo:
+            logs = [
+                {"type": "wolf", "content": "狼人开会", "seat": 1, "is_public": False, "meta": {"victim": 2}},
+                {"type": "vote", "content": "投票出 3 号", "is_public": True, "meta": {"target": 3}},
+            ]
+            repo.record_game(_make_record("g1", players=[_wolf(1), _good(2), _good(3)], logs=logs))
+
+            detail = repo.get_game_detail("g1")
+            self.assertIsNotNone(detail)
+            self.assertEqual(detail["game_id"], "g1")
+            self.assertEqual(len(detail["players"]), 3)
+            # 日志按各自 is_public 字段分桶：一条 public 一条 private
+            self.assertEqual(len(detail["public_logs"]), 1)
+            self.assertEqual(detail["public_logs"][0]["type"], "vote")
+            self.assertEqual(len(detail["private_logs"]), 1)
+            self.assertEqual(detail["private_logs"][0]["type"], "wolf")
+            # logs 与 public_logs 一致（保留旧字段名兼容）
+            self.assertEqual(detail["logs"], detail["public_logs"])
+            self.assertEqual(detail["day_summary"], {"summary": "ok"})
+            self.assertEqual(detail["log_counts"]["speech"], 12)
+
+    def test_get_game_detail_missing_returns_none(self):
+        with _RepoCtx() as repo:
+            self.assertIsNone(repo.get_game_detail("nope"))
+
+
+if __name__ == "__main__":
+    unittest.main()

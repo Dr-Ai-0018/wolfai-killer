@@ -48,6 +48,9 @@ class NightFlowEngineStub:
     async def wolf_action(self):
         self.calls.append(("wolf",))
 
+    async def beauty_action(self):
+        self.calls.append(("beauty",))
+
     async def fox_action_with_phantom(self):
         self.calls.append(("fox",))
 
@@ -77,7 +80,7 @@ class GameNightFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(engine.logs[0]["type"], "phase")
         self.assertEqual(
             [call[0] for call in engine.calls if call[0] != "announce"],
-            ["wild_child", "cupid", "guard", "wolf", "fox", "seer", "witch", "clear", "resolve"],
+            ["wild_child", "cupid", "guard", "wolf", "beauty", "fox", "seer", "witch", "clear", "resolve"],
         )
 
     async def test_execute_night_phase_skips_power_roles_when_disabled(self):
@@ -89,7 +92,7 @@ class GameNightFlowTests(unittest.IsolatedAsyncioTestCase):
         await execute_night_phase(engine)
 
         non_announce = [call[0] for call in engine.calls if call[0] != "announce"]
-        self.assertEqual(non_announce, ["wolf", "clear", "resolve"])
+        self.assertEqual(non_announce, ["wolf", "beauty", "clear", "resolve"])
 
 
 if __name__ == "__main__":

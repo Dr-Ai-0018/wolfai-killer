@@ -470,7 +470,8 @@ def run_validation_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
             god_logs_payload = batch.fetch_json(
                 client,
                 "GET",
-                f"/api/game/{game_id}/god-mode/logs?password={batch.GOD_PASSWORD}&limit=1000",
+                f"/api/game/{game_id}/god-mode/logs?limit=1000",
+                headers={"X-God-Password": batch.GOD_PASSWORD},
             )
             result = batch.review_game(
                 scenario=scenario,
@@ -484,7 +485,8 @@ def run_validation_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
             god_logs = batch.fetch_json(
                 client,
                 "GET",
-                f"/api/game/{result['game_id']}/god-mode/logs?password={batch.GOD_PASSWORD}&limit=1000",
+                f"/api/game/{result['game_id']}/god-mode/logs?limit=1000",
+                headers={"X-God-Password": batch.GOD_PASSWORD},
             ).get("logs", [])
             evidence = extract_evidence(result["game_id"], god_logs)
             hit_target = scenario_hit_target(scenario["name"], evidence)

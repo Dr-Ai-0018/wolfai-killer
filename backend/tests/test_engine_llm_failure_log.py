@@ -1,0 +1,115 @@
+"""验证：当 LLMClient 抛错时，engine.call_llm 写 llm_failure 日志并返回 None。
+
+这是 fail-loud 铁律的回归测试：
+项目里不能再出现"LLM 静默失败 → random 兜底 → 复盘以为是模型决策"的链路。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+import unittest
+from unittest.mock import AsyncMock
+
+BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BACKEND_DIR not in sys.path:
+    sys.path.insert(0, BACKEND_DIR)
+
+from app.services.llm_client import LLMHttpError, LLMResult, LLMTimeoutError  # noqa: E402
+from game_catalog import Camp, PERSONALITIES, Role  # noqa: E402
+from game_engine import GameEngine, Player  # noqa: E402
+
+
+def _build_engine() -> GameEngine:
+    engine = GameEngine(
+        "test-llm-failure",
+        {"api": {"base_url": "https://example.test", "api_key": "sk-test", "default_timeout": 5}},
+    )
+    engine.players[1] = Player(
+        seat=1, role=Role.WOLF, camp=Camp.WOLF, is_human=False,
+        model_name="gpt-test", personality=PERSONALITIES[0],
+    )
+    return engine
+
+
+class EngineLLMFailureLogTests(unittest.TestCase):
+    def test_timeout_writes_llm_failure_log(self):
+        engine = _build_engine()
+        engine.llm_client.complete_with_retry = AsyncMock(
+            side_effect=LLMTimeoutError("slow"))
+
+        result = asyncio.run(engine.call_llm(
+            engine.players[1],
+            [{"role": "user", "content": "hi"}],
+            cache_namespace="night-wolf",
+        ))
+
+        self.assertIsNone(result)
+        failures = [log for log in engine.logs if log.get("type") == "llm_failure"]
+        self.assertEqual(len(failures), 1, "应当恰好一条 llm_failure 日志")
+        meta = failures[0]["meta"]
+        self.assertEqual(meta["seat"], 1)
+        self.assertEqual(meta["model"], "gpt-test")
+        self.assertEqual(meta["cache_namespace"], "night-wolf")
+        self.assertEqual(meta["error_type"], "LLMTimeoutError")
+
+    def test_http_error_records_status_code(self):
+        engine = _build_engine()
+        engine.llm_client.complete_with_retry = AsyncMock(
+            side_effect=LLMHttpError(503, "overloaded"))
+
+        result = asyncio.run(engine.call_llm(
+            engine.players[1],
+            [{"role": "user", "content": "hi"}],
+            cache_namespace="night-seer",
+        ))
+
+        self.assertIsNone(result)
+        failures = [log for log in engine.logs if log.get("type") == "llm_failure"]
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(failures[0]["meta"]["status_code"], 503)
+        self.assertEqual(failures[0]["meta"]["error_type"], "LLMHttpError")
+
+    def test_success_writes_llm_trace_not_failure(self):
+        engine = _build_engine()
+        engine.llm_client.complete_with_retry = AsyncMock(return_value=LLMResult(
+            text="pick 3",
+            input_tokens=20, output_tokens=2, cached_tokens=10,
+            prompt_cache_key="wolf-deadbeef",
+        ))
+
+        result = asyncio.run(engine.call_llm(
+            engine.players[1],
+            [{"role": "system", "content": "be terse"}, {"role": "user", "content": "?"}],
+            cache_namespace="night-wolf",
+        ))
+
+        self.assertEqual(result, "pick 3")
+        failures = [log for log in engine.logs if log.get("type") == "llm_failure"]
+        traces = [log for log in engine.logs if log.get("type") == "llm_trace"]
+        self.assertEqual(failures, [])
+        self.assertEqual(len(traces), 1)
+        meta = traces[0]["meta"]
+        self.assertEqual(meta["input_tokens"], 20)
+        self.assertEqual(meta["output_tokens"], 2)
+        self.assertEqual(meta["cached_tokens"], 10)
+        self.assertEqual(meta["prompt_cache_key"], "wolf-deadbeef")
+
+    def test_no_api_key_returns_none_without_log(self):
+        engine = GameEngine("no-key", {"api": {"api_key": ""}})
+        engine.players[1] = Player(
+            seat=1, role=Role.WOLF, camp=Camp.WOLF, is_human=False,
+            model_name="gpt-test", personality=PERSONALITIES[0],
+        )
+        engine.llm_client.complete_with_retry = AsyncMock(
+            side_effect=AssertionError("should not be called when api_key missing"))
+
+        result = asyncio.run(engine.call_llm(
+            engine.players[1], [{"role": "user", "content": "?"}]))
+        self.assertIsNone(result)
+        self.assertEqual([l for l in engine.logs if l.get("type") in ("llm_failure", "llm_trace")], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

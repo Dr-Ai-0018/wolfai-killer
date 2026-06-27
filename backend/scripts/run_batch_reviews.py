@@ -585,7 +585,10 @@ def run_scenario(client: httpx.Client, scenario: dict[str, Any], index: int, rep
         time.sleep(1.0)
 
     game_detail = fetch_json(client, "GET", f"/api/stats/game/{game_id}")
-    god_logs = fetch_json(client, "GET", f"/api/game/{game_id}/god-mode/logs?password={GOD_PASSWORD}&limit=1000")
+    god_logs = fetch_json(
+        client, "GET", f"/api/game/{game_id}/god-mode/logs?limit=1000",
+        headers={"X-God-Password": GOD_PASSWORD},
+    )
     return review_game(
         scenario=scenario,
         game_id=game_id,

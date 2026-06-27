@@ -12,7 +12,8 @@ const routes = [
     component: () => import('@/views/GameSetup.vue')
   },
   {
-    path: '/game/:gameId',
+    // seat 可选：单真人时由 GameSetup 自动带上；多真人时 GamePlay 显示选座
+    path: '/game/:gameId/:seat?',
     name: 'GamePlay',
     component: () => import('@/views/GamePlay.vue'),
     props: true

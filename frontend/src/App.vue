@@ -23,18 +23,19 @@
             >
               开始游戏
             </router-link>
-            <router-link 
-              to="/history" 
+            <router-link
+              to="/history"
               class="text-gray-300 hover:text-white transition-colors"
               :class="{ 'text-game-accent-light': $route.path === '/history' }"
             >
               历史记录
             </router-link>
+            <TimezonePicker />
           </div>
         </div>
       </div>
     </nav>
-    
+
     <main class="pt-16">
       <router-view />
     </main>
@@ -42,4 +43,5 @@
 </template>
 
 <script setup>
+import TimezonePicker from '@/components/TimezonePicker.vue'
 </script>

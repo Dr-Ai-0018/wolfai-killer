@@ -28,12 +28,17 @@ export const gameApi = {
   resume: (gameId) => api.post(`/game/${gameId}/resume`),
   submitAction: (gameId, actionType, data) => api.post(`/game/${gameId}/action`, { action_type: actionType, data }),
   
-  // 上帝模式 API
+  // 上帝模式 API：密码走 X-God-Password header，避免泄漏到 access log / browser history
   verifyGodMode: (gameId, password) => api.post(`/game/${gameId}/god-mode/verify`, { password }),
-  getGodModeLogs: (gameId, password, offset = 0, limit = 100) => 
-    api.get(`/game/${gameId}/god-mode/logs`, { params: { password, offset, limit } }),
-  getGodModePlayers: (gameId, password) => 
-    api.get(`/game/${gameId}/god-mode/players`, { params: { password } }),
+  getGodModeLogs: (gameId, password, offset = 0, limit = 100) =>
+    api.get(`/game/${gameId}/god-mode/logs`, {
+      params: { offset, limit },
+      headers: { 'X-God-Password': password },
+    }),
+  getGodModePlayers: (gameId, password) =>
+    api.get(`/game/${gameId}/god-mode/players`, {
+      headers: { 'X-God-Password': password },
+    }),
   
   // 冥界复盘 API
   getPhantomActions: (gameId) => api.get(`/game/${gameId}/phantom-actions`),

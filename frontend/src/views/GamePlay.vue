@@ -1,5 +1,28 @@
 <template>
   <div class="min-h-screen flex relative overflow-hidden">
+    <!-- 多真人对局：选座 overlay。未选座之前盖在最上层。 -->
+    <div
+      v-if="showSeatPicker"
+      class="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 backdrop-blur"
+    >
+      <div class="bg-game-panel border border-game-accent/40 rounded-xl p-8 max-w-md w-full mx-4 shadow-2xl">
+        <h2 class="text-xl font-bold text-game-accent-light mb-2">选择你的座位</h2>
+        <p class="text-sm text-gray-400 mb-6">
+          本局有 {{ availableHumanSeats.length }} 个真人玩家位。每个人请在自己的浏览器选自己的座位。
+        </p>
+        <div class="grid grid-cols-3 gap-3">
+          <button
+            v-for="seat in availableHumanSeats"
+            :key="seat"
+            class="px-4 py-3 rounded-lg bg-game-bg-light hover:bg-game-accent/20 border border-game-accent/30 hover:border-game-accent text-white font-medium transition"
+            @click="pickHumanSeat(seat)"
+          >
+            {{ seat }} 号
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- Night Overlay with Breathing Effect -->
     <transition name="night-fade">
       <div v-if="gameState.phase === 'night'" 
@@ -362,6 +385,17 @@
           <div v-if="myRole.role === '长老'" class="text-sm text-gray-300 space-y-1">
             <p>剩余生命层数：{{ myRole.elder_lives ?? 0 }}</p>
           </div>
+          <div v-if="myRole.role === '狼王'" class="text-sm text-gray-300 space-y-1">
+            <p>出局可开枪：被票出/被刀/被枪 ✅，被毒/最后一狼 ❌</p>
+          </div>
+          <div v-if="myRole.role === '白狼王'" class="text-sm text-gray-300 space-y-1">
+            <p>自爆状态：{{ myRole.white_wolf_exploded ? '❌ 已自爆' : '✅ 仍可自爆' }}</p>
+            <p class="text-xs text-slate-400">仅白天发言时可自爆带走一人，自爆后白天提前结束。</p>
+          </div>
+          <div v-if="myRole.role === '狼美人'" class="text-sm text-gray-300 space-y-1">
+            <p>上次魅惑：{{ myRole.charm_target ? `${myRole.charm_target}号` : '无' }}</p>
+            <p class="text-xs text-slate-400">不能连续两晚选同一人；被票/被枪出局时该玩家陪葬。</p>
+          </div>
         </div>
       </div>
 
@@ -437,16 +471,38 @@
           
           <!-- Speech input -->
           <div v-if="pendingAction.action_type === 'speech'">
-            <textarea v-model="speechInput" 
+            <textarea v-model="speechInput"
                       placeholder="输入你的发言..."
-                      class="w-full bg-game-dark border border-game-border rounded-lg px-3 py-2 
+                      class="w-full bg-game-dark border border-game-border rounded-lg px-3 py-2
                              text-white text-sm resize-none h-32 focus:border-game-accent focus:outline-none">
             </textarea>
-            <button @click="submitSpeech" 
-                    class="w-full mt-2 py-3 bg-game-accent hover:bg-game-accent-light 
+            <button @click="submitSpeech"
+                    class="w-full mt-2 py-3 bg-game-accent hover:bg-game-accent-light
                            rounded-lg text-white font-medium transition-colors">
               发送发言
             </button>
+
+            <!-- 白狼王自爆面板（仅当后端在 options 里允许时显示） -->
+            <div v-if="pendingAction.options?.can_self_explode" class="mt-4 rounded-xl border border-red-700/50 bg-red-950/30 p-3">
+              <div class="text-sm text-red-300 font-medium mb-2">🐺 白狼王自爆</div>
+              <div class="text-xs text-red-200/80 mb-2">
+                自爆将立刻带走选定玩家，白天提前结束直接进入夜晚。慎用。
+              </div>
+              <select v-model.number="selectedExplodeTarget"
+                      class="w-full bg-game-dark border border-game-border rounded-lg px-3 py-2 text-white text-sm mb-2 focus:border-red-500 focus:outline-none">
+                <option :value="null">— 选择带走目标 —</option>
+                <option v-for="seat in (pendingAction.options.self_explode_candidates || [])"
+                        :key="`explode-${seat}`" :value="seat">{{ seat }}号</option>
+              </select>
+              <button @click="submitWhiteWolfExplode"
+                      :disabled="!selectedExplodeTarget"
+                      :class="[
+                        'w-full py-2 rounded-lg text-white text-sm font-medium transition-colors',
+                        selectedExplodeTarget ? 'bg-red-600 hover:bg-red-500' : 'bg-gray-600 cursor-not-allowed'
+                      ]">
+                💥 自爆带走 {{ selectedExplodeTarget ? selectedExplodeTarget + '号' : '...' }}
+              </button>
+            </div>
           </div>
           
           <!-- Target selection -->
@@ -527,7 +583,7 @@
             <div v-if="selectedTarget" class="text-white mb-2">
               已选择：{{ selectedTarget }}号
             </div>
-            <button @click="submitTargetAction" 
+            <button @click="submitTargetAction"
                     :disabled="!selectedTarget"
                     :class="[
                       'w-full py-3 rounded-lg text-white font-medium transition-colors',
@@ -535,7 +591,29 @@
                     ]">
               开枪
             </button>
-            <button @click="submitSkip" 
+            <button @click="submitSkip"
+                    class="w-full mt-2 py-2 bg-gray-600 hover:bg-gray-500 rounded-lg text-white text-sm">
+              不开枪
+            </button>
+          </div>
+
+          <!-- Wolf King shoot -->
+          <div v-else-if="pendingAction.action_type === 'wolf_king'">
+            <div class="text-sm text-gray-400 mb-2">
+              你是狼王，被出局可以开枪带走一人
+            </div>
+            <div v-if="selectedTarget" class="text-white mb-2">
+              已选择：{{ selectedTarget }}号
+            </div>
+            <button @click="submitTargetAction"
+                    :disabled="!selectedTarget"
+                    :class="[
+                      'w-full py-3 rounded-lg text-white font-medium transition-colors',
+                      selectedTarget ? 'bg-red-600 hover:bg-red-500' : 'bg-gray-600 cursor-not-allowed'
+                    ]">
+              开枪
+            </button>
+            <button @click="submitSkip"
                     class="w-full mt-2 py-2 bg-gray-600 hover:bg-gray-500 rounded-lg text-white text-sm">
               不开枪
             </button>
@@ -593,6 +671,12 @@ import {
 const route = useRoute()
 const router = useRouter()
 const gameId = computed(() => route.params.gameId)
+const seatFromRoute = computed(() => {
+  const raw = route.params.seat
+  const n = Number(raw)
+  return Number.isInteger(n) && n > 0 ? n : null
+})
+const availableHumanSeats = ref([])
 
 // Game state
 const gameState = ref({
@@ -619,6 +703,15 @@ const players = ref([])
 const gameLogs = ref([])
 const myRole = ref(null)
 const mySeat = ref(null)
+const showSeatPicker = computed(
+  () => availableHumanSeats.value.length > 1 && mySeat.value == null,
+)
+const pickHumanSeat = (seat) => {
+  // 替换 URL，触发 GamePlay 重新初始化（onMounted 再跑一遍 fetchInitialPlayerContext）
+  router.replace(`/game/${gameId.value}/${seat}`).then(() => {
+    window.location.reload()
+  })
+}
 const pendingAction = ref(null)
 const timer = ref(120)
 const wsConnected = ref(false)
@@ -657,13 +750,15 @@ const phaseText = computed(() => getPhaseText(gameState.value.phase))
 const needsTargetSelection = computed(() => {
   if (!pendingAction.value) return false
   const type = pendingAction.value.action_type
-  return ['guard', 'seer', 'fox', 'wolf', 'vote', 'witch_poison'].includes(type)
+  return ['guard', 'seer', 'fox', 'wolf', 'vote', 'witch_poison', 'beauty'].includes(type)
 })
 
 const canSkip = computed(() => {
   if (!pendingAction.value) return false
-  return ['witch_poison'].includes(pendingAction.value.action_type)
+  return ['witch_poison', 'beauty'].includes(pendingAction.value.action_type)
 })
+
+const selectedExplodeTarget = ref(null)
 
 // 显示的日志（根据上帝模式状态切换）
 const displayLogs = computed(() => {
@@ -769,6 +864,13 @@ const submitSkip = () => {
 
 const submitWitchHeal = (useHeal) => {
   gameWs?.sendAction({ use_heal: useHeal })
+}
+
+const submitWhiteWolfExplode = () => {
+  if (!selectedExplodeTarget.value) return
+  gameWs?.sendAction({ self_explode: true, target: selectedExplodeTarget.value })
+  selectedExplodeTarget.value = null
+  speechInput.value = ''
 }
 
 const togglePause = async () => {
@@ -902,10 +1004,18 @@ watch(godModeActive, (active) => {
 // Initialize
 onMounted(async () => {
   try {
-    const initialContext = await fetchInitialPlayerContext(gameApi, gameId.value)
+    const initialContext = await fetchInitialPlayerContext(
+      gameApi, gameId.value, seatFromRoute.value,
+    )
     players.value = initialContext.players
     mySeat.value = initialContext.mySeat
     myRole.value = initialContext.myRole
+    availableHumanSeats.value = initialContext.humanSeats || []
+
+    // 单真人时把 URL 补齐成 /game/:id/:seat，便于刷新或分享
+    if (mySeat.value && !seatFromRoute.value) {
+      router.replace(`/game/${gameId.value}/${mySeat.value}`)
+    }
   } catch (error) {
     console.error('加载初始状态失败：', error)
   }

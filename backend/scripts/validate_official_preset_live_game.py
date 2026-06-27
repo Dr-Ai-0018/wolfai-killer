@@ -139,7 +139,10 @@ def run_live_game(client: httpx.Client, preset_id: str, report_dir: Path) -> dic
 
     game_detail = fetch_json(client, "GET", f"/api/stats/game/{game_id}")
     public_logs = list(game_detail.get("public_logs") or game_detail.get("logs") or [])
-    god_logs = fetch_json(client, "GET", f"/api/game/{game_id}/god-mode/logs?password={GOD_PASSWORD}&limit=2000")
+    god_logs = fetch_json(
+        client, "GET", f"/api/game/{game_id}/god-mode/logs?limit=2000",
+        headers={"X-God-Password": GOD_PASSWORD},
+    )
     phantom_payload = fetch_json(client, "GET", f"/api/game/{game_id}/phantom-actions")
 
     result = batch.review_game(

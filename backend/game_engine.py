@@ -10,8 +10,21 @@ import hashlib
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import List, Dict, Optional, Any, Set, Callable
-from datetime import datetime
-import httpx
+from datetime import UTC, datetime
+
+
+def _utc_now_iso() -> str:
+    """UTC ISO8601 字符串，带 Z 后缀，便于前端用 new Date() 直接解析。"""
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+
+from app.services.llm_client import (
+    LLMClient,
+    LLMError,
+    LLMHttpError,
+    LLMResult,
+    split_instructions,
+)
 
 from game_human import submit_human_action_response, wait_for_human_action
 from game_first_night import run_cupid_action, run_wild_child_action
@@ -46,12 +59,18 @@ from game_day_ai import (
 )
 from game_end import build_end_game_logs, build_game_record
 from game_night_ai import (
+    build_beauty_messages,
+    build_fox_target_messages,
     build_guard_messages,
+    build_hunter_shoot_messages,
     build_seer_messages,
+    build_white_wolf_explode_messages,
     build_witch_heal_messages,
     build_witch_poison_messages,
+    build_wolf_king_shoot_messages,
     build_wolf_messages,
     parse_night_target_response,
+    parse_white_wolf_explode_response,
     parse_witch_poison_response,
     should_use_heal_response,
     should_witch_heal_fallback,
@@ -99,6 +118,7 @@ from game_elimination import (
     resolve_immediate_elimination,
     resolve_post_elimination_effects,
     resolve_super_saint_revenge,
+    resolve_wolf_king_chain,
 )
 from game_resolution import determine_winner, should_disable_powers_for_elder, awaken_wild_children
 from game_phantom import pick_random_candidate, run_phantom_role_action
@@ -156,6 +176,8 @@ class Player:
     mason_peers: List[int] = field(default_factory=list)  # 共济会同伴
     cursed_turned: bool = False  # 被诅咒者是否已转狼
     blessing_used: bool = False  # 受祝福者是否已抵挡过一次袭击
+    charm_target: Optional[int] = None  # 狼美人最近一次魅惑的玩家
+    white_wolf_exploded: bool = False  # 白狼王是否已自爆
 
     def to_public_dict(self) -> Dict[str, Any]:
         """Public info visible to all"""
@@ -204,6 +226,10 @@ class Player:
             data["cursed_turned"] = self.cursed_turned
         if self.role == Role.BLESSED:
             data["blessing_used"] = self.blessing_used
+        if self.role == Role.BEAUTY:
+            data["charm_target"] = self.charm_target
+        if self.role == Role.WHITE_WOLF:
+            data["white_wolf_exploded"] = self.white_wolf_exploded
         return data
 
 
@@ -249,6 +275,9 @@ class GameEngine:
         self.night_healed: bool = False
         self.night_poisoned: Optional[int] = None
         self.night_guarded: Optional[int] = None
+
+        # 白天因白狼王自爆而中断时设为 True，跳过剩余发言和投票
+        self.day_aborted: bool = False
         
         # WebSocket broadcast callback
         self.broadcast: Optional[Callable] = None
@@ -261,6 +290,14 @@ class GameEngine:
         self.default_timeout = api_config.get("default_timeout", 60)
         self.model_timeout_map = api_config.get("model_timeout_map", {})
         self.models_pool = normalize_model_ids(config.get("models", DEFAULT_MODEL_POOL))
+
+        # 真正负责 LLM 调用 + 重试的客户端，engine 只负责拼消息和写日志
+        self.llm_client: LLMClient = LLMClient(
+            api_base_url=self.api_base_url,
+            api_key=self.api_key,
+            default_timeout=self.default_timeout,
+            model_timeout_map=self.model_timeout_map,
+        )
 
     def set_broadcast(self, callback: Callable):
         """Set WebSocket broadcast callback"""
@@ -316,7 +353,7 @@ class GameEngine:
             "action_type": action_type,
             "target": target,
             "decision": decision,
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": _utc_now_iso(),
         })
 
     def add_log(
@@ -337,7 +374,7 @@ class GameEngine:
             "phase": self.phase.value,
             "day": self.day_count,
             "night": self.night_count,
-            "time": datetime.now().isoformat(),
+            "time": _utc_now_iso(),
             "is_public": is_public,
             "visibility": "public" if is_public else "private",
             "meta": meta or {},
@@ -407,7 +444,7 @@ class GameEngine:
 
         assign_mason_peers(self.players)
         
-        self.start_time = datetime.now()
+        self.start_time = datetime.now(UTC)
         self.add_log("system", "游戏已创建，等待开始...")
         await self.emit_state()
 
@@ -457,6 +494,7 @@ class GameEngine:
         seat: int,
         cause: str,
         allow_hunter: bool = True,
+        allow_wolf_king: bool = True,
         context: Optional[Dict[str, Any]] = None,
     ) -> list[int]:
         player = self.players[seat]
@@ -471,7 +509,8 @@ class GameEngine:
         eliminated = apply_primary_elimination(self, seat, cause)
         await resolve_post_elimination_effects(self, eliminated)
         await resolve_super_saint_revenge(self, player, seat, cause, allow_hunter, context, eliminated)
-        await resolve_hunter_chain(self, eliminated, allow_hunter)
+        await resolve_hunter_chain(self, eliminated, allow_hunter, cause)
+        await resolve_wolf_king_chain(self, seat, cause, eliminated, allow_wolf_king)
 
         return eliminated
 
@@ -532,125 +571,31 @@ class GameEngine:
         raw_key = f"{self.game_id}|seat:{player.seat}|model:{player.model_name}|ns:{cache_namespace}"
         return "wolf-" + hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:32]
 
-    @staticmethod
-    def extract_response_text(response: Dict[str, Any]) -> str:
-        """Extract final text from a Responses API payload."""
-        output_text = response.get("output_text")
-        if isinstance(output_text, str) and output_text:
-            return output_text
-
-        parts: List[str] = []
-        for item in response.get("output", []) or []:
-            for content in item.get("content", []) or []:
-                if content.get("type") == "output_text":
-                    parts.append(content.get("text", ""))
-        return "".join(parts).strip()
-
-    @staticmethod
-    def extract_cached_tokens(response: Dict[str, Any]) -> int:
-        """Support both input_tokens_details and prompt_tokens_details usage layouts."""
-        usage = response.get("usage") or {}
-        return int(
-            ((usage.get("input_tokens_details") or {}).get("cached_tokens"))
-            or ((usage.get("prompt_tokens_details") or {}).get("cached_tokens"))
-            or 0
-        )
-
     # ========== LLM Calls ==========
 
     async def call_llm(self, player: Player, messages: List[Dict], cache_namespace: str = "generic") -> Optional[str]:
-        """Call the streaming Responses API for an AI player."""
-        if not self.api_key:
+        """走 LLMClient 调真模型；失败时记 llm_failure 日志，返回 None 让上层自行决定降级。"""
+        if not self.llm_client.is_configured:
             return None
 
-        timeout = self.model_timeout_map.get(player.model_name, self.default_timeout)
-
-        instructions = "\n\n".join(
-            str(message.get("content", "")).strip()
-            for message in messages
-            if message.get("role") == "system" and str(message.get("content", "")).strip()
-        ).strip()
-        input_messages = [
-            {
-                "role": message.get("role", "user"),
-                "content": message.get("content", ""),
-            }
-            for message in messages
-            if message.get("role") != "system"
-        ]
-        payload: Dict[str, Any] = {
-            "model": player.model_name,
-            "input": input_messages,
-            "temperature": 0.8,
-            "stream": True,
-            "store": False,
-            "prompt_cache_key": self.build_prompt_cache_key(player, cache_namespace),
-        }
-        if instructions:
-            payload["instructions"] = instructions
+        instructions, input_messages = split_instructions(messages)
+        prompt_cache_key = self.build_prompt_cache_key(player, cache_namespace)
 
         try:
-            async with httpx.AsyncClient() as client:
-                async with client.stream(
-                    "POST",
-                    f"{self.api_v1_base_url}/responses",
-                    headers={
-                        "Authorization": f"Bearer {self.api_key}",
-                        "Content-Type": "application/json",
-                        "Accept": "text/event-stream",
-                    },
-                    json=payload,
-                    timeout=timeout,
-                ) as resp:
-                    resp.raise_for_status()
-
-                    event_name = ""
-                    data_lines: List[str] = []
-                    created: Optional[Dict[str, Any]] = None
-                    completed: Optional[Dict[str, Any]] = None
-
-                    async for line in resp.aiter_lines():
-                        if line == "":
-                            if data_lines:
-                                data = "".join(data_lines)
-                                data_lines = []
-                                if data != "[DONE]":
-                                    parsed = json.loads(data)
-                                    if event_name == "response.created":
-                                        created = parsed.get("response")
-                                    elif event_name == "response.completed":
-                                        completed = parsed.get("response")
-                            event_name = ""
-                            continue
-                        if line.startswith(":"):
-                            continue
-                        if line.startswith("event:"):
-                            event_name = line[6:].strip()
-                            continue
-                        if line.startswith("data:"):
-                            data_lines.append(line[5:].lstrip())
-
-                    if data_lines:
-                        data = "".join(data_lines)
-                        if data != "[DONE]":
-                            parsed = json.loads(data)
-                            if event_name == "response.created":
-                                created = parsed.get("response")
-                            elif event_name == "response.completed":
-                                completed = parsed.get("response")
-
-            if completed is None:
-                raise RuntimeError("missing response.completed event")
-
-            usage = completed.get("usage") or {}
-            cached_tokens = self.extract_cached_tokens(completed)
-            prompt_cache_key = completed.get("prompt_cache_key") or (created or {}).get("prompt_cache_key")
+            result: LLMResult = await self.llm_client.complete_with_retry(
+                model=player.model_name,
+                instructions=instructions,
+                input_messages=input_messages,
+                prompt_cache_key=prompt_cache_key,
+            )
+        except LLMError as e:
+            error_type = type(e).__name__
+            status_code = getattr(e, "status_code", None)
             self.add_log(
-                "llm_trace",
+                "llm_failure",
                 (
                     f"seat={player.seat} model={player.model_name} ns={cache_namespace} "
-                    f"prompt_cache_key={prompt_cache_key} input_tokens={int(usage.get('input_tokens') or 0)} "
-                    f"cached_tokens={cached_tokens} output_tokens={int(usage.get('output_tokens') or 0)}"
+                    f"err={error_type}: {e}"
                 ),
                 seat=player.seat,
                 is_public=False,
@@ -658,16 +603,33 @@ class GameEngine:
                     "seat": player.seat,
                     "model": player.model_name,
                     "cache_namespace": cache_namespace,
-                    "prompt_cache_key": prompt_cache_key,
-                    "input_tokens": int(usage.get("input_tokens") or 0),
-                    "cached_tokens": cached_tokens,
-                    "output_tokens": int(usage.get("output_tokens") or 0),
+                    "error_type": error_type,
+                    "error": str(e),
+                    "status_code": status_code,
                 },
             )
-            return self.extract_response_text(completed)
-        except Exception as e:
-            print(f"LLM call failed for seat {player.seat}: {e}")
             return None
+
+        self.add_log(
+            "llm_trace",
+            (
+                f"seat={player.seat} model={player.model_name} ns={cache_namespace} "
+                f"prompt_cache_key={result.prompt_cache_key} input_tokens={result.input_tokens} "
+                f"cached_tokens={result.cached_tokens} output_tokens={result.output_tokens}"
+            ),
+            seat=player.seat,
+            is_public=False,
+            meta={
+                "seat": player.seat,
+                "model": player.model_name,
+                "cache_namespace": cache_namespace,
+                "prompt_cache_key": result.prompt_cache_key,
+                "input_tokens": result.input_tokens,
+                "cached_tokens": result.cached_tokens,
+                "output_tokens": result.output_tokens,
+            },
+        )
+        return result.text
 
     async def call_llm_json(self, player: Player, messages: List[Dict]) -> Optional[Dict]:
         """Call LLM and parse JSON response"""
@@ -739,6 +701,69 @@ class GameEngine:
         messages = build_witch_poison_messages(witch, self.night_count, candidates, self.logs)
         response = await self.call_llm(witch, messages, cache_namespace="night-witch-poison")
         return parse_witch_poison_response(response, candidates)
+
+    async def generate_ai_beauty_action(self, beauty: Player, candidates: List[int]) -> Optional[int]:
+        """AI 狼美人决策 - 选择今晚魅惑目标。"""
+        if not candidates:
+            return None
+        messages = build_beauty_messages(
+            beauty,
+            self.night_count,
+            self.get_alive_seats(),
+            candidates,
+            beauty.charm_target,
+            self.logs,
+        )
+        response = await self.call_llm(beauty, messages, cache_namespace="night-beauty")
+        target = parse_night_target_response(response, candidates)
+        return target if target is not None else random.choice(candidates)
+
+    async def generate_ai_fox_action(self, fox: Player, candidates: List[int]) -> Optional[int]:
+        """AI 狐狸决策 - 选择今晚嗅探的中心目标。"""
+        if not candidates:
+            return None
+        messages = build_fox_target_messages(
+            fox,
+            self.night_count,
+            candidates,
+            fox.fox_checks,
+            self.logs,
+        )
+        response = await self.call_llm(fox, messages, cache_namespace="night-fox")
+        target = parse_night_target_response(response, candidates)
+        return target if target is not None else random.choice(candidates)
+
+    async def generate_ai_hunter_shot(self, hunter: Player, candidates: List[int]) -> Optional[int]:
+        """AI 猎人决策 - 死亡时开枪带走谁。"""
+        if not candidates:
+            return None
+        messages = build_hunter_shoot_messages(hunter, candidates, self.logs)
+        response = await self.call_llm(hunter, messages, cache_namespace="hunter-shoot")
+        target = parse_night_target_response(response, candidates)
+        return target if target is not None else random.choice(candidates)
+
+    async def generate_ai_wolf_king_shot(self, wolf_king: Player, candidates: List[int], trigger_cause: str) -> Optional[int]:
+        """AI 狼王决策 - 出局时开枪带走谁。"""
+        if not candidates:
+            return None
+        messages = build_wolf_king_shoot_messages(wolf_king, candidates, trigger_cause, self.logs)
+        response = await self.call_llm(wolf_king, messages, cache_namespace="wolf-king-shoot")
+        target = parse_night_target_response(response, candidates)
+        return target if target is not None else random.choice(candidates)
+
+    async def generate_ai_white_wolf_explode(self, white_wolf: Player, candidates: List[int]) -> Optional[int]:
+        """AI 白狼王决策 - 是否自爆 + 带走目标。返回 None 表示不自爆。"""
+        if not candidates:
+            return None
+        messages = build_white_wolf_explode_messages(
+            white_wolf,
+            candidates,
+            len(self.get_alive_wolves()),
+            len(self.get_alive_goods()),
+            self.logs,
+        )
+        response = await self.call_llm(white_wolf, messages, cache_namespace="white-wolf-explode")
+        return parse_white_wolf_explode_response(response, candidates)
 
     # ========== Night Phase ==========
 
@@ -819,25 +844,52 @@ class GameEngine:
     async def run_day(self):
         """Execute day phase - speeches and voting"""
         self.add_log("phase", "开始白天发言环节")
+        self.day_aborted = False
         await self.emit_state()
-        
+
         # Speeches
         for seat in sorted(self.get_alive_seats()):
+            if self.day_aborted:
+                break
             player = self.players[seat]
-            
+            if not player.alive:
+                continue
+
+            # 白狼王 AI 在发言前判断是否自爆带人
+            if player.role == Role.WHITE_WOLF and not player.is_human:
+                if await self.maybe_white_wolf_self_explode(player):
+                    break
+
             if player.is_human:
-                response = await self.wait_for_human(seat, "speech", build_human_speech_options())
+                options = build_human_speech_options()
+                if player.role == Role.WHITE_WOLF:
+                    options = {
+                        **options,
+                        "can_self_explode": True,
+                        "self_explode_candidates": [s for s in self.get_alive_seats() if s != seat],
+                        "message": "请发言；或选择自爆带走一名玩家（自爆后白天提前结束）",
+                    }
+                response = await self.wait_for_human(seat, "speech", options)
+                if (
+                    player.role == Role.WHITE_WOLF
+                    and response
+                    and response.get("self_explode")
+                    and isinstance(response.get("target"), int)
+                ):
+                    if await self.white_wolf_self_explode(seat, int(response["target"])):
+                        break
                 speech = resolve_human_speech(response)
             else:
                 speech = await self.generate_ai_speech(player)
-            
+
             payload = build_speech_log(seat, speech, self.extract_speech_meta)
             self.add_log(payload["type"], payload["content"], seat=payload["seat"], meta=payload["meta"])
             await self.emit_state()
             await asyncio.sleep(0.5)  # Brief pause between speeches
-        
-        # Voting
-        await self.run_vote()
+
+        # Voting（若白天因自爆中断则跳过）
+        if not self.day_aborted:
+            await self.run_vote()
 
     def build_system_prompt(self, player: Player) -> str:
         return build_ai_system_prompt(player)
@@ -907,10 +959,10 @@ class GameEngine:
         """Hunter shoots on death"""
         hunter = self.players[hunter_seat]
         candidates = [s for s in self.get_alive_seats() if s != hunter_seat]
-        
+
         if not candidates:
             return
-        
+
         if hunter.is_human:
             response = await self.wait_for_human(hunter_seat, "hunter", {
                 "candidates": candidates,
@@ -918,8 +970,8 @@ class GameEngine:
             })
             target = response.get("target") if response else None
         else:
-            target = random.choice(candidates)
-        
+            target = await self.generate_ai_hunter_shot(hunter, candidates)
+
         if target and target in candidates:
             self.players[target].alive = False
             self.add_log(
@@ -929,6 +981,101 @@ class GameEngine:
                 meta={"hunter": hunter_seat, "target": target},
             )
             await self.emit_state()
+
+    async def wolf_king_action(self, wolf_king_seat: int, trigger_cause: str):
+        """狼王出局时开枪带走一人。被毒/自爆/作为最后一狼出局等情况由调用方过滤。"""
+        wolf_king = self.players[wolf_king_seat]
+        candidates = [s for s in self.get_alive_seats() if s != wolf_king_seat]
+        if not candidates:
+            return
+
+        if wolf_king.is_human:
+            response = await self.wait_for_human(wolf_king_seat, "wolf_king", {
+                "candidates": candidates,
+                "message": "你是狼王，出局可开枪带走一人；选择目标或点击不开枪",
+            })
+            target = response.get("target") if response else None
+        else:
+            target = await self.generate_ai_wolf_king_shot(wolf_king, candidates, trigger_cause)
+
+        if target and target in candidates:
+            self.add_log(
+                "wolf_king",
+                f"狼王{wolf_king_seat}号开枪带走了{target}号",
+                seat=wolf_king_seat,
+                meta={"wolf_king": wolf_king_seat, "target": target, "trigger": trigger_cause},
+            )
+            await self.eliminate_player(
+                target,
+                "wolf_king_shot",
+                allow_hunter=True,
+                allow_wolf_king=True,
+                context={"shooter": wolf_king_seat},
+            )
+            await self.emit_state()
+
+    async def beauty_action(self):
+        """狼美人夜间魅惑一名玩家（不能与上次相同）。"""
+        from game_night_roles import run_beauty_action
+        await run_beauty_action(self)
+
+    async def white_wolf_self_explode(self, white_wolf_seat: int, target: int) -> bool:
+        """白狼王白天自爆带走一人，触发后跳过当日剩余发言与投票。"""
+        white_wolf = self.players.get(white_wolf_seat)
+        if not white_wolf or not white_wolf.alive or white_wolf.role != Role.WHITE_WOLF:
+            return False
+        if target == white_wolf_seat or target not in self.get_alive_seats():
+            return False
+
+        white_wolf.white_wolf_exploded = True
+        white_wolf.alive = False
+
+        self.add_log(
+            "white_wolf_explode",
+            f"{white_wolf_seat}号白狼王自爆，带走了{target}号！白天提前结束。",
+            seat=white_wolf_seat,
+            meta={"seat": white_wolf_seat, "target": target, "action": "self_explode"},
+        )
+
+        # 白狼王自身死亡同时处理情侣殉情等连锁；不触发狼王/猎人开枪。
+        lover_seat = self.players[white_wolf_seat].lover
+        if lover_seat and self.players.get(lover_seat) and self.players[lover_seat].alive:
+            self.players[lover_seat].alive = False
+            self.add_log(
+                "system",
+                f"{lover_seat}号因情侣殉情而死亡。",
+                meta={"seat": lover_seat, "cause": "lover_suicide", "lover_of": white_wolf_seat},
+            )
+
+        # 目标按 white_wolf_explode 死因处理；不再触发狼王开枪（同样不允许chained wolf_king_shot 形成循环）。
+        await self.eliminate_player(
+            target,
+            "white_wolf_explode",
+            allow_hunter=True,
+            allow_wolf_king=False,
+            context={"shooter": white_wolf_seat},
+        )
+
+        self.day_aborted = True
+        await self.emit_state()
+        return True
+
+    async def maybe_white_wolf_self_explode(self, white_wolf) -> bool:
+        """在白狼王自己的发言回合，提供自爆机会；返回是否已自爆。"""
+        if white_wolf.role != Role.WHITE_WOLF or not white_wolf.alive:
+            return False
+        candidates = [s for s in self.get_alive_seats() if s != white_wolf.seat]
+        if not candidates:
+            return False
+
+        if white_wolf.is_human:
+            # 人类玩家通过 speech action 一并选择是否自爆（前端在选项里展示自爆按钮）。
+            return False
+
+        target = await self.generate_ai_white_wolf_explode(white_wolf, candidates)
+        if target is None:
+            return False
+        return await self.white_wolf_self_explode(white_wolf.seat, target)
 
     # ========== Main Game Loop ==========
 
@@ -970,7 +1117,7 @@ class GameEngine:
         try:
             from game_stats import stats_manager
             
-            end_time = datetime.now()
+            end_time = datetime.now(UTC)
             game_record = build_game_record(
                 game_id=self.game_id,
                 start_time=self.start_time,

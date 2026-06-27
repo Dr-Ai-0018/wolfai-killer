@@ -60,18 +60,29 @@ export function applyRoleResult(roleState, data, type) {
   }
 }
 
-export async function fetchInitialPlayerContext(api, gameId) {
+export async function fetchInitialPlayerContext(api, gameId, seatHint = null) {
   const playersRes = await api.getPlayers(gameId)
   const players = playersRes.data
-  const humanPlayer = players.find((player) => player.is_human)
-  if (!humanPlayer) {
-    return { players, mySeat: null, myRole: null }
+  const humanSeats = players.filter((p) => p.is_human).map((p) => p.seat)
+
+  // 优先认 URL 上指定的座位；其次单真人时自动落到那一位（保留原 UX）
+  let resolvedSeat = null
+  if (seatHint != null && humanSeats.includes(Number(seatHint))) {
+    resolvedSeat = Number(seatHint)
+  } else if (humanSeats.length === 1) {
+    resolvedSeat = humanSeats[0]
   }
 
-  const viewRes = await api.getPlayerView(gameId, humanPlayer.seat)
+  if (resolvedSeat == null) {
+    // 多真人 + 未指定 → 由 UI 弹选座
+    return { players, mySeat: null, myRole: null, humanSeats }
+  }
+
+  const viewRes = await api.getPlayerView(gameId, resolvedSeat)
   return {
     players,
-    mySeat: humanPlayer.seat,
+    mySeat: resolvedSeat,
     myRole: viewRes.data,
+    humanSeats,
   }
 }

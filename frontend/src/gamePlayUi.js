@@ -43,6 +43,9 @@ const ROLE_ICONS = {
   共济会: '🤝',
   被诅咒者: '🕯️',
   受祝福者: '✨',
+  狼王: '👑',
+  白狼王: '🐺',
+  狼美人: '💋',
 }
 
 const ROLE_ANNOUNCEMENT_ICONS = {
@@ -56,6 +59,9 @@ const ROLE_ANNOUNCEMENT_ICONS = {
   替罪羊: '🐐',
   丘比特: '💘',
   野孩子: '🧒',
+  狼美人: '💋',
+  狼王: '👑',
+  白狼王: '🐺',
 }
 
 export function getPhaseText(phase) {
@@ -140,8 +146,9 @@ export function formatCountdown(seconds) {
 
 export function canSelectTarget(player, mySeat, pendingAction, needsTargetSelection) {
   if (!needsTargetSelection) return false
-  if (!player.alive && pendingAction?.action_type !== 'hunter') return false
-  if (player.seat === mySeat && pendingAction?.action_type !== 'guard') return false
+  const actionType = pendingAction?.action_type
+  if (!player.alive && actionType !== 'hunter' && actionType !== 'wolf_king') return false
+  if (player.seat === mySeat && actionType !== 'guard') return false
   const candidates = pendingAction?.options?.candidates || []
   if (candidates.length > 0 && !candidates.includes(player.seat)) return false
   return true

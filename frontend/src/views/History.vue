@@ -227,6 +227,7 @@
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { statsApi } from '@/api'
+import { formatDateTime } from '@/timezone'
 
 const router = useRouter()
 
@@ -292,11 +293,7 @@ const formatGameId = (id) => {
   return id
 }
 
-const formatDate = (dateStr) => {
-  if (!dateStr) return '-'
-  const date = new Date(dateStr)
-  return date.toLocaleString('zh-CN')
-}
+const formatDate = (dateStr) => formatDateTime(dateStr)
 
 const formatDuration = (seconds) => {
   if (!seconds) return '-'
