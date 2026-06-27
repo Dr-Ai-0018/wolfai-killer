@@ -1,10 +1,6 @@
+"""FastAPI 路由层。
+
+子模块各自定义 `router = APIRouter(...)`，由 [app.main](../main.py) 用 include_router 装载。
+本包**不在 __init__.py 里 re-export router 对象**——避免导入 `app.routers` 时把所有
+子模块都拽进来；测试用 [test_app_skeleton.py](../../tests/test_app_skeleton.py) 守住这一点。
 """
-已抽离的路由集合。
-
-当前仅 admin 路由在 backend/app 骨架中完成模块化。
-game 与 stats 仍由 backend/app.py 直接提供，尚未迁入此目录。
-"""
-
-from .admin import router as admin_router
-
-__all__ = ["admin_router"]

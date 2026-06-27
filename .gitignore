@@ -31,10 +31,14 @@ htmlcov/
 
 # Backend data / runtime
 backend/logs/
-backend/*.db
-backend/**/games.db
+backend/**/*.db
+backend/**/*.db-journal
+backend/**/*.db-shm
+backend/**/*.db-wal
 backend/data/game_history.json
 backend/data/game_stats.json
+backend/data/game_history.json.legacy
+backend/data/game_stats.json.legacy
 backend/data/games/
 backend/data/reports/
 backend/backend/data/

@@ -8,6 +8,9 @@ import unittest
 
 from fastapi.testclient import TestClient
 
+import app.routers.admin as admin_router_module
+from app.core.runtime import get_game_manager
+
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -24,8 +27,9 @@ GAME_ENGINE_MODULE = sys.modules["game_engine"]
 
 class ApiSmokeTests(unittest.TestCase):
     def setUp(self):
-        APPFILE.game_manager.games.clear()
-        APPFILE.game_manager.connections.clear()
+        game_manager = get_game_manager()
+        game_manager.games.clear()
+        game_manager.connections.clear()
         self.client = TestClient(APPFILE.app)
         self.original_admin_password = os.environ.get("WEREWOLF_ADMIN_PASSWORD")
         self.original_jwt_secret = os.environ.get("WEREWOLF_JWT_SECRET")
@@ -136,7 +140,7 @@ class ApiSmokeTests(unittest.TestCase):
         created = self.client.post("/api/game/create", json=payload)
         self.assertEqual(created.status_code, 200)
         game_id = created.json()["game_id"]
-        engine = APPFILE.game_manager.get_game(game_id)
+        engine = get_game_manager().get_game(game_id)
 
         self.assertIsNotNone(engine)
         self.assertEqual(engine.total_players, 7)
@@ -187,8 +191,6 @@ class ApiSmokeTests(unittest.TestCase):
 
         config_path = ROOT / "config.yaml"
         original_config = config_path.read_text(encoding="utf-8")
-        original_set_key = APPFILE.set_key
-
         with tempfile.TemporaryDirectory() as tmpdir:
             temp_env = pathlib.Path(tmpdir) / ".env"
             temp_env.write_text("", encoding="utf-8")
@@ -196,7 +198,7 @@ class ApiSmokeTests(unittest.TestCase):
             def fake_set_key(path, key, value):
                 return str(temp_env), key, value
 
-            APPFILE.set_key = fake_set_key
+            APPFILE.app.dependency_overrides[admin_router_module.get_set_key] = lambda: fake_set_key
             try:
                 update = self.client.post(
                     "/api/admin/config",
@@ -211,8 +213,8 @@ class ApiSmokeTests(unittest.TestCase):
                 self.assertTrue(update.json()["success"])
             finally:
                 config_path.write_text(original_config, encoding="utf-8")
-                APPFILE.set_key = original_set_key
-                APPFILE.game_manager.load_config()
+                APPFILE.app.dependency_overrides.pop(admin_router_module.get_set_key, None)
+                get_game_manager().load_config()
 
         refresh = self.client.post("/api/admin/refresh", headers=headers)
         self.assertEqual(refresh.status_code, 200)
@@ -240,8 +242,8 @@ class ApiSmokeTests(unittest.TestCase):
             async def get(self, url, headers=None):
                 return FakeResponse()
 
-        original_async_client = APPFILE.httpx.AsyncClient
-        APPFILE.httpx.AsyncClient = FakeAsyncClient
+        original_async_client = admin_router_module.httpx.AsyncClient
+        admin_router_module.httpx.AsyncClient = FakeAsyncClient
         try:
             fetched = self.client.post(
                 "/api/admin/fetch-models",
@@ -252,7 +254,7 @@ class ApiSmokeTests(unittest.TestCase):
             self.assertTrue(fetched.json()["success"])
             self.assertEqual(fetched.json()["model_ids"], ["gpt-5.4-mini", "gpt-5.2"])
         finally:
-            APPFILE.httpx.AsyncClient = original_async_client
+            admin_router_module.httpx.AsyncClient = original_async_client
 
     def test_websocket_connect_ping_and_action(self):
         payload = {
@@ -278,7 +280,7 @@ class ApiSmokeTests(unittest.TestCase):
         created = self.client.post("/api/game/create", json=payload)
         self.assertEqual(created.status_code, 200)
         game_id = created.json()["game_id"]
-        engine = APPFILE.game_manager.get_game(game_id)
+        engine = get_game_manager().get_game(game_id)
         assert engine is not None
 
         captured_actions = []
@@ -331,7 +333,7 @@ class ApiSmokeTests(unittest.TestCase):
         created = self.client.post("/api/game/create", json=payload)
         self.assertEqual(created.status_code, 200)
         game_id = created.json()["game_id"]
-        engine = APPFILE.game_manager.get_game(game_id)
+        engine = get_game_manager().get_game(game_id)
         assert engine is not None
 
         original_sleep = GAME_ENGINE_MODULE.asyncio.sleep
