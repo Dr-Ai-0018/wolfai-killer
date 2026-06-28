@@ -190,8 +190,8 @@
           </svg>
           
           <!-- Players -->
-          <div v-for="(player, index) in players" :key="player.seat"
-               :style="getPlayerPosition(index, players.length)"
+          <div v-for="player in players" :key="player.seat"
+               :style="getPlayerPosition(player)"
                class="absolute transform -translate-x-1/2 -translate-y-1/2 z-20">
             
             <!-- Vote Count Badge -->
@@ -700,6 +700,9 @@ const gameState = ref({
   },
 })
 const players = ref([])
+// 对局开局时冻结的总座位数。座位坐标用这个算，不用 players.length——
+// 后者是派生值，任何过滤都会让座位角度漂移（roadmap #25）。
+const totalPlayers = ref(0)
 const gameLogs = ref([])
 const myRole = ref(null)
 const mySeat = ref(null)
@@ -802,12 +805,15 @@ const getLogClass = (log) => getLogClassName(log.type)
 
 const getLogTextClass = (log) => getLogTextClassName(log.type)
 
-const getPlayerPosition = (index, total) => {
-  return getPlayerPositionStyle(index, total)
+// 按 seat 而不是数组 index 算位置：座位号是稳定的，数组顺序不应假定连续。
+const getPlayerPosition = (player) => {
+  const total = totalPlayers.value || players.value.length || 12
+  return getPlayerPositionStyle(player.seat - 1, total)
 }
 
 const getVoteLineCoords = (voter, target) => {
-  return buildVoteLineCoords(voter, target, players.value.length || 12)
+  const total = totalPlayers.value || players.value.length || 12
+  return buildVoteLineCoords(voter, target, total)
 }
 
 const handleImageError = (e) => {
@@ -1008,6 +1014,8 @@ onMounted(async () => {
       gameApi, gameId.value, seatFromRoute.value,
     )
     players.value = initialContext.players
+    // 冻结一次；后续 WS state 推送不再覆盖 totalPlayers
+    totalPlayers.value = initialContext.players.length
     mySeat.value = initialContext.mySeat
     myRole.value = initialContext.myRole
     availableHumanSeats.value = initialContext.humanSeats || []
