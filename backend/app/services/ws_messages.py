@@ -1,5 +1,12 @@
 """
 WebSocket 连接初始化与消息处理辅助逻辑。
+
+入站消息约定（前端送给后端）：
+- {"type": "ping"}                     → {"event": "pong"}
+- {"type": "action", "data": {...}}    → {"event": "action_received", "data": {"success": bool}}
+
+任何 malformed 入站（非 dict / 缺 type / type 不是字符串 / 未知 type）→
+返回 {"event": "error", "data": {"message": ...}}，永不抛异常打挂 WS 连接（#19）。
 """
 
 from typing import Any, Dict, Optional
@@ -32,17 +39,36 @@ def build_missing_game_payload() -> Dict[str, Any]:
     return {"event": "error", "data": {"message": "未找到该对局"}}
 
 
-def handle_websocket_message(engine: Any, seat: int, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """处理单条 websocket 消息，必要时返回响应消息。"""
+def build_error_payload(message: str) -> Dict[str, Any]:
+    """malformed / 未知消息时的错误响应。客户端可据此做 UI 提示或丢弃。"""
+    return {"event": "error", "data": {"message": message}}
+
+
+def handle_websocket_message(engine: Any, seat: int, data: Any) -> Optional[Dict[str, Any]]:
+    """处理单条 websocket 入站消息，返回需要回发给该客户端的消息或 None。
+
+    防御性校验：任何 schema 不符直接返回 error 事件，绝不抛异常——
+    WS 连接被一条脏 payload 干断会让真人玩家莫名其妙断线。
+    """
+    if not isinstance(data, dict):
+        return build_error_payload("WebSocket payload 必须是 JSON 对象")
+
     message_type = data.get("type")
-    if message_type == "action":
-        action_data = data.get("data", {})
-        if engine.waiting_for_human == seat:
-            success = engine.submit_human_action(seat, action_data)
-            return {"event": "action_received", "data": {"success": success}}
-        return None
+    if not isinstance(message_type, str):
+        return build_error_payload("消息缺少 type 字段或类型错误")
 
     if message_type == "ping":
         return {"event": "pong", "data": {}}
 
-    return None
+    if message_type == "action":
+        action_data = data.get("data", {})
+        if not isinstance(action_data, dict):
+            return build_error_payload("action.data 必须是对象")
+        if engine.waiting_for_human != seat:
+            # 不是该座位的回合：静默忽略（不暴露 engine 当前在等谁，
+            # 也不让旁观者通过试探回执猜测对局状态）。保留旧行为。
+            return None
+        success = engine.submit_human_action(seat, action_data)
+        return {"event": "action_received", "data": {"success": bool(success)}}
+
+    return build_error_payload(f"未知消息类型：{message_type}")
