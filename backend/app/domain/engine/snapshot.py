@@ -1,0 +1,138 @@
+"""GameEngine 快照序列化 mixin。"""
+
+from __future__ import annotations
+
+import inspect
+from datetime import UTC, datetime
+from typing import Any, Callable, Dict, Optional
+
+from app.domain.catalog import PERSONALITY_MAP
+from .state import GamePhase, Player
+
+
+def _datetime_to_snapshot(value: Optional[datetime]) -> Optional[str]:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    value = value.astimezone(UTC)
+    return value.isoformat().replace("+00:00", "Z")
+
+
+def _datetime_from_snapshot(value: Optional[str]) -> Optional[datetime]:
+    if not value:
+        return None
+    text = value[:-1] + "+00:00" if value.endswith("Z") else value
+    return datetime.fromisoformat(text)
+
+
+def _int_dict(data: Dict[Any, Any]) -> Dict[int, Any]:
+    return {int(k): v for k, v in (data or {}).items()}
+
+
+class _SnapshotMixin:
+    async def _maybe_snapshot(self) -> None:
+        if self.snapshot_repo is None:
+            return
+        try:
+            result = self.snapshot_repo.save_snapshot(self.game_id, self.to_snapshot(), datetime.now(UTC))
+            if inspect.isawaitable(result):
+                await result
+        except Exception as exc:
+            self.add_log(
+                "snapshot_failure",
+                f"保存对局快照失败：{exc}",
+                is_public=False,
+                meta={"error": str(exc), "error_type": type(exc).__name__},
+            )
+
+    def to_snapshot(self) -> Dict[str, Any]:
+        return {
+            "game_id": self.game_id,
+            "phase": self.phase.value,
+            "day_count": self.day_count,
+            "night_count": self.night_count,
+            "paused": self.paused,
+            "winner": self.winner,
+            "day_aborted": self.day_aborted,
+            "powers_disabled": self.powers_disabled,
+            "angel_victory_seat": self.angel_victory_seat,
+            "current_action_role": self.current_action_role,
+            "current_action_message": self.current_action_message,
+            "waiting_for_human": self.waiting_for_human,
+            "human_action_type": self.human_action_type,
+            "human_action_options": self.human_action_options,
+            "players": {seat: player.to_snapshot_dict() for seat, player in self.players.items()},
+            "logs": list(self.logs),
+            "log_sequence": self.log_sequence,
+            "phantom_actions": list(self.phantom_actions),
+            "day_summary": self.build_day_summary(),
+            "current_votes": dict(self.current_votes),
+            "vote_counts": dict(self.vote_counts),
+            "total_players": self.total_players,
+            "num_wolves": self.num_wolves,
+            "start_time": _datetime_to_snapshot(self.start_time),
+            "god_mode_password": self.god_mode_password,
+            "restricted_voters_next_day": (
+                sorted(self.restricted_voters_next_day)
+                if self.restricted_voters_next_day is not None
+                else None
+            ),
+            "cupid_paired": self.cupid_paired,
+            "human_response": self.human_response,
+            "night_kill_target": self.night_kill_target,
+            "night_healed": self.night_healed,
+            "night_poisoned": self.night_poisoned,
+            "night_guarded": self.night_guarded,
+        }
+
+    @classmethod
+    def from_snapshot(
+        cls,
+        snap: Dict[str, Any],
+        config: Dict[str, Any],
+        broadcast: Optional[Callable] = None,
+    ):
+        engine = cls(
+            snap["game_id"],
+            config,
+            god_mode_password=snap.get("god_mode_password"),
+        )
+        if broadcast is not None:
+            engine.set_broadcast(broadcast)
+
+        engine.phase = GamePhase(snap.get("phase", GamePhase.WAITING.value))
+        engine.day_count = int(snap.get("day_count") or 0)
+        engine.night_count = int(snap.get("night_count") or 0)
+        engine.paused = bool(snap.get("paused", False))
+        engine.winner = snap.get("winner")
+        engine.day_aborted = bool(snap.get("day_aborted", False))
+        engine.powers_disabled = bool(snap.get("powers_disabled", False))
+        engine.angel_victory_seat = snap.get("angel_victory_seat")
+        engine.current_action_role = snap.get("current_action_role")
+        engine.current_action_message = snap.get("current_action_message")
+        engine.waiting_for_human = snap.get("waiting_for_human")
+        engine.human_action_type = snap.get("human_action_type")
+        engine.human_action_options = dict(snap.get("human_action_options") or {})
+        engine.players = {
+            int(seat): Player.from_snapshot_dict(player_data, PERSONALITY_MAP)
+            for seat, player_data in (snap.get("players") or {}).items()
+        }
+        engine.logs = list(snap.get("logs") or [])
+        engine.log_sequence = int(snap.get("log_sequence") or len(engine.logs))
+        engine.phantom_actions = list(snap.get("phantom_actions") or [])
+        engine.day_summary = dict(snap.get("day_summary") or {})
+        engine.current_votes = _int_dict(snap.get("current_votes") or {})
+        engine.vote_counts = _int_dict(snap.get("vote_counts") or {})
+        engine.total_players = int(snap.get("total_players") or len(engine.players))
+        engine.num_wolves = int(snap.get("num_wolves") or 0)
+        engine.start_time = _datetime_from_snapshot(snap.get("start_time"))
+        restricted = snap.get("restricted_voters_next_day")
+        engine.restricted_voters_next_day = set(restricted) if restricted is not None else None
+        engine.cupid_paired = bool(snap.get("cupid_paired", False))
+        engine.human_response = snap.get("human_response")
+        engine.night_kill_target = snap.get("night_kill_target")
+        engine.night_healed = bool(snap.get("night_healed", False))
+        engine.night_poisoned = snap.get("night_poisoned")
+        engine.night_guarded = snap.get("night_guarded")
+        return engine

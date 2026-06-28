@@ -8,6 +8,7 @@ from .queries import _QueriesMixin
 from .llm import _LLMMixin, _AIGeneratorsMixin
 from .actions import _ActionsMixin
 from .orchestration import _OrchestrationMixin
+from .snapshot import _SnapshotMixin
 
 
 class GameEngine(
@@ -15,6 +16,7 @@ class GameEngine(
     _ActionsMixin,
     _AIGeneratorsMixin,
     _LLMMixin,
+    _SnapshotMixin,
     _QueriesMixin,
     _LoggingMixin,
     _WsGatewayMixin,

@@ -24,6 +24,10 @@ def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
+def _int_key_dict(data: Dict[Any, Any]) -> Dict[int, Any]:
+    return {int(k): v for k, v in (data or {}).items()}
+
+
 class GamePhase(Enum):
     WAITING = "waiting"
     NIGHT = "night"
@@ -62,6 +66,69 @@ class Player:
     blessing_used: bool = False  # 受祝福者是否已抵挡过一次袭击
     charm_target: Optional[int] = None  # 狼美人最近一次魅惑的玩家
     white_wolf_exploded: bool = False  # 白狼王是否已自爆
+
+    def to_snapshot_dict(self) -> Dict[str, Any]:
+        return {
+            "seat": self.seat,
+            "role": self.role.value,
+            "camp": self.camp.value,
+            "is_human": self.is_human,
+            "model_name": self.model_name,
+            "personality": self.personality.code if self.personality else None,
+            "avatar": self.avatar,
+            "alive": self.alive,
+            "has_heal": self.has_heal,
+            "has_poison": self.has_poison,
+            "seer_results": dict(self.seer_results),
+            "guard_last_target": self.guard_last_target,
+            "fox_checks": dict(self.fox_checks),
+            "fox_power_active": self.fox_power_active,
+            "angel_active": self.angel_active,
+            "scapegoat_allow_voters": list(self.scapegoat_allow_voters),
+            "lover": self.lover,
+            "idiot_revealed": self.idiot_revealed,
+            "elder_lives": self.elder_lives,
+            "can_vote": self.can_vote,
+            "idol": self.idol,
+            "wild_child_awakened": self.wild_child_awakened,
+            "mason_peers": list(self.mason_peers),
+            "cursed_turned": self.cursed_turned,
+            "blessing_used": self.blessing_used,
+            "charm_target": self.charm_target,
+            "white_wolf_exploded": self.white_wolf_exploded,
+        }
+
+    @classmethod
+    def from_snapshot_dict(cls, data: Dict[str, Any], personality_map: Dict[str, Personality]) -> "Player":
+        return cls(
+            seat=int(data["seat"]),
+            role=Role(data["role"]),
+            camp=Camp(data["camp"]),
+            is_human=bool(data["is_human"]),
+            model_name=data.get("model_name"),
+            personality=personality_map.get(data.get("personality")),
+            avatar=data.get("avatar", "1f642.webp"),
+            alive=bool(data.get("alive", True)),
+            has_heal=bool(data.get("has_heal", True)),
+            has_poison=bool(data.get("has_poison", True)),
+            seer_results=_int_key_dict(data.get("seer_results") or {}),
+            guard_last_target=data.get("guard_last_target"),
+            fox_checks=_int_key_dict(data.get("fox_checks") or {}),
+            fox_power_active=bool(data.get("fox_power_active", True)),
+            angel_active=bool(data.get("angel_active", True)),
+            scapegoat_allow_voters=list(data.get("scapegoat_allow_voters") or []),
+            lover=data.get("lover"),
+            idiot_revealed=bool(data.get("idiot_revealed", False)),
+            elder_lives=int(data.get("elder_lives", 2)),
+            can_vote=bool(data.get("can_vote", True)),
+            idol=data.get("idol"),
+            wild_child_awakened=bool(data.get("wild_child_awakened", False)),
+            mason_peers=list(data.get("mason_peers") or []),
+            cursed_turned=bool(data.get("cursed_turned", False)),
+            blessing_used=bool(data.get("blessing_used", False)),
+            charm_target=data.get("charm_target"),
+            white_wolf_exploded=bool(data.get("white_wolf_exploded", False)),
+        )
 
     def to_public_dict(self) -> Dict[str, Any]:
         """Public info visible to all"""
@@ -134,6 +201,8 @@ class GameEngineBase:
         self.start_time: Optional[datetime] = None
         self.angel_victory_seat: Optional[int] = None
         self.restricted_voters_next_day: Optional[set[int]] = None
+        self.current_votes: Dict[int, int] = {}
+        self.vote_counts: Dict[int, int] = {}
         
         # 上帝模式
         self.god_mode_password: Optional[str] = god_mode_password
@@ -162,9 +231,11 @@ class GameEngineBase:
 
         # 白天因白狼王自爆而中断时设为 True，跳过剩余发言和投票
         self.day_aborted: bool = False
+        self.day_summary: Dict[str, Any] = {}
         
         # WebSocket broadcast callback
         self.broadcast: Optional[Callable] = None
+        self.snapshot_repo = None
         
         # LLM config
         api_config = config.get("api", {})

@@ -17,6 +17,7 @@ from app.services.game_manager import (
     normalize_model_ids,
     parse_model_timeout_overrides,
 )
+from app.domain.engine import GameEngine, GamePhase
 
 
 class AppManagerTests(unittest.IsolatedAsyncioTestCase):
@@ -79,6 +80,92 @@ class AppManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manager.connections["game-1"][1].messages[0]["event"], "state")
         self.assertEqual(len(manager.connections["game-1"][1].messages), 2)
         self.assertEqual(len(manager.connections["game-1"][2].messages), 1)
+
+    async def test_recover_active_games_loads_snapshots_and_schedules_tasks(self):
+        manager = GameManager(str(ROOT))
+        manager.config = {"api": {"api_key": "sk-test"}}
+        snap1 = GameEngine("recover-1", manager.config).to_snapshot()
+        snap2 = GameEngine("recover-2", manager.config).to_snapshot()
+
+        class FakeRepo:
+            def __init__(self):
+                self.items = [
+                    {"game_id": "recover-1", "snapshot": snap1, "at": None},
+                    {"game_id": "recover-2", "snapshot": snap2, "at": None},
+                ]
+                self.failed = []
+
+            def load_active_snapshots(self):
+                return list(self.items)
+
+            def mark_recovery_failed(self, game_id, reason):
+                self.failed.append((game_id, reason))
+
+        repo = FakeRepo()
+        manager.stats_manager = type("FakeStats", (), {"repo": repo})()
+        scheduled = []
+
+        def fake_create_task(coro):
+            scheduled.append(coro)
+            coro.close()
+            return object()
+
+        with mock.patch("app.services.game_manager.asyncio.create_task", side_effect=fake_create_task):
+            recovered = await manager.recover_active_games()
+
+        self.assertEqual(recovered, 2)
+        self.assertEqual(set(manager.games.keys()), {"recover-1", "recover-2"})
+        self.assertEqual(len(scheduled), 2)
+        self.assertEqual(repo.failed, [])
+
+    async def test_recover_active_games_marks_bad_snapshot_failed_and_continues(self):
+        manager = GameManager(str(ROOT))
+        manager.config = {"api": {"api_key": "sk-test"}}
+        snap = GameEngine("recover-ok", manager.config).to_snapshot()
+
+        class FakeRepo:
+            def __init__(self):
+                self.failed = []
+
+            def load_active_snapshots(self):
+                return [
+                    {"game_id": "broken", "snapshot": {"game_id": "broken", "phase": "bad"}, "at": None},
+                    {"game_id": "recover-ok", "snapshot": snap, "at": None},
+                ]
+
+            def mark_recovery_failed(self, game_id, reason):
+                self.failed.append((game_id, reason))
+
+        repo = FakeRepo()
+        manager.stats_manager = type("FakeStats", (), {"repo": repo})()
+
+        def fake_create_task(coro):
+            coro.close()
+            return object()
+
+        with mock.patch("app.services.game_manager.asyncio.create_task", side_effect=fake_create_task):
+            recovered = await manager.recover_active_games()
+
+        self.assertEqual(recovered, 1)
+        self.assertEqual(list(manager.games.keys()), ["recover-ok"])
+        self.assertEqual(repo.failed[0][0], "broken")
+
+    async def test_resume_recovered_vote_snapshot_continues_next_round(self):
+        manager = GameManager(str(ROOT))
+        engine = GameEngine("recover-vote", {"api": {"api_key": "sk-test"}})
+        engine.phase = GamePhase.VOTE
+        called = {"vote": False}
+
+        async def fake_run_vote():
+            called["vote"] = True
+
+        engine.run_vote = fake_run_vote  # type: ignore[method-assign]
+
+        with mock.patch("app.services.game_manager.run_game_round", mock.AsyncMock(return_value=True)) as run_round:
+            await manager._resume_recovered_game(engine)
+
+        self.assertFalse(called["vote"])
+        run_round.assert_awaited_once_with(engine)
 
 
 if __name__ == "__main__":

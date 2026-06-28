@@ -67,6 +67,7 @@ class _OrchestrationMixin:
 
     async def run_night(self):
         """Execute night phase with role announcements and phantom actions"""
+        await self._maybe_snapshot()
         self.phase = GamePhase.NIGHT
         await execute_night_phase(self)
 
@@ -95,6 +96,7 @@ class _OrchestrationMixin:
 
     async def run_day(self):
         """Execute day phase - speeches and voting"""
+        await self._maybe_snapshot()
         self.add_log("phase", "开始白天发言环节")
         self.day_aborted = False
         await self.emit_state()
@@ -153,6 +155,7 @@ class _OrchestrationMixin:
         await resolve_vote_outcome(self, votes, last_voter_by_target)
 
         await self.emit_state()
+        await self._maybe_snapshot()
 
     async def start(self):
         """Start the game"""
@@ -177,6 +180,7 @@ class _OrchestrationMixin:
         self.add_log(reveal_log["type"], reveal_log["content"])
         
         await self.emit_state()
+        await self._maybe_snapshot()
         
         # 记录游戏统计
         await self._record_game_stats(winner)

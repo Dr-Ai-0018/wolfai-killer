@@ -4,14 +4,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import yaml
 from fastapi import WebSocket
 
-from app.domain.engine import GameEngine
+from app.domain.engine import GameEngine, GamePhase
+from app.domain.loop import run_game_round
+from app.services.stats_facade import stats_manager
 
 
 def normalize_model_ids(raw_models: Any) -> List[str]:
@@ -110,6 +113,7 @@ class GameManager:
         self.games: Dict[str, GameEngine] = {}
         self.connections: Dict[str, Dict[int, WebSocket]] = {}
         self.config: Dict[str, Any] = {}
+        self.stats_manager = stats_manager
 
     def load_config(self):
         self.config = load_game_manager_config(self.base_dir)
@@ -130,6 +134,7 @@ class GameManager:
 
         game_id = f"game_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
         engine = GameEngine(game_id, self.config, god_mode_password=god_mode_password)
+        engine.snapshot_repo = self.stats_manager.repo
 
         async def broadcast(event: str, data: Dict[str, Any], to_seat: Optional[int] = None):
             await self.broadcast_to_game(game_id, event, data, to_seat)
@@ -170,3 +175,39 @@ class GameManager:
     def remove_connection(self, game_id: str, seat: int):
         if game_id in self.connections and seat in self.connections[game_id]:
             del self.connections[game_id][seat]
+
+    async def recover_active_games(self, broadcast: Optional[Callable] = None) -> int:
+        recovered = 0
+        for item in self.stats_manager.repo.load_active_snapshots():
+            game_id = item["game_id"]
+            try:
+                engine = GameEngine.from_snapshot(
+                    item["snapshot"],
+                    self.config,
+                    broadcast=broadcast,
+                )
+                engine.snapshot_repo = self.stats_manager.repo
+                if broadcast is None:
+                    async def recovered_broadcast(event: str, data: Dict[str, Any], to_seat: Optional[int] = None, *, gid=engine.game_id):
+                        await self.broadcast_to_game(gid, event, data, to_seat)
+
+                    engine.set_broadcast(recovered_broadcast)
+                self.games[engine.game_id] = engine
+                self.connections.setdefault(engine.game_id, {})
+                asyncio.create_task(self._resume_recovered_game(engine))
+                recovered += 1
+            except Exception as exc:
+                self.stats_manager.repo.mark_recovery_failed(game_id, str(exc))
+        return recovered
+
+    async def _resume_recovered_game(self, engine: GameEngine) -> None:
+        while engine.phase != GamePhase.ENDED:
+            if engine.phase == GamePhase.DAY:
+                await engine.run_day()
+                winner = engine.check_winner()
+                if winner:
+                    await engine.end_game(winner)
+                    return
+            else:
+                if await run_game_round(engine):
+                    return

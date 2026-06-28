@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Dict, Iterable, List, Optional, Protocol
 
 import sqlalchemy as sa
@@ -24,6 +24,9 @@ from app.storage.models import Game, GameLog, GamePlayer
 
 class GameRepository(Protocol):
     def record_game(self, game_record: Dict[str, Any]) -> None: ...
+    def save_snapshot(self, game_id: str, snapshot: Dict[str, Any], at: datetime) -> None: ...
+    def load_active_snapshots(self) -> List[Dict[str, Any]]: ...
+    def mark_recovery_failed(self, game_id: str, reason: str) -> None: ...
     def get_overview(self) -> Dict[str, Any]: ...
     def get_role_stats(self) -> Dict[str, Any]: ...
     def get_personality_stats(self) -> Dict[str, Any]: ...
@@ -65,6 +68,14 @@ def _serialize_dt(value: Optional[datetime]) -> Optional[str]:
     return iso
 
 
+def _ensure_utc(value: Optional[datetime]) -> Optional[datetime]:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
 # 已知角色（用于 role_stats 输出时把所有角色都列出来，即使本局没人）
 # 与 game_stats.py 的旧 _init_stats 保持一致。
 ROLE_KEYS = [
@@ -82,6 +93,25 @@ class SqliteGameRepository:
 
     def __init__(self, engine: Engine) -> None:
         self.engine = engine
+        self._ensure_snapshot_columns()
+
+    def _ensure_snapshot_columns(self) -> None:
+        inspector = sa.inspect(self.engine)
+        if "games" not in inspector.get_table_names():
+            return
+        existing = {col["name"] for col in inspector.get_columns("games")}
+        statements = []
+        if "snapshot" not in existing:
+            statements.append("ALTER TABLE games ADD COLUMN snapshot JSON")
+        if "snapshot_at" not in existing:
+            statements.append("ALTER TABLE games ADD COLUMN snapshot_at DATETIME")
+        if "is_active" not in existing:
+            statements.append("ALTER TABLE games ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1")
+        if not statements:
+            return
+        with self.engine.begin() as conn:
+            for statement in statements:
+                conn.execute(sa.text(statement))
 
     def close(self) -> None:
         """释放连接池，便于测试在 tmpdir 上跑完后能删 .db 文件（Windows 必需）。"""
@@ -129,6 +159,7 @@ class SqliteGameRepository:
                 total_rounds=int(game_record.get("total_rounds") or 0),
                 winner_camp=game_record.get("winner_camp"),
                 raw_record_path=game_record.get("raw_record_path"),
+                is_active=False,
                 meta=meta,
             )
             session.add(game)
@@ -168,6 +199,64 @@ class SqliteGameRepository:
                     created_at=_parse_iso(log.get("timestamp")),
                 ))
 
+            session.commit()
+
+    def save_snapshot(self, game_id: str, snapshot: Dict[str, Any], at: datetime) -> None:
+        if not game_id:
+            raise ValueError("save_snapshot 缺少 game_id")
+        is_active = snapshot.get("phase") != "ended"
+
+        with Session(self.engine) as session:
+            game = session.get(Game, game_id)
+            if game is None:
+                game = Game(
+                    id=game_id,
+                    started_at=_parse_iso(snapshot.get("start_time")),
+                    total_players=int(snapshot.get("total_players") or 0),
+                    snapshot=snapshot,
+                    snapshot_at=at,
+                    is_active=is_active,
+                    meta={},
+                )
+                session.add(game)
+            else:
+                game.snapshot = snapshot
+                game.snapshot_at = at
+                game.is_active = is_active
+                if game.started_at is None:
+                    game.started_at = _parse_iso(snapshot.get("start_time"))
+                if not game.total_players:
+                    game.total_players = int(snapshot.get("total_players") or 0)
+            session.commit()
+
+    def load_active_snapshots(self) -> List[Dict[str, Any]]:
+        with Session(self.engine) as session:
+            rows = session.exec(
+                select(Game)
+                .where(Game.is_active.is_(True))
+                .where(Game.snapshot.isnot(None))
+                .order_by(Game.snapshot_at.asc(), Game.id.asc())
+            ).all()
+
+        return [
+            {"game_id": game.id, "snapshot": game.snapshot, "at": _ensure_utc(game.snapshot_at)}
+            for game in rows
+        ]
+
+    def mark_recovery_failed(self, game_id: str, reason: str) -> None:
+        with Session(self.engine) as session:
+            game = session.get(Game, game_id)
+            if game is None:
+                return
+            meta = dict(game.meta or {})
+            failures = list(meta.get("recovery_failure") or [])
+            failures.append({
+                "reason": reason,
+                "timestamp": _serialize_dt(datetime.now(UTC)),
+            })
+            meta["recovery_failure"] = failures
+            game.meta = meta
+            game.is_active = False
             session.commit()
 
     # ---------- 聚合查询 ----------

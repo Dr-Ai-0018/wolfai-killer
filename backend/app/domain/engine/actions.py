@@ -31,6 +31,7 @@ class _ActionsMixin:
 
         immediate_result = await resolve_immediate_elimination(self, seat, cause)
         if immediate_result is not None:
+            await self._maybe_snapshot()
             return immediate_result
 
         eliminated = apply_primary_elimination(self, seat, cause)
@@ -39,6 +40,7 @@ class _ActionsMixin:
         await resolve_hunter_chain(self, eliminated, allow_hunter, cause)
         await resolve_wolf_king_chain(self, seat, cause, eliminated, allow_wolf_king)
 
+        await self._maybe_snapshot()
         return eliminated
 
     async def scapegoat_choose_voters(self, scapegoat_seat: int) -> list[int]:

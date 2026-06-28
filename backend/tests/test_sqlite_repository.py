@@ -6,13 +6,17 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import UTC, datetime
 from typing import Any, Dict
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
+from sqlmodel import Session  # noqa: E402
+
 from app.storage.db import create_engine, init_db  # noqa: E402
+from app.storage.models import Game  # noqa: E402
 from app.storage.repository import SqliteGameRepository  # noqa: E402
 
 
@@ -116,6 +120,38 @@ class SqliteRepoBasicTests(unittest.TestCase):
 
             page3 = repo.get_history(page=3, per_page=2)
             self.assertEqual(len(page3["games"]), 1)
+
+    def test_save_snapshot_upserts_active_game(self):
+        with _RepoCtx() as repo:
+            at = datetime(2026, 6, 28, 10, 0, tzinfo=UTC)
+            snapshot = {"game_id": "snap-1", "phase": "night", "total_players": 7, "start_time": "2026-06-28T09:59:00Z"}
+
+            repo.save_snapshot("snap-1", snapshot, at)
+
+            active = repo.load_active_snapshots()
+            self.assertEqual(active, [{"game_id": "snap-1", "snapshot": snapshot, "at": at}])
+
+    def test_load_active_snapshots_excludes_finished_games(self):
+        with _RepoCtx() as repo:
+            at = datetime(2026, 6, 28, 10, 0, tzinfo=UTC)
+            repo.save_snapshot("active", {"game_id": "active", "phase": "day"}, at)
+            repo.record_game(_make_record("finished", players=[]))
+
+            active_ids = [item["game_id"] for item in repo.load_active_snapshots()]
+            self.assertEqual(active_ids, ["active"])
+
+    def test_mark_recovery_failed_deactivates_and_records_reason(self):
+        with _RepoCtx() as repo:
+            repo.save_snapshot("broken", {"game_id": "broken", "phase": "night"}, datetime(2026, 6, 28, 10, 0, tzinfo=UTC))
+
+            repo.mark_recovery_failed("broken", "boom")
+
+            self.assertEqual(repo.load_active_snapshots(), [])
+            with Session(repo.engine) as session:
+                game = session.get(Game, "broken")
+                self.assertIsNotNone(game)
+                self.assertFalse(game.is_active)
+                self.assertEqual(game.meta["recovery_failure"][0]["reason"], "boom")
 
 
 class SqliteRepoAggregationTests(unittest.TestCase):
