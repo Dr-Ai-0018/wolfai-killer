@@ -1,7 +1,9 @@
 import axios from 'axios'
 
-const API_BASE = 'http://localhost:8000'
-const WS_BASE = 'ws://localhost:8000'
+// 默认指向本地开发后端；部署时通过 .env 设 VITE_API_BASE 覆盖。
+// WS_BASE 没显式设定时，自动把 API_BASE 的 http(s) 协议替换成 ws(s) —— 同主机同端口就够了。
+const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:8000'
+const WS_BASE = import.meta.env.VITE_WS_BASE || API_BASE.replace(/^http/, 'ws')
 
 const api = axios.create({
   baseURL: `${API_BASE}/api`,

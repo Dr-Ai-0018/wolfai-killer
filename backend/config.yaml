@@ -20,12 +20,3 @@ game:
   default_players: 12
   default_wolves: 3
   human_action_timeout: 120  # seconds for human player to act
-
-redis:
-  host: localhost
-  port: 6379
-  db: 0
-  game_expire_hours: 1  # expire finished games after 1 hour
-
-database:
-  path: ./logs/games.db

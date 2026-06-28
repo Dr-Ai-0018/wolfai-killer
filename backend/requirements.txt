@@ -1,7 +1,6 @@
 # AI Werewolf Backend Dependencies
 fastapi==0.109.0
 uvicorn[standard]==0.27.0
-redis==5.0.1
 aiosqlite==0.19.0
 sqlalchemy==2.0.25
 sqlmodel==0.0.22
