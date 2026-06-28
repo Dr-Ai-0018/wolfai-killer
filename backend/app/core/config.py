@@ -12,7 +12,7 @@ from pydantic_settings import SettingsConfigDict
 from pydantic_settings import BaseSettings
 from dotenv import load_dotenv
 
-from game_storage import get_default_data_dir
+from app.storage.paths import get_default_data_dir
 
 # Load .env file
 load_dotenv()

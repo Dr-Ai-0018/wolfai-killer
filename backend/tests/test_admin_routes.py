@@ -9,7 +9,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from admin_routes import (
+from app.routers.admin import (
     build_admin_config_updated_response,
     build_fetch_models_error_response,
     build_fetch_models_success_response,

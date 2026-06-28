@@ -8,7 +8,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from game_human import submit_human_action_response, wait_for_human_action
+from app.domain.human import submit_human_action_response, wait_for_human_action
 
 
 class DummyEvent:

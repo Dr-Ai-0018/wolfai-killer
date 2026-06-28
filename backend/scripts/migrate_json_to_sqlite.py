@@ -22,8 +22,8 @@ BACKEND_DIR = os.path.dirname(HERE)
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
-from game_stats import GameStatsManager  # noqa: E402
-from game_storage import build_storage_paths  # noqa: E402
+from app.services.stats_facade import GameStatsManager  # noqa: E402
+from app.storage.paths import build_storage_paths  # noqa: E402
 
 
 def _load_json(path: str) -> Any:

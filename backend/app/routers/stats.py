@@ -5,8 +5,8 @@
 from fastapi import APIRouter, Depends
 
 from app.core.runtime import get_game_manager
-from app_readonly import build_stats_overview_payload, get_stats_game_detail_or_404
-from game_stats import stats_manager
+from app.services.lookups import build_stats_overview_payload, get_stats_game_detail_or_404
+from app.services.stats_facade import stats_manager
 
 
 router = APIRouter(prefix="/api/stats")

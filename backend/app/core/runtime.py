@@ -4,7 +4,7 @@
 
 from typing import Optional
 
-from app_manager import GameManager, normalize_model_ids as _normalize_model_ids
+from app.services.game_manager import GameManager, normalize_model_ids as _normalize_model_ids
 
 _game_manager: Optional[GameManager] = None
 

@@ -22,7 +22,7 @@ APPFILE = importlib.util.module_from_spec(SPEC)
 sys.modules["wolf_backend_app_smoke"] = APPFILE
 assert SPEC.loader is not None
 SPEC.loader.exec_module(APPFILE)
-GAME_ENGINE_MODULE = sys.modules["game_engine"]
+GAME_ENGINE_MODULE = sys.modules["app.domain.engine"]
 
 
 class ApiSmokeTests(unittest.TestCase):

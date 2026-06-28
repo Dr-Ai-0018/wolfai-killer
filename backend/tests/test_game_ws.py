@@ -7,7 +7,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from game_ws import build_connected_payload, build_missing_game_payload, handle_websocket_message
+from app.services.ws_messages import build_connected_payload, build_missing_game_payload, handle_websocket_message
 
 
 class DummyPhase:

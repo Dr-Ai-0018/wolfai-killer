@@ -8,9 +8,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from game_catalog import Camp, Role
-from game_engine import Player
-from game_setup import assign_mason_peers, build_player_specs, resolve_ai_model_name
+from app.domain.catalog import Camp, Role
+from app.domain.engine import Player
+from app.domain.setup import assign_mason_peers, build_player_specs, resolve_ai_model_name
 
 
 class GameSetupTests(unittest.TestCase):

@@ -7,7 +7,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from game_review import build_day_summary, build_public_claim_summary, extract_speech_meta
+from app.domain.review import build_day_summary, build_public_claim_summary, extract_speech_meta
 
 
 class GameReviewHelpersTests(unittest.TestCase):

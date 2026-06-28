@@ -7,8 +7,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from game_engine import GameEngine, GamePhase
-from game_night_resolution import append_unique_deaths, build_night_announcement, should_apply_wolf_kill
+from app.domain.engine import GameEngine, GamePhase
+from app.domain.night.resolution import append_unique_deaths, build_night_announcement, should_apply_wolf_kill
 
 
 class GameNightResolutionTests(unittest.TestCase):

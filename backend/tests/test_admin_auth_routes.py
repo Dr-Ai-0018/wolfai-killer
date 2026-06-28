@@ -7,7 +7,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from admin_auth_routes import (
+from app.routers.admin import (
     build_admin_check_payload,
     build_admin_login_success_payload,
     build_admin_refresh_payload,

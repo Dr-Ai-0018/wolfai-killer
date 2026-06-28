@@ -7,7 +7,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from game_vote import (
+from app.domain.vote import (
     apply_vote_rights,
     build_cast_vote_log,
     build_human_vote_options,

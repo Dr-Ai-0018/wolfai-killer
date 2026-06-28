@@ -7,8 +7,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app_create import build_create_game_response, build_game_setup_kwargs, build_preset_response_payload, resolve_god_mode_password
-from app_requests import CreateGameRequest
+from app.services.game_creation import build_create_game_response, build_game_setup_kwargs, build_preset_response_payload, resolve_god_mode_password
+from app.schemas.requests import CreateGameRequest
 
 
 class DummyPhase:

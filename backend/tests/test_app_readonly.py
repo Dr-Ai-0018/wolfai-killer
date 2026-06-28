@@ -9,7 +9,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app_readonly import (
+from app.services.lookups import (
     build_admin_config_payload,
     build_model_catalog,
     build_stats_overview_payload,

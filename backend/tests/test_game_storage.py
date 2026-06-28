@@ -10,8 +10,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from game_stats import GameStatsManager
-from game_storage import build_storage_paths, ensure_storage_dirs, get_default_data_dir
+from app.services.stats_facade import GameStatsManager
+from app.storage.paths import build_storage_paths, ensure_storage_dirs, get_default_data_dir
 
 
 class GameStorageTests(unittest.TestCase):

@@ -11,7 +11,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from admin_auth import create_admin_token, get_admin_password, get_jwt_secret, verify_token
+from app.core.auth import create_admin_token, get_admin_password, get_jwt_secret, verify_token
 
 
 class AdminAuthTests(unittest.TestCase):

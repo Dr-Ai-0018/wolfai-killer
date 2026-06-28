@@ -7,7 +7,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from game_night_actions import (
+from app.domain.night.actions import (
     build_fox_action_log,
     build_fox_lose_power_log,
     build_fox_phantom_summary,

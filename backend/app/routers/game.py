@@ -6,24 +6,24 @@ import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, Header
 
-from admin_routes import build_god_mode_verify_response
+from app.routers.admin import build_god_mode_verify_response
 from app.core.runtime import get_game_manager
-from app_create import build_create_game_response, build_game_setup_kwargs, resolve_god_mode_password
-from app_game_control import (
+from app.services.game_creation import build_create_game_response, build_game_setup_kwargs, resolve_god_mode_password
+from app.services.game_control import (
     pause_game_response,
     resume_game_response,
     start_game_response,
     submit_action_response,
 )
-from app_game_read import (
+from app.services.game_read import (
     get_game_log_response,
     get_game_player_view_response,
     get_game_players_response,
     get_game_status_response,
 )
-from app_requests import ActionRequest, CreateGameRequest, GodModeVerifyRequest, validate_role_balance
-from game_presets import apply_game_preset_to_request, get_game_preset
-from game_views import build_phantom_actions_payload, get_engine_or_404, verify_god_mode_access
+from app.schemas.requests import ActionRequest, CreateGameRequest, GodModeVerifyRequest, validate_role_balance
+from app.domain.presets import apply_game_preset_to_request, get_game_preset
+from app.services.god_mode import build_phantom_actions_payload, get_engine_or_404, verify_god_mode_access
 
 
 router = APIRouter(prefix="/api/game")

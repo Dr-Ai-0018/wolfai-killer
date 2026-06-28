@@ -7,9 +7,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from game_catalog import Camp, Role
-from game_engine import Player
-from game_first_night import run_cupid_action, run_wild_child_action
+from app.domain.catalog import Camp, Role
+from app.domain.engine import Player
+from app.domain.first_night import run_cupid_action, run_wild_child_action
 
 
 class FirstNightEngineStub:

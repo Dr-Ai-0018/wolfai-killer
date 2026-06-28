@@ -12,11 +12,11 @@ from dotenv import set_key
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from admin_config import fetch_remote_model_ids, update_admin_config_state
+from app.services.admin_config import fetch_remote_model_ids, update_admin_config_state
 from app.core.auth import create_admin_token, get_admin_password, verify_token
 from app.core.runtime import get_game_manager, get_normalize_model_ids
-from app_readonly import build_admin_config_payload
-from app_requests import AdminConfigUpdate, AdminLoginRequest, FetchModelsRequest
+from app.services.lookups import build_admin_config_payload
+from app.schemas.requests import AdminConfigUpdate, AdminLoginRequest, FetchModelsRequest
 
 
 router = APIRouter(prefix="/api/admin")

@@ -17,8 +17,8 @@ if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
 from app.services.llm_client import LLMHttpError, LLMResult, LLMTimeoutError  # noqa: E402
-from game_catalog import Camp, PERSONALITIES, Role  # noqa: E402
-from game_engine import GameEngine, Player  # noqa: E402
+from app.domain.catalog import Camp, PERSONALITIES, Role  # noqa: E402
+from app.domain.engine import GameEngine, Player  # noqa: E402
 
 
 def _build_engine() -> GameEngine:

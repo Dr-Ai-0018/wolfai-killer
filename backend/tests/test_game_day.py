@@ -7,7 +7,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from game_day import build_human_speech_options, build_speech_log, resolve_human_speech
+from app.domain.day import build_human_speech_options, build_speech_log, resolve_human_speech
 
 
 class GameDayTests(unittest.TestCase):

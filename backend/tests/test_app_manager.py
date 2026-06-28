@@ -10,7 +10,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app_manager import (
+from app.services.game_manager import (
     GameManager,
     list_avatar_files,
     load_game_manager_config,

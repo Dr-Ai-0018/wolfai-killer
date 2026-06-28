@@ -5,7 +5,7 @@ WebSocket 路由。
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 
 from app.core.runtime import get_game_manager
-from game_ws import build_connected_payload, build_missing_game_payload, handle_websocket_message
+from app.services.ws_messages import build_connected_payload, build_missing_game_payload, handle_websocket_message
 
 
 router = APIRouter()

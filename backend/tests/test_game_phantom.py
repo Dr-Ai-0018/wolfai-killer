@@ -9,7 +9,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from game_phantom import pick_random_candidate, run_phantom_role_action
+from app.domain.phantom import pick_random_candidate, run_phantom_role_action
 
 
 class DummyRolePlayer:
@@ -31,7 +31,7 @@ class GamePhantomTests(unittest.IsolatedAsyncioTestCase):
         async def fake_sleep(*_args, **_kwargs):
             return None
 
-        with patch("game_phantom.asyncio.sleep", side_effect=fake_sleep):
+        with patch("app.domain.phantom.asyncio.sleep", side_effect=fake_sleep):
             exists = await run_phantom_role_action(None, (1.0, 2.0), live_action, dead_ai_action)
             self.assertFalse(exists)
             self.assertEqual(calls, [])

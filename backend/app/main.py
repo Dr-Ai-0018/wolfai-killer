@@ -16,7 +16,7 @@ from app.routers.game import router as game_router
 from app.routers.meta import router as meta_router
 from app.routers.stats import router as stats_router
 from app.routers.ws import router as ws_router
-from app_manager import GameManager
+from app.services.game_manager import GameManager
 
 
 load_dotenv()

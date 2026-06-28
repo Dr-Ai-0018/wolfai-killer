@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional
 import yaml
 from fastapi import WebSocket
 
-from game_engine import GameEngine
+from app.domain.engine import GameEngine
 
 
 def normalize_model_ids(raw_models: Any) -> List[str]:

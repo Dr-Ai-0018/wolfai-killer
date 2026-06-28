@@ -7,10 +7,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import game_day_ai
-from game_catalog import Camp, Role
-from game_engine import Player
-from game_day_ai import (
+from app.domain import day_ai as game_day_ai
+from app.domain.catalog import Camp, Role
+from app.domain.engine import Player
+from app.domain.day_ai import (
     build_day_speech_user_prompt,
     build_day_vote_scores,
     build_day_vote_user_prompt,

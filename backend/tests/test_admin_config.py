@@ -8,7 +8,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from admin_config import (
+from app.services.admin_config import (
     extract_model_ids_from_payload,
     fetch_remote_model_ids,
     normalize_openai_v1_base_url,

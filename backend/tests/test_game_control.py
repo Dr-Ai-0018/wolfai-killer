@@ -7,7 +7,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from game_control import build_success_response, submit_waiting_human_action
+from app.services.control import build_success_response, submit_waiting_human_action
 
 
 class DummyEngine:

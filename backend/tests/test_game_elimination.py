@@ -7,15 +7,15 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from game_catalog import Camp, Role
-from game_elimination import (
+from app.domain.catalog import Camp, Role
+from app.domain.elimination import (
     apply_primary_elimination,
     resolve_hunter_chain,
     resolve_immediate_elimination,
     resolve_post_elimination_effects,
     resolve_super_saint_revenge,
 )
-from game_engine import Player
+from app.domain.engine import Player
 
 
 class EliminationEngineStub:

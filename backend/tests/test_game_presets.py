@@ -7,8 +7,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app_requests import CreateGameRequest
-from game_presets import apply_game_preset_to_request, build_game_preset_catalog, get_game_preset
+from app.schemas.requests import CreateGameRequest
+from app.domain.presets import apply_game_preset_to_request, build_game_preset_catalog, get_game_preset
 
 
 class GamePresetsTests(unittest.TestCase):

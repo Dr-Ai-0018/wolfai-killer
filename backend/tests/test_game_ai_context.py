@@ -7,9 +7,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from game_catalog import Camp, PERSONALITIES, Role
-from game_engine import Player
-from game_ai_context import (
+from app.domain.catalog import Camp, PERSONALITIES, Role
+from app.domain.engine import Player
+from app.domain.ai_context import (
     build_context_for_player,
     build_extra_role_info,
     build_system_prompt,

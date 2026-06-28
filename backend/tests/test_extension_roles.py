@@ -8,7 +8,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from game_engine import Camp, GameEngine, GamePhase, PERSONALITIES, Player, Role
+from app.domain.engine import Camp, GameEngine, GamePhase, PERSONALITIES, Player, Role
 from app.core.runtime import get_game_manager
 
 

@@ -9,7 +9,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app_game_control import (
+from app.services.game_control import (
     pause_game_response,
     resume_game_response,
     start_game_response,

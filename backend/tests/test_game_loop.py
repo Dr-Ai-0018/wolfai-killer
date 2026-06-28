@@ -7,7 +7,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from game_loop import emit_initial_roles, run_game_round
+from app.domain.loop import emit_initial_roles, run_game_round
 
 
 class DummyLoopPlayer:
