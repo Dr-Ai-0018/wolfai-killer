@@ -1,0 +1,113 @@
+"""GameEngine 查询与派生状态 mixin。"""
+
+from typing import Any, Dict, List, Optional
+
+from app.domain.ai_context import (
+    build_context_for_player as summarize_player_context,
+    build_system_prompt as build_ai_system_prompt,
+)
+from app.domain.catalog import Camp, Role
+from app.domain.day_ai import build_day_vote_scores
+from app.domain.resolution import determine_winner, should_disable_powers_for_elder, awaken_wild_children
+from app.domain.review import build_day_summary as summarize_day_state
+from app.domain.review import build_public_claim_summary as summarize_public_claims
+from .state import Player
+
+
+class _QueriesMixin:
+    def build_public_claim_summary(self) -> Dict[str, List[int]]:
+        return summarize_public_claims(self.logs, self.get_alive_seats())
+
+    def build_vote_scores(self, player: Player, candidates: List[int], current_votes: Dict[int, int]) -> Dict[int, int]:
+        """Heuristic score for day voting to reduce blind dogpiles."""
+        return build_day_vote_scores(
+            player=player,
+            candidates=candidates,
+            current_votes=current_votes,
+            claims=self.build_public_claim_summary(),
+            logs=self.logs,
+            day_count=self.day_count,
+            total_players=self.total_players,
+            get_neighbor_triplet=self.get_neighbor_triplet,
+            alive_wolf_seats=[ally.seat for ally in self.get_alive_wolves()],
+        )
+
+    def build_day_summary(self) -> Dict[str, Any]:
+        return summarize_day_state(
+            logs=self.logs,
+            alive_seats=self.get_alive_seats(),
+            day_count=self.day_count,
+            phase=self.phase.value,
+        )
+
+    def get_alive_seats(self) -> List[int]:
+        return [s for s, p in self.players.items() if p.alive]
+
+    def get_alive_wolves(self) -> List[Player]:
+        return [p for p in self.players.values() if p.alive and p.camp == Camp.WOLF]
+
+    def get_alive_goods(self) -> List[Player]:
+        return [p for p in self.players.values() if p.alive and p.camp == Camp.GOOD]
+
+    def get_player_by_role(self, role: Role) -> Optional[Player]:
+        for p in self.players.values():
+            if p.role == role and p.alive:
+                return p
+        return None
+
+    def check_winner(self) -> Optional[str]:
+        """Check if game has ended"""
+        return determine_winner(self.players, self.angel_victory_seat)
+
+    def disable_good_powers(self) -> None:
+        if self.powers_disabled:
+            return
+        self.powers_disabled = True
+        self.add_log("system", "长老以非狼人袭击的方式死亡，村庄神职能力失效。")
+
+    def should_disable_powers_for_elder(self, cause: str) -> bool:
+        return should_disable_powers_for_elder(cause)
+
+    async def awaken_wild_children_for_idol(self, dead_seat: int) -> list[int]:
+        awakened = awaken_wild_children(self.players, dead_seat)
+        for seat in awakened:
+            self.add_log(
+                "wild_child_awaken",
+                f"[上帝视角] {seat}号野孩子因榜样死亡转入狼人阵营",
+                seat=seat,
+                is_public=False,
+                meta={"seat": seat, "idol": dead_seat, "action": "awaken"},
+            )
+            await self.emit("wild_child_awakened", {"idol": dead_seat}, to_seat=seat)
+        return awakened
+
+    def get_player_by_role_any(self, role: Role) -> Optional[Player]:
+        """获取某角色的玩家（无论死活）"""
+        for p in self.players.values():
+            if p.role == role:
+                return p
+        return None
+
+    def get_neighbor_triplet(self, center_seat: int) -> list[int]:
+        ordered = sorted(self.players.keys())
+        if center_seat not in ordered:
+            return [center_seat]
+        if len(ordered) <= 2:
+            return ordered
+        idx = ordered.index(center_seat)
+        left = ordered[(idx - 1) % len(ordered)]
+        right = ordered[(idx + 1) % len(ordered)]
+        return [left, center_seat, right]
+
+    def build_system_prompt(self, player: Player) -> str:
+        return build_ai_system_prompt(player)
+
+    def build_context_for_player(self, player: Player) -> str:
+        return summarize_player_context(
+            player=player,
+            day_count=self.day_count,
+            night_count=self.night_count,
+            alive_seats=self.get_alive_seats(),
+            logs=self.logs,
+            claim_summary=self.build_public_claim_summary(),
+        )

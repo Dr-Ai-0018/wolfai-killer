@@ -1,0 +1,184 @@
+"""GameEngine 状态定义。"""
+
+import asyncio
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Any, Callable, Dict, List, Optional
+from datetime import UTC, datetime
+
+from app.services.llm_client import LLMClient
+from app.domain.catalog import (
+    Camp,
+    DEFAULT_MODEL_POOL,
+    PERSONALITIES,
+    PERSONALITY_MAP,
+    Personality,
+    Role,
+    WOLF_ROLES,
+    normalize_model_ids,
+)
+
+
+def _utc_now_iso() -> str:
+    """UTC ISO8601 字符串，带 Z 后缀，便于前端用 new Date() 直接解析。"""
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+
+class GamePhase(Enum):
+    WAITING = "waiting"
+    NIGHT = "night"
+    DAY = "day"
+    VOTE = "vote"
+    ENDED = "ended"
+
+
+@dataclass
+class Player:
+    seat: int
+    role: Role
+    camp: Camp
+    is_human: bool
+    model_name: Optional[str] = None
+    personality: Optional[Personality] = None
+    avatar: str = "1f642.webp"
+    alive: bool = True
+    has_heal: bool = True  # Witch
+    has_poison: bool = True  # Witch
+    seer_results: Dict[int, str] = field(default_factory=dict)
+    guard_last_target: Optional[int] = None
+    fox_checks: Dict[int, str] = field(default_factory=dict)
+    fox_power_active: bool = True
+    angel_active: bool = True
+    scapegoat_allow_voters: List[int] = field(default_factory=list)
+    # 新角色属性
+    lover: Optional[int] = None  # 情侣座位号
+    idiot_revealed: bool = False  # 白痴是否已翻牌
+    elder_lives: int = 2  # 长老生命数
+    can_vote: bool = True  # 是否有投票权
+    idol: Optional[int] = None  # 野孩子认定的榜样
+    wild_child_awakened: bool = False  # 榜样死亡后是否转狼
+    mason_peers: List[int] = field(default_factory=list)  # 共济会同伴
+    cursed_turned: bool = False  # 被诅咒者是否已转狼
+    blessing_used: bool = False  # 受祝福者是否已抵挡过一次袭击
+    charm_target: Optional[int] = None  # 狼美人最近一次魅惑的玩家
+    white_wolf_exploded: bool = False  # 白狼王是否已自爆
+
+    def to_public_dict(self) -> Dict[str, Any]:
+        """Public info visible to all"""
+        data = {
+            "seat": self.seat,
+            "is_human": self.is_human,
+            "avatar": self.avatar,
+            "alive": self.alive,
+            "model_name": self.model_name if not self.is_human else None,
+            "personality_name": self.personality.name if self.personality else None,
+        }
+        if self.idiot_revealed:
+            data["revealed_role"] = self.role.value
+            data["can_vote"] = self.can_vote
+        return data
+
+    def to_private_dict(self) -> Dict[str, Any]:
+        """Private info for this player only"""
+        data = self.to_public_dict()
+        data["role"] = self.role.value
+        data["camp"] = self.camp.value
+        if self.role == Role.WITCH:
+            data["has_heal"] = self.has_heal
+            data["has_poison"] = self.has_poison
+        if self.role == Role.SEER:
+            data["seer_results"] = self.seer_results
+        if self.role == Role.FOX:
+            data["fox_checks"] = self.fox_checks
+            data["fox_power_active"] = self.fox_power_active
+        if self.role == Role.ANGEL:
+            data["angel_active"] = self.angel_active
+        if self.role == Role.SCAPEGOAT:
+            data["scapegoat_allow_voters"] = list(self.scapegoat_allow_voters)
+        if self.lover:
+            data["lover"] = self.lover
+        if self.role == Role.ELDER:
+            data["elder_lives"] = self.elder_lives
+        if self.role == Role.IDIOT:
+            data["can_vote"] = self.can_vote
+        if self.role == Role.WILD_CHILD:
+            data["idol"] = self.idol
+            data["wild_child_awakened"] = self.wild_child_awakened
+        if self.role == Role.MASON:
+            data["mason_peers"] = list(self.mason_peers)
+        if self.role == Role.CURSED:
+            data["cursed_turned"] = self.cursed_turned
+        if self.role == Role.BLESSED:
+            data["blessing_used"] = self.blessing_used
+        if self.role == Role.BEAUTY:
+            data["charm_target"] = self.charm_target
+        if self.role == Role.WHITE_WOLF:
+            data["white_wolf_exploded"] = self.white_wolf_exploded
+        return data
+
+
+class GameEngineBase:
+    def __init__(self, game_id: str, config: Dict[str, Any], god_mode_password: Optional[str] = None):
+        self.game_id = game_id
+        self.config = config
+        self.players: Dict[int, Player] = {}
+        self.total_players = 0
+        self.num_wolves = 0
+        self.phase = GamePhase.WAITING
+        self.day_count = 0
+        self.night_count = 0
+        self.paused = False
+        self.winner: Optional[str] = None
+        self.logs: List[Dict[str, Any]] = []
+        self.log_sequence = 0
+        self.start_time: Optional[datetime] = None
+        self.angel_victory_seat: Optional[int] = None
+        self.restricted_voters_next_day: Optional[set[int]] = None
+        
+        # 上帝模式
+        self.god_mode_password: Optional[str] = god_mode_password
+        
+        # 当前行动角色提示（用于前端展示"XXX请睁眼"）
+        self.current_action_role: Optional[str] = None
+        self.current_action_message: Optional[str] = None
+        
+        # 冥界复盘数据 - 死亡角色的虚拟行动记录（与真实对局完全隔离）
+        self.phantom_actions: List[Dict[str, Any]] = []
+        self.powers_disabled = False
+        self.cupid_paired = False
+        
+        # Human action waiting
+        self.waiting_for_human: Optional[int] = None
+        self.human_action_type: Optional[str] = None
+        self.human_action_options: Dict[str, Any] = {}
+        self.human_response: Optional[Any] = None
+        self.human_response_event = asyncio.Event()
+        
+        # Night results
+        self.night_kill_target: Optional[int] = None
+        self.night_healed: bool = False
+        self.night_poisoned: Optional[int] = None
+        self.night_guarded: Optional[int] = None
+
+        # 白天因白狼王自爆而中断时设为 True，跳过剩余发言和投票
+        self.day_aborted: bool = False
+        
+        # WebSocket broadcast callback
+        self.broadcast: Optional[Callable] = None
+        
+        # LLM config
+        api_config = config.get("api", {})
+        self.api_base_url = str(api_config.get("base_url", "https://api.killerbest.com")).rstrip("/")
+        self.api_v1_base_url = self.api_base_url if self.api_base_url.endswith("/v1") else f"{self.api_base_url}/v1"
+        self.api_key = api_config.get("api_key", "")
+        self.default_timeout = api_config.get("default_timeout", 60)
+        self.model_timeout_map = api_config.get("model_timeout_map", {})
+        self.models_pool = normalize_model_ids(config.get("models", DEFAULT_MODEL_POOL))
+
+        # 真正负责 LLM 调用 + 重试的客户端，engine 只负责拼消息和写日志
+        self.llm_client: LLMClient = LLMClient(
+            api_base_url=self.api_base_url,
+            api_key=self.api_key,
+            default_timeout=self.default_timeout,
+            model_timeout_map=self.model_timeout_map,
+        )

@@ -1,0 +1,275 @@
+"""LLM 调用与 AI 决策生成 mixin。"""
+
+import hashlib
+import json
+import random
+from typing import Dict, List, Optional
+
+from app.services.llm_client import LLMError, LLMResult, split_instructions
+from app.domain.ai_context import build_extra_role_info, build_vote_context
+from app.domain.catalog import Camp, Role
+from app.domain.day_ai import (
+    build_day_speech_user_prompt,
+    build_day_vote_user_prompt,
+    build_llm_messages,
+    choose_speech_fallback,
+    choose_vote_fallback,
+    parse_ai_vote_response,
+)
+from app.domain.night.ai import (
+    build_beauty_messages,
+    build_fox_target_messages,
+    build_guard_messages,
+    build_hunter_shoot_messages,
+    build_seer_messages,
+    build_white_wolf_explode_messages,
+    build_witch_heal_messages,
+    build_witch_poison_messages,
+    build_wolf_king_shoot_messages,
+    build_wolf_messages,
+    parse_night_target_response,
+    parse_white_wolf_explode_response,
+    parse_witch_poison_response,
+    should_use_heal_response,
+    should_witch_heal_fallback,
+)
+from .state import Player
+
+
+class _LLMMixin:
+    def build_prompt_cache_key(self, player: Player, cache_namespace: str) -> str:
+        """Keep a stable cache key per game, seat, model, and interaction type."""
+        raw_key = f"{self.game_id}|seat:{player.seat}|model:{player.model_name}|ns:{cache_namespace}"
+        return "wolf-" + hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:32]
+
+    async def call_llm(self, player: Player, messages: List[Dict], cache_namespace: str = "generic") -> Optional[str]:
+        """走 LLMClient 调真模型；失败时记 llm_failure 日志，返回 None 让上层自行决定降级。"""
+        if not self.llm_client.is_configured:
+            return None
+
+        instructions, input_messages = split_instructions(messages)
+        prompt_cache_key = self.build_prompt_cache_key(player, cache_namespace)
+
+        try:
+            result: LLMResult = await self.llm_client.complete_with_retry(
+                model=player.model_name,
+                instructions=instructions,
+                input_messages=input_messages,
+                prompt_cache_key=prompt_cache_key,
+            )
+        except LLMError as e:
+            error_type = type(e).__name__
+            status_code = getattr(e, "status_code", None)
+            self.add_log(
+                "llm_failure",
+                (
+                    f"seat={player.seat} model={player.model_name} ns={cache_namespace} "
+                    f"err={error_type}: {e}"
+                ),
+                seat=player.seat,
+                is_public=False,
+                meta={
+                    "seat": player.seat,
+                    "model": player.model_name,
+                    "cache_namespace": cache_namespace,
+                    "error_type": error_type,
+                    "error": str(e),
+                    "status_code": status_code,
+                },
+            )
+            return None
+
+        self.add_log(
+            "llm_trace",
+            (
+                f"seat={player.seat} model={player.model_name} ns={cache_namespace} "
+                f"prompt_cache_key={result.prompt_cache_key} input_tokens={result.input_tokens} "
+                f"cached_tokens={result.cached_tokens} output_tokens={result.output_tokens}"
+            ),
+            seat=player.seat,
+            is_public=False,
+            meta={
+                "seat": player.seat,
+                "model": player.model_name,
+                "cache_namespace": cache_namespace,
+                "prompt_cache_key": result.prompt_cache_key,
+                "input_tokens": result.input_tokens,
+                "cached_tokens": result.cached_tokens,
+                "output_tokens": result.output_tokens,
+            },
+        )
+        return result.text
+
+    async def call_llm_json(self, player: Player, messages: List[Dict]) -> Optional[Dict]:
+        """Call LLM and parse JSON response"""
+        text = await self.call_llm(player, messages)
+        if not text:
+            return None
+        
+        try:
+            # Extract JSON from response
+            start = text.find("{")
+            end = text.rfind("}") + 1
+            if start >= 0 and end > start:
+                return json.loads(text[start:end])
+        except:
+            pass
+        return None
+
+
+class _AIGeneratorsMixin:
+    async def generate_ai_guard_action(self, guard: Player, candidates: List[int]) -> Optional[int]:
+        """AI守卫决策"""
+        if not candidates:
+            return None
+        messages = build_guard_messages(guard, self.night_count, self.get_alive_seats(), candidates, self.logs)
+        response = await self.call_llm(guard, messages, cache_namespace="night-guard")
+        target = parse_night_target_response(response, candidates)
+        return target if target is not None else random.choice(candidates)
+
+    async def generate_ai_wolf_action(self, wolves: List[Player], candidates: List[int]) -> Optional[int]:
+        """AI狼人决策 - 由第一个存活的狼人代表决策"""
+        if not candidates or not wolves:
+            return None
+        leader = wolves[0]
+        messages = build_wolf_messages(leader, wolves, self.night_count, candidates, self.logs)
+        response = await self.call_llm(leader, messages, cache_namespace="night-wolf")
+        target = parse_night_target_response(response, candidates)
+        return target if target is not None else random.choice(candidates)
+
+    async def generate_ai_seer_action(self, seer: Player, candidates: List[int]) -> Optional[int]:
+        """AI预言家决策"""
+        if not candidates:
+            return None
+        messages = build_seer_messages(seer, self.night_count, candidates, self.logs)
+        response = await self.call_llm(seer, messages, cache_namespace="night-seer")
+        target = parse_night_target_response(response, candidates)
+        return target if target is not None else random.choice(candidates)
+
+    async def generate_ai_witch_heal(self, witch: Player, victim: int) -> bool:
+        """AI女巫决策 - 是否救人"""
+        claim_summary = self.build_public_claim_summary()
+        sole_seer_claim = claim_summary.get(Role.SEER.value, [])
+        small_lobby_single_wolf = len(self.players) == 5 and len([p for p in self.players.values() if p.camp == Camp.WOLF]) == 1
+        messages = build_witch_heal_messages(witch, self.night_count, victim, sole_seer_claim, self.logs)
+        response = await self.call_llm(witch, messages, cache_namespace="night-witch-heal")
+        if response:
+            return should_use_heal_response(response)
+        return should_witch_heal_fallback(
+            self.night_count,
+            victim,
+            witch.seat,
+            sole_seer_claim,
+            small_lobby_single_wolf,
+        )
+
+    async def generate_ai_witch_poison(self, witch: Player, candidates: List[int]) -> Optional[int]:
+        """AI女巫决策 - 是否毒人"""
+        if not candidates:
+            return None
+        messages = build_witch_poison_messages(witch, self.night_count, candidates, self.logs)
+        response = await self.call_llm(witch, messages, cache_namespace="night-witch-poison")
+        return parse_witch_poison_response(response, candidates)
+
+    async def generate_ai_beauty_action(self, beauty: Player, candidates: List[int]) -> Optional[int]:
+        """AI 狼美人决策 - 选择今晚魅惑目标。"""
+        if not candidates:
+            return None
+        messages = build_beauty_messages(
+            beauty,
+            self.night_count,
+            self.get_alive_seats(),
+            candidates,
+            beauty.charm_target,
+            self.logs,
+        )
+        response = await self.call_llm(beauty, messages, cache_namespace="night-beauty")
+        target = parse_night_target_response(response, candidates)
+        return target if target is not None else random.choice(candidates)
+
+    async def generate_ai_fox_action(self, fox: Player, candidates: List[int]) -> Optional[int]:
+        """AI 狐狸决策 - 选择今晚嗅探的中心目标。"""
+        if not candidates:
+            return None
+        messages = build_fox_target_messages(
+            fox,
+            self.night_count,
+            candidates,
+            fox.fox_checks,
+            self.logs,
+        )
+        response = await self.call_llm(fox, messages, cache_namespace="night-fox")
+        target = parse_night_target_response(response, candidates)
+        return target if target is not None else random.choice(candidates)
+
+    async def generate_ai_hunter_shot(self, hunter: Player, candidates: List[int]) -> Optional[int]:
+        """AI 猎人决策 - 死亡时开枪带走谁。"""
+        if not candidates:
+            return None
+        messages = build_hunter_shoot_messages(hunter, candidates, self.logs)
+        response = await self.call_llm(hunter, messages, cache_namespace="hunter-shoot")
+        target = parse_night_target_response(response, candidates)
+        return target if target is not None else random.choice(candidates)
+
+    async def generate_ai_wolf_king_shot(self, wolf_king: Player, candidates: List[int], trigger_cause: str) -> Optional[int]:
+        """AI 狼王决策 - 出局时开枪带走谁。"""
+        if not candidates:
+            return None
+        messages = build_wolf_king_shoot_messages(wolf_king, candidates, trigger_cause, self.logs)
+        response = await self.call_llm(wolf_king, messages, cache_namespace="wolf-king-shoot")
+        target = parse_night_target_response(response, candidates)
+        return target if target is not None else random.choice(candidates)
+
+    async def generate_ai_white_wolf_explode(self, white_wolf: Player, candidates: List[int]) -> Optional[int]:
+        """AI 白狼王决策 - 是否自爆 + 带走目标。返回 None 表示不自爆。"""
+        if not candidates:
+            return None
+        messages = build_white_wolf_explode_messages(
+            white_wolf,
+            candidates,
+            len(self.get_alive_wolves()),
+            len(self.get_alive_goods()),
+            self.logs,
+        )
+        response = await self.call_llm(white_wolf, messages, cache_namespace="white-wolf-explode")
+        return parse_white_wolf_explode_response(response, candidates)
+
+    async def generate_ai_speech(self, player: Player) -> str:
+        """Generate AI player speech"""
+        context = self.build_context_for_player(player)
+        sys_prompt = self.build_system_prompt(player)
+        
+        extra_info = build_extra_role_info(player)
+        user_prompt = build_day_speech_user_prompt(player.seat, context, extra_info)
+        messages = build_llm_messages(sys_prompt, user_prompt)
+        
+        response = await self.call_llm(player, messages, cache_namespace="day-speech")
+        if response:
+            return response
+
+        alive_candidates = [seat for seat in sorted(self.get_alive_seats()) if seat != player.seat]
+        return choose_speech_fallback(player.seat, alive_candidates)
+
+    async def generate_ai_vote(self, player: Player, candidates: List[int], current_votes: Dict[int, int]) -> Optional[int]:
+        """AI玩家投票决策 - 使用LLM"""
+        context = build_vote_context(
+            player=player,
+            day_count=self.day_count,
+            alive_seats=self.get_alive_seats(),
+            candidates=candidates,
+            current_votes=current_votes,
+            logs=self.logs,
+            claim_summary=self.build_public_claim_summary(),
+        )
+        
+        sys_prompt = self.build_system_prompt(player)
+        user_prompt = build_day_vote_user_prompt(player.seat, context)
+        messages = build_llm_messages(sys_prompt, user_prompt)
+        
+        response = await self.call_llm(player, messages, cache_namespace="day-vote")
+        target = parse_ai_vote_response(response, candidates)
+        if target is not None:
+            return target
+        
+        scores = self.build_vote_scores(player, candidates, current_votes)
+        return choose_vote_fallback(candidates, scores)
