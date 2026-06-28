@@ -1,152 +1,205 @@
 # 月夜狼人杀
 
-一个基于 `FastAPI + Vue 3 + WebSocket` 的 AI 狼人杀项目，支持真人混玩、管理员配置、模型池管理、对局统计和上帝模式。
+基于 `FastAPI + Vue 3 + WebSocket` 的 AI 狼人杀，支持真人混玩、多角色扩展、SQLite 持久化、上帝模式与崩溃恢复。
 
 ## 功能概览
 
-- 支持 AI 对 AI、真人 + AI 混合对局
-- 使用 WebSocket 推送实时游戏状态
-- 支持管理员后台配置 API 地址、API Key 和模型 ID 列表
-- 支持从兼容 OpenAI 的 `/models` 接口拉取模型 ID
-- 支持随机分配模型，或按座位手动指定模型 ID
-- 支持角色统计、模型统计、人格统计和历史对局记录
-- 支持上帝模式查看隐藏信息
+- 12+ 玩家局，14 种角色（含狼王 / 白狼王 / 狼美人 / 丘比特 / 狐狸 / 长老 / 受祝福者 / 被诅咒者 / 野孩子 / 共济会 / 圣徒 / 替罪羊 / 白痴 / 天使 等扩展角色）
+- 全部 AI 决策（夜间技能、白天发言、投票、扩展角色的开枪/魅惑/自爆等）通过 LLM 推理，失败时显式记 `llm_failure` 日志而**不静默 random 兜底**
+- WebSocket 实时推送对局状态；前端按座位订阅，支持多真人各自一个浏览器选座
+- 上帝模式查看全局信息（密码走 `X-God-Password` header，不再走 query）
+- 对局统计 + 历史归档（SQLite 主库 + 原始 JSON 备份）
+- 后端崩溃后自动从最近相位边界快照恢复在进行中的对局（Phase 1B 子项）
+- 管理员后台：JWT 登录、API 配置、模型池维护、远程拉取模型列表
 
 ## 技术栈
 
-- 后端：`FastAPI`
-- 前端：`Vue 3` + `Vite`
-- 通信：`WebSocket`
-- 数据存储：本地 JSON 文件
-- 模型接口：兼容 OpenAI 风格 `/v1/chat/completions`
+| 层 | 选型 |
+|---|---|
+| 后端 | FastAPI（单 worker） |
+| 前端 | Vue 3 + Vite |
+| 实时 | WebSocket（同进程内存广播） |
+| 持久化 | SQLite + SQLModel（Repository 抽象，PG schema 兼容） |
+| LLM | 兼容 OpenAI Responses API 的流式接口（`/v1/responses`） |
+| 鉴权 | JWT（管理员后台） |
+| 测试 | unittest / pytest，全量 ≥ 220 用例 |
 
 ## 项目结构
 
 ```text
 AI Wolves Killer/
 ├── backend/
-│   ├── app/                # 后续拆分中的模块化代码
-│   ├── data/               # 静态角色配置与默认运行期数据目录
-│   ├── Emojis/             # 头像素材
-│   ├── .env.example        # 环境变量模板
-│   ├── app.py              # 当前主后端入口
-│   ├── config.yaml         # 模型池与超时配置
-│   ├── game_engine.py      # 核心游戏逻辑
-│   ├── game_storage.py     # 运行期数据存储路径定义
-│   ├── game_stats.py       # 统计与历史记录
-│   └── requirements.txt
+│   ├── app.py                       # 7 行入口 shim（保留 `python app.py` 启动路径）
+│   ├── app/
+│   │   ├── main.py                  # FastAPI 工厂：实例化 / 中间件 / lifespan / include_router
+│   │   ├── core/
+│   │   │   ├── auth.py              # JWT 工具
+│   │   │   ├── config.py            # 全局 settings
+│   │   │   └── runtime.py           # GameManager 单例 + DI 提供者
+│   │   ├── routers/
+│   │   │   ├── admin.py             # /api/admin/*  （JWT 鉴权）
+│   │   │   ├── game.py              # /api/game/*   （含 god-mode 子路由）
+│   │   │   ├── stats.py             # /api/stats/*
+│   │   │   ├── ws.py                # /ws/{game_id}/{seat}
+│   │   │   └── meta.py              # / 与 /api/config/*
+│   │   ├── services/
+│   │   │   ├── llm_client.py        # 抽出的 LLM 客户端 + 3 次指数退避
+│   │   │   ├── game_manager.py      # GameEngine 字典管理 + 崩溃恢复
+│   │   │   ├── game_creation.py     # 创建对局
+│   │   │   ├── game_control.py      # 启动/暂停/恢复/动作提交
+│   │   │   ├── game_read.py         # 状态/玩家/日志只读视图
+│   │   │   ├── god_mode.py          # 上帝视角访问校验
+│   │   │   ├── stats_facade.py      # GameStatsManager（薄门面委托 Repository）
+│   │   │   ├── ws_messages.py       # WebSocket 入站消息分发 + schema 校验
+│   │   │   ├── lookups.py / control.py / admin_config.py
+│   │   ├── domain/
+│   │   │   ├── engine/              # GameEngine 拆分为 6 mixin
+│   │   │   │   ├── state.py         # Player + GameEngineBase（字段定义）
+│   │   │   │   ├── runtime.py       # _WsGatewayMixin + _LoggingMixin
+│   │   │   │   ├── queries.py       # 只读查询 mixin
+│   │   │   │   ├── llm.py           # LLM 调用 + 12 个 generate_ai_* mixin
+│   │   │   │   ├── actions.py       # eliminate_player + 各角色开枪/魅惑等
+│   │   │   │   └── orchestration.py # setup / run_day / run_night / end_game
+│   │   │   ├── catalog.py           # 角色 / 阵营 / 人格枚举
+│   │   │   ├── night/               # 夜间相位 (flow / roles / ai / actions / resolution)
+│   │   │   ├── day.py / day_ai.py / vote.py / vote_flow.py / resolution.py / elimination.py
+│   │   │   ├── presets.py / phantom.py / special_roles.py / first_night.py
+│   │   │   └── ai_context.py
+│   │   ├── schemas/
+│   │   │   └── requests.py          # Pydantic 请求/响应模型
+│   │   └── storage/
+│   │       ├── db.py                # SQLAlchemy engine + WAL
+│   │       ├── models.py            # users / games / game_players / game_logs 表
+│   │       ├── repository.py        # SqliteGameRepository（PG 可平替）
+│   │       └── paths.py             # 路径解析（runtime data dir）
+│   ├── data/                        # 角色 / 人格 / 预设静态目录 + 运行期 SQLite (gitignored)
+│   ├── Emojis/                      # 头像素材
+│   ├── scripts/                     # 一次性脚本（migrate_json_to_sqlite / validate_*）
+│   ├── tests/                       # pytest 测试集
+│   ├── config.yaml                  # 模型池 + 超时配置
+│   ├── requirements.txt
+│   └── .env.example
 ├── frontend/
 │   ├── src/
+│   │   ├── api/                     # axios 客户端 + WebSocket 包装
+│   │   ├── views/                   # Home / GameSetup / GamePlay / History / Admin
+│   │   ├── components/              # TimezonePicker 等
+│   │   ├── router/                  # vue-router 配置（含 /game/:gameId/:seat?）
+│   │   ├── timezone.js              # 时区 picker（localStorage 持久化）
+│   │   └── game*.js / admin*.js     # 业务 helper
+│   ├── tests/                       # Playwright smoke
+│   ├── .env.example
 │   ├── package.json
 │   └── vite.config.js
-└── README.md
+└── docs/                            # 设计与路线图（gitignored，本地维护）
 ```
+
+> 根目录之前散在 `backend/` 下的 35+ 个 `game_*.py` / `app_*.py` / `admin_*.py` 已在 Phase 1A 全数迁入 `backend/app/`。
+> 现在 `backend/*.py` 只剩 `app.py` 一个入口 shim。
 
 ## 快速启动
 
-### 1. 后端准备
+### 1. 后端依赖
 
 ```bash
 cd backend
-pip install -r requirements.txt
+# 用户的常驻 venv：
+& "E:/project/full/Scripts/pip.exe" install -r requirements.txt
 ```
 
-复制环境变量模板：
+### 2. 后端环境变量
 
 ```bash
 cp .env.example .env
 ```
 
-至少需要配置：
+最少必填：
 
 ```env
-WEREWOLF_API_KEY=your_api_key
-WEREWOLF_API_BASE_URL=https://your-compatible-api-host
-WEREWOLF_ADMIN_PASSWORD=your_admin_password
-WEREWOLF_DATA_DIR=./data
+WEREWOLF_API_KEY=sk-...                      # LLM API key
+WEREWOLF_API_BASE_URL=https://api.killerbest.com/v1
+WEREWOLF_ADMIN_PASSWORD=set-a-strong-one     # 管理员后台密码
+WEREWOLF_JWT_SECRET=                         # 留空会自动生成并写回 .env
+# WEREWOLF_DATA_DIR=./data                   # 运行期数据目录，默认 backend/data/
 ```
-
-说明：
-
-- `backend/config.yaml` 用于静态配置，例如模型池和超时参数
-- `backend/data/roles.json`、`backend/data/personalities.json` 用于静态角色与人格目录
-- `WEREWOLF_DATA_DIR` 用于运行期数据目录；如果填写相对路径，会统一按 `backend/` 为基准解析，默认是 `backend/data/`
-- 运行期生成的 `game_history.json`、`game_stats.json`、`data/games/`、`data/reports/` 都属于本地数据产物，不应和源码改动混在同一次提交里
-- `backend/backend/data/` 属于历史上由错误相对路径产生的运行产物目录，不应再作为源码目录使用，也不应提交
-
-### 2. 配置模型 ID 池
-
-你可以直接编辑 `backend/config.yaml`：
-
-```yaml
-models:
-  - bl-DeepSeek-V3-250324
-  - bl-DeepSeek-V3.1
-  - bl-DeepSeek-V3.2-Exp
-```
-
-也可以在管理员后台里：
-
-- 配置 API 地址和 API Key
-- 远程拉取 `/models`
-- 选择并保存模型 ID 列表
-
-保存后的模型池会被用于：
-
-- 游戏创建时的随机模型分配
-- 座位手动指定模型时的可选项展示
 
 ### 3. 启动后端
 
+两种方式等效：
+
 ```bash
-cd backend
-python app.py
+# A) 传统：直接跑文件
+& "E:/project/full/Scripts/python.exe" backend/app.py
+
+# B) 推荐：标准 ASGI 入口（生产 / 多 worker 用这个）
+& "E:/project/full/Scripts/python.exe" -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
 默认地址：
+- HTTP / WebSocket: `http://localhost:8000` / `ws://localhost:8000`
 
-- HTTP: `http://localhost:8000`
-- WebSocket: `ws://localhost:8000`
-
-### 4. 启动前端
+### 4. 前端
 
 ```bash
 cd frontend
-npm install
-npm run dev
+pnpm install   # 或 npm install
+pnpm dev       # 默认 http://localhost:3000
 ```
 
-默认访问地址：
+部署时通过 `.env` 覆盖 API 地址：
 
-- `http://localhost:3000`
+```env
+VITE_API_BASE=https://api.example.com
+# VITE_WS_BASE=                       # 不填会自动从 VITE_API_BASE 把 http→ws
+```
 
-## 管理员能力
+## 测试
 
-管理员后台支持：
+```bash
+cd backend
+& "E:/project/full/Scripts/python.exe" -m pytest --tb=short
+```
 
-- 登录鉴权
-- API 地址配置
-- API Key 配置
-- 模型 ID 列表维护
-- 远程获取模型列表
-- 查看默认超时和模型超时配置
+当前基线 ≥ 220 用例（含 LLM 客户端单测、SQLite Repository 聚合测试、上帝模式 header 鉴权回归、扩展角色机制集成、WebSocket schema 校验、崩溃恢复 round-trip）。
+
+前端 smoke：
+```bash
+cd frontend
+pnpm exec playwright test
+```
+
+## 管理员后台
+
+- 登录：`POST /api/admin/login` → JWT
+- 配置：API base / api_key / models 池
+- 远程拉模型：`POST /api/admin/fetch-models`
+- 鉴权：`Authorization: Bearer <token>` header（24h 有效，可 refresh）
+
+上帝模式（per game）：
+- 创建对局时传 `god_mode.password`
+- 调 `/api/game/{id}/god-mode/{verify,logs,players}` 时 `X-God-Password: <password>` header
+
+## 项目约定
+
+- **AI 决策必须走 `call_llm`**，不准用 `random.choice` 当主路径。LLM 完全失败时允许 random 降级，但**每次降级前都会写一条 `llm_failure` 日志**——复盘时能一眼分辨"模型推理"还是"random 兜底"。
+- **所有 datetime 用 UTC**：后端 `datetime.now(UTC)`，ISO 序列化带 `Z` 后缀。前端有时区 picker，按用户偏好渲染。
+- **新代码进 `app/`**，不再往 `backend/` 根目录加 helper。新增路由进 `app/routers/`，新增服务进 `app/services/`，新增域逻辑进 `app/domain/`。
+- **WebSocket 入站消息有 schema 校验**：malformed payload 返回 error 事件，不抛异常打断连接。
+
+## 数据与运行期产物
+
+- 主库：`backend/data/werewolf.db`（SQLite，gitignored）
+- 原始对局归档：`backend/data/games/*.json`（每局一份，gitignored）
+- 报告：`backend/data/reports/`（gitignored）
+- 旧的 `game_history.json` / `game_stats.json` 已停用；老数据可用 `scripts/migrate_json_to_sqlite.py` 一次性灌入新库
 
 ## 安全说明
 
-- 仓库中不应提交真实 `.env`
-- API Key 通过环境变量读取
-- 示例脚本中的硬编码密钥已移除
-- 上传公开仓库前，建议再次确认本地 `.env`、日志和数据库文件未被纳入版本控制
-
-## 当前状态
-
-目前主线已支持：
-
-- 模型 ID 列表配置
-- 远程获取模型 ID
-- 游戏创建时随机/手动分配模型
-- 前后端围绕模型 ID 的统一展示和保存
+- `.env` / `.env.local` / `*.db` / 所有 SQLite 副产物全部 gitignored
+- API Key、admin password、JWT secret 一律走环境变量
+- 上传公开仓库前再确认 `git status --ignored` 没有泄漏
 
 ## 备注
 
-`backend/app/` 目录下保留的是逐步拆分中的模块化骨架，目前只承载部分公共模型、配置和管理员路由；当前实际运行入口仍是 `backend/app.py`，不要把该目录视为已完整接管主应用。
+- `docs/` 本地路线图 / 迁移图 / UI audit 等不进 git
+- Phase 1A 后端目录重组 + Phase 1B 存储/LLMClient 抽离已完成；接下来按路线图推进用户系统、WS 断线补偿、Phase 2 多 worker
