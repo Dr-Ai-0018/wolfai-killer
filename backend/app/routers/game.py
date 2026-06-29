@@ -2,8 +2,6 @@
 游戏 REST 路由。
 """
 
-import asyncio
-
 from fastapi import APIRouter, Depends, HTTPException, Header
 
 from app.routers.admin import build_god_mode_verify_response
@@ -80,7 +78,7 @@ async def get_game_log(game_id: str, offset: int = 0, limit: int = 100, game_man
 @router.post("/{game_id}/start")
 async def start_game(game_id: str, game_manager = Depends(get_game_manager)):
     """Start the game"""
-    return await start_game_response(game_manager, game_id, asyncio.create_task)
+    return await start_game_response(game_manager, game_id)
 
 
 @router.post("/{game_id}/pause")

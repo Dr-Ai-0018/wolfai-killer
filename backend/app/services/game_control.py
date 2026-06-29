@@ -6,12 +6,13 @@ from typing import Any, Dict
 
 from app.services.control import build_success_response, submit_waiting_human_action
 from app.services.god_mode import get_engine_or_404
+from app.services.task_runner import spawn_engine_task
 
 
-async def start_game_response(game_manager: Any, game_id: str, create_task_fn: Any) -> Dict[str, Any]:
+async def start_game_response(game_manager: Any, game_id: str) -> Dict[str, Any]:
     """启动对局并返回统一响应。"""
     engine = get_engine_or_404(game_manager, game_id)
-    create_task_fn(engine.start())
+    spawn_engine_task(engine.start(), engine, label="game_start")
     return build_success_response("Game started")
 
 

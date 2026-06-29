@@ -15,6 +15,7 @@ from fastapi import WebSocket
 from app.domain.engine import GameEngine, GamePhase
 from app.domain.loop import run_game_round
 from app.services.stats_facade import stats_manager
+from app.services.task_runner import spawn_engine_task
 
 
 def normalize_model_ids(raw_models: Any) -> List[str]:
@@ -194,7 +195,7 @@ class GameManager:
                     engine.set_broadcast(recovered_broadcast)
                 self.games[engine.game_id] = engine
                 self.connections.setdefault(engine.game_id, {})
-                asyncio.create_task(self._resume_recovered_game(engine))
+                spawn_engine_task(self._resume_recovered_game(engine), engine, label="game_recover")
                 recovered += 1
             except Exception as exc:
                 self.stats_manager.repo.mark_recovery_failed(game_id, str(exc))

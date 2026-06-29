@@ -105,17 +105,19 @@ class AppManagerTests(unittest.IsolatedAsyncioTestCase):
         manager.stats_manager = type("FakeStats", (), {"repo": repo})()
         scheduled = []
 
-        def fake_create_task(coro):
-            scheduled.append(coro)
+        def fake_spawn(coro, engine, *, label):
+            scheduled.append((coro, engine.game_id, label))
             coro.close()
             return object()
 
-        with mock.patch("app.services.game_manager.asyncio.create_task", side_effect=fake_create_task):
+        with mock.patch("app.services.game_manager.spawn_engine_task", side_effect=fake_spawn):
             recovered = await manager.recover_active_games()
 
         self.assertEqual(recovered, 2)
         self.assertEqual(set(manager.games.keys()), {"recover-1", "recover-2"})
         self.assertEqual(len(scheduled), 2)
+        self.assertEqual({entry[1] for entry in scheduled}, {"recover-1", "recover-2"})
+        self.assertTrue(all(entry[2] == "game_recover" for entry in scheduled))
         self.assertEqual(repo.failed, [])
 
     async def test_recover_active_games_marks_bad_snapshot_failed_and_continues(self):
@@ -139,11 +141,11 @@ class AppManagerTests(unittest.IsolatedAsyncioTestCase):
         repo = FakeRepo()
         manager.stats_manager = type("FakeStats", (), {"repo": repo})()
 
-        def fake_create_task(coro):
+        def fake_spawn(coro, engine, *, label):
             coro.close()
             return object()
 
-        with mock.patch("app.services.game_manager.asyncio.create_task", side_effect=fake_create_task):
+        with mock.patch("app.services.game_manager.spawn_engine_task", side_effect=fake_spawn):
             recovered = await manager.recover_active_games()
 
         self.assertEqual(recovered, 1)

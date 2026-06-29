@@ -1,3 +1,4 @@
+import asyncio
 import pathlib
 import sys
 import unittest
@@ -51,17 +52,15 @@ class DummyGameManager:
 class AppGameControlTests(unittest.IsolatedAsyncioTestCase):
     async def test_start_game_response_schedules_engine_start(self):
         engine = DummyEngine()
-        scheduled = []
-
-        def fake_create_task(coro):
-            scheduled.append(coro)
-            coro.close()
-            return object()
-
-        payload = await start_game_response(DummyGameManager(engine), "game-1", fake_create_task)
-
+        payload = await start_game_response(DummyGameManager(engine), "game-1")
+        # spawn_engine_task 把 engine.start() 真实派发为 asyncio.Task；这里把
+        # 该 task 取消一下避免事件循环关闭时出现未 await 警告。
+        await asyncio.sleep(0)
+        for t in asyncio.all_tasks():
+            if t is not asyncio.current_task():
+                t.cancel()
         self.assertEqual(payload, {"success": True, "message": "Game started"})
-        self.assertEqual(len(scheduled), 1)
+        self.assertTrue(engine.start_called)
 
     async def test_pause_resume_and_submit_action_responses(self):
         engine = DummyEngine(waiting_for_human=3, submit_result=True)
@@ -80,7 +79,7 @@ class AppGameControlTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_missing_game_still_raises_http_exception(self):
         with self.assertRaises(HTTPException):
-            await start_game_response(DummyGameManager(None), "missing", lambda coro: coro.close())
+            await start_game_response(DummyGameManager(None), "missing")
         with self.assertRaises(HTTPException):
             pause_game_response(DummyGameManager(None), "missing")
 

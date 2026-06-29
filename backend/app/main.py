@@ -6,20 +6,25 @@ import os
 from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 
-from app.core.runtime import init_runtime
-from app.routers.admin import router as admin_router
-from app.routers.game import router as game_router
-from app.routers.meta import router as meta_router
-from app.routers.stats import router as stats_router
-from app.routers.ws import router as ws_router
-from app.services.game_manager import GameManager
-
-
+# 必须在导入任何业务模块之前加载 .env：
+# app.services.stats_facade 等模块在 import 时就会通过 paths.get_default_data_dir()
+# 读取 WEREWOLF_DATA_DIR，晚于此处的 load_dotenv() 会让 .env 配置形同虚设。
 load_dotenv()
+
+from fastapi import FastAPI  # noqa: E402
+from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+
+from app.core.runtime import init_runtime  # noqa: E402
+from app.routers.admin import router as admin_router  # noqa: E402
+from app.routers.game import router as game_router  # noqa: E402
+from app.routers.meta import router as meta_router  # noqa: E402
+from app.routers.stats import router as stats_router  # noqa: E402
+from app.routers.ws import router as ws_router  # noqa: E402
+from app.services.game_manager import GameManager  # noqa: E402
+
+
 BACKEND_DIR = os.path.dirname(os.path.dirname(__file__))
 game_manager = GameManager(BACKEND_DIR)
 init_runtime(game_manager)
