@@ -53,13 +53,14 @@ AI Wolves Killer/
 │   │   │   ├── ws_messages.py       # WebSocket 入站消息分发 + schema 校验
 │   │   │   ├── lookups.py / control.py / admin_config.py
 │   │   ├── domain/
-│   │   │   ├── engine/              # GameEngine 拆分为 6 mixin
+│   │   │   ├── engine/              # GameEngine 拆分为 mixin
 │   │   │   │   ├── state.py         # Player + GameEngineBase（字段定义）
 │   │   │   │   ├── runtime.py       # _WsGatewayMixin + _LoggingMixin
 │   │   │   │   ├── queries.py       # 只读查询 mixin
 │   │   │   │   ├── llm.py           # LLM 调用 + 12 个 generate_ai_* mixin
 │   │   │   │   ├── actions.py       # eliminate_player + 各角色开枪/魅惑等
-│   │   │   │   └── orchestration.py # setup / run_day / run_night / end_game
+│   │   │   │   ├── orchestration.py # setup / run_day / run_night / end_game
+│   │   │   │   └── snapshot.py      # 相位边界快照 + from_snapshot 恢复
 │   │   │   ├── catalog.py           # 角色 / 阵营 / 人格枚举
 │   │   │   ├── night/               # 夜间相位 (flow / roles / ai / actions / resolution)
 │   │   │   ├── day.py / day_ai.py / vote.py / vote_flow.py / resolution.py / elimination.py

@@ -66,7 +66,7 @@ class _SnapshotMixin:
             "logs": list(self.logs),
             "log_sequence": self.log_sequence,
             "phantom_actions": list(self.phantom_actions),
-            "day_summary": self.build_day_summary(),
+            "day_summary": dict(self.day_summary),
             "current_votes": dict(self.current_votes),
             "vote_counts": dict(self.vote_counts),
             "total_players": self.total_players,
