@@ -25,7 +25,7 @@
 
     <!-- Night Overlay with Breathing Effect -->
     <transition name="night-fade">
-      <div v-if="gameState.phase === 'night'" 
+      <div v-if="gameState.phase === 'night' && !isMyTurnAction" 
            class="fixed inset-0 z-40 pointer-events-none night-overlay">
         <div class="absolute inset-0 bg-black/90 animate-night-breathe"></div>
         <!-- Starry effect -->
@@ -43,7 +43,7 @@
 
     <!-- Role Action Announcement Overlay -->
     <transition name="announce-fade">
-      <div v-if="gameState.current_action_role" 
+      <div v-if="gameState.current_action_role && !isMyTurnAction" 
            class="fixed inset-0 z-50 flex items-center justify-center pointer-events-none">
         <div class="text-center animate-role-announce">
           <div class="text-6xl mb-6">{{ getRoleAnnouncementIcon(gameState.current_action_role) }}</div>
@@ -749,6 +749,9 @@ const logContainer = ref(null)
 
 // Computed
 const phaseText = computed(() => getPhaseText(gameState.value.phase))
+const isMyTurnAction = computed(() => (
+  Boolean(pendingAction.value) && pendingAction.value.seat === mySeat.value
+))
 
 const needsTargetSelection = computed(() => {
   if (!pendingAction.value) return false

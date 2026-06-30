@@ -14,6 +14,7 @@ from app.domain.day_ai import (
     build_llm_messages,
     choose_speech_fallback,
     choose_vote_fallback,
+    normalize_ai_speech,
     parse_ai_vote_response,
 )
 from app.domain.night.ai import (
@@ -244,8 +245,9 @@ class _AIGeneratorsMixin:
         messages = build_llm_messages(sys_prompt, user_prompt)
         
         response = await self.call_llm(player, messages, cache_namespace="day-speech")
-        if response:
-            return response
+        speech = normalize_ai_speech(response)
+        if speech:
+            return speech
 
         alive_candidates = [seat for seat in sorted(self.get_alive_seats()) if seat != player.seat]
         return choose_speech_fallback(player.seat, alive_candidates)

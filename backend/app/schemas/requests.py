@@ -70,7 +70,7 @@ def validate_role_balance(total_players: int, role_config: Optional[Dict[str, in
     if configured_wolves < 1:
         raise HTTPException(status_code=400, detail="至少需要 1 个狼人阵营角色")
 
-    max_wolves = max(1, (total_players - 1) // 3)
+    max_wolves = max(1, total_players // 3)
     if configured_wolves > max_wolves:
         raise HTTPException(
             status_code=400,

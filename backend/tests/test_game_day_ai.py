@@ -17,6 +17,7 @@ from app.domain.day_ai import (
     build_llm_messages,
     choose_speech_fallback,
     choose_vote_fallback,
+    normalize_ai_speech,
     parse_ai_vote_response,
 )
 
@@ -55,7 +56,32 @@ class GameDayAiTests(unittest.TestCase):
         speech = choose_speech_fallback(1, [3, 5])
 
         self.assertIn("3号", speech)
-        self.assertIn("压力位", speech)
+        self.assertIn("先听", speech)
+
+    def test_normalize_ai_speech_keeps_only_a_few_short_sentences(self):
+        speech = normalize_ai_speech(
+            "我是6号，先说结论我暂时不想冲3号。"
+            "1号跳预言家但信息还不够，我想再听2号怎么聊。"
+            "如果后面有人硬带票我会反踩。"
+            "至于5号和4号我暂时都放一放。"
+        )
+
+        self.assertEqual(
+            speech,
+            "我是6号，先说结论我暂时不想冲3号。"
+            "1号跳预言家但信息还不够，我想再听2号怎么聊。"
+            "如果后面有人硬带票我会反踩。",
+        )
+
+    def test_normalize_ai_speech_truncates_overlong_model_output(self):
+        speech = normalize_ai_speech(
+            "我是2号，先不跟着前置位直接冲票，因为现在第一天信息很少，"
+            "大家都还没聊开，我更想听一下3号和5号的反应再决定今天怎么投，"
+            "如果有人只会重复别人观点或者突然把一个短发言的人打死，我会更怀疑那个人。"
+        )
+
+        self.assertLessEqual(len(speech), 96)
+        self.assertTrue(speech.endswith(("。", "，")))
 
     def test_choose_vote_fallback_prefers_top_score_above_threshold(self):
         original_choice = game_day_ai.random.choice

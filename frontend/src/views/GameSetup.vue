@@ -264,9 +264,11 @@ import {
   buildWolfOptions,
   canDecreaseRoleCount,
   canIncreaseRoleCount,
+  countRoles,
   countWolves,
   DEFAULT_MODELS,
   DEFAULT_ROLES,
+  getRoleCount,
   getMaxWolves,
   getModelId,
   getModelLabel,
@@ -339,7 +341,7 @@ const wolfOptions = computed(() => buildWolfOptions(config.value.totalPlayers))
 
 // 总角色数
 const totalRoleCount = computed(() => {
-  return Object.values(config.value.roleConfig).reduce((sum, count) => sum + count, 0)
+  return countRoles(config.value.roleConfig)
 })
 
 // 角色数量是否有效
@@ -377,20 +379,16 @@ const updateVillagerCount = () => {
 // 增加角色数量
 const increaseRole = (code) => {
   if (canIncreaseRole(code)) {
-    config.value.roleConfig[code]++
-    if (code !== 'VILLAGER') {
-      updateVillagerCount()
-    }
+    config.value.preset = buildDefaultPresetState()
+    config.value.roleConfig[code] = getRoleCount(config.value.roleConfig, code) + 1
   }
 }
 
 // 减少角色数量
 const decreaseRole = (code) => {
   if (canDecreaseRole(code)) {
-    config.value.roleConfig[code]--
-    if (code !== 'VILLAGER') {
-      updateVillagerCount()
-    }
+    config.value.preset = buildDefaultPresetState()
+    config.value.roleConfig[code] = Math.max(0, getRoleCount(config.value.roleConfig, code) - 1)
   }
 }
 
@@ -416,6 +414,7 @@ const selectPreset = (preset) => {
     id: preset.id,
     name: preset.name,
     description: preset.description,
+    roleConfig: { ...preset.role_config },
   }
   applyPresetToSetup(config.value, preset)
   config.value.humanSeats = sanitizeHumanSeats(config.value.humanSeats, config.value.totalPlayers)

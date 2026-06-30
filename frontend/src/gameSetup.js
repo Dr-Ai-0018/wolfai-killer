@@ -57,7 +57,7 @@ export function buildEmptyRoleConfig() {
 }
 
 export function getMaxWolves(totalPlayers) {
-  return Math.max(1, Math.floor((totalPlayers - 1) / 3))
+  return Math.max(1, Math.floor(totalPlayers / 3))
 }
 
 export function buildWolfOptions(totalPlayers) {
@@ -90,9 +90,9 @@ export function buildRecommendedRoleConfig(totalPlayers) {
 
 export function withBalancedVillagers(roleConfig, totalPlayers) {
   let nonVillagerCount = 0
-  for (const [code, count] of Object.entries(roleConfig)) {
+  for (const code of Object.keys(roleConfig || {})) {
     if (code !== 'VILLAGER') {
-      nonVillagerCount += count
+      nonVillagerCount += getRoleCount(roleConfig, code)
     }
   }
   return {
@@ -101,36 +101,49 @@ export function withBalancedVillagers(roleConfig, totalPlayers) {
   }
 }
 
+export function getRoleCount(roleConfig, code) {
+  const count = Number(roleConfig?.[code] ?? 0)
+  return Number.isFinite(count) ? count : 0
+}
+
+export function countRoles(roleConfig) {
+  return Object.keys(roleConfig || {}).reduce((sum, code) => sum + getRoleCount(roleConfig, code), 0)
+}
+
 export function countWolves(roleConfig) {
-  return WOLF_ROLE_CODES.reduce((sum, code) => sum + (roleConfig[code] || 0), 0)
+  return WOLF_ROLE_CODES.reduce((sum, code) => sum + getRoleCount(roleConfig, code), 0)
 }
 
 export function canIncreaseRoleCount(code, roleConfig, totalPlayers) {
-  const totalRoleCount = Object.values(roleConfig).reduce((sum, count) => sum + count, 0)
+  const totalRoleCount = countRoles(roleConfig)
+  if (totalRoleCount >= totalPlayers) {
+    return false
+  }
   if (WOLF_ROLE_CODES.includes(code)) {
     return countWolves(roleConfig) < getMaxWolves(totalPlayers)
   }
   if (code === 'VILLAGER') {
-    return totalRoleCount < totalPlayers
+    return true
   }
-  return (roleConfig[code] || 0) < 1
+  return getRoleCount(roleConfig, code) < 1
 }
 
 export function canDecreaseRoleCount(code, roleConfig, totalPlayers) {
   if (WOLF_ROLE_CODES.includes(code)) {
     if (code === 'WOLF') {
       if (totalPlayers === 5) {
-        return roleConfig.WOLF > 1
+        return getRoleCount(roleConfig, 'WOLF') > 1
       }
-      const otherWolves = countWolves(roleConfig) - roleConfig.WOLF
-      return roleConfig.WOLF > (otherWolves > 0 ? 0 : 1)
+      const wolfCount = getRoleCount(roleConfig, 'WOLF')
+      const otherWolves = countWolves(roleConfig) - wolfCount
+      return wolfCount > (otherWolves > 0 ? 0 : 1)
     }
-    return (roleConfig[code] || 0) > 0
+    return getRoleCount(roleConfig, code) > 0
   }
   if (code === 'VILLAGER') {
-    return roleConfig.VILLAGER > 0
+    return getRoleCount(roleConfig, 'VILLAGER') > 0
   }
-  return (roleConfig[code] || 0) > 0
+  return getRoleCount(roleConfig, code) > 0
 }
 
 export function getModelId(model) {

@@ -74,6 +74,9 @@ class AppRequestsTests(unittest.TestCase):
     def test_validate_role_balance_allows_reasonable_configuration(self):
         validate_role_balance(6, {"WOLF": 1, "SEER": 1, "WITCH": 1, "VILLAGER": 3}, 1)
 
+    def test_validate_role_balance_allows_standard_six_player_two_wolf_preset(self):
+        validate_role_balance(6, {"WOLF": 2, "SEER": 1, "WITCH": 1, "GUARD": 1, "VILLAGER": 1}, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

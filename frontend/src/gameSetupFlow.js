@@ -1,10 +1,11 @@
-import { buildSeatModelMap, DEFAULT_MODELS, DEFAULT_ROLES } from '@/gameSetup'
+import { buildSeatModelMap, countWolves, DEFAULT_MODELS, DEFAULT_ROLES } from '@/gameSetup'
 
 export function buildDefaultPresetState() {
   return {
     id: '',
     name: '',
     description: '',
+    roleConfig: null,
   }
 }
 
@@ -42,11 +43,13 @@ export function buildGameCreationPayload(config) {
   const seatModelMap = !config.aiConfig.randomModel
     ? buildSeatModelMap(config.seatModelMap)
     : {}
+  const presetRoleConfig = config.preset?.roleConfig || null
+  const presetStillMatches = presetRoleConfig && roleConfigsEqual(config.roleConfig, presetRoleConfig)
 
   return {
-    preset_id: config.preset?.id || null,
+    preset_id: presetStillMatches ? config.preset.id : null,
     total_players: config.totalPlayers,
-    num_wolves: config.roleConfig.WOLF,
+    num_wolves: countWolves(config.roleConfig),
     role_config: config.roleConfig,
     human_seats: config.humanSeats,
     random_models: config.aiConfig.randomModel,
@@ -58,6 +61,16 @@ export function buildGameCreationPayload(config) {
         }
       : null,
   }
+}
+
+export function roleConfigsEqual(left, right) {
+  const keys = new Set([...Object.keys(left || {}), ...Object.keys(right || {})])
+  for (const key of keys) {
+    if (Number(left?.[key] || 0) !== Number(right?.[key] || 0)) {
+      return false
+    }
+  }
+  return true
 }
 
 export async function loadSetupResources(configApi) {

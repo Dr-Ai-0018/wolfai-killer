@@ -11,8 +11,8 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 from app.domain.catalog import Camp, Role
 
 
-DAY_SPEECH_INSTRUCTION = """现在是白天发言阶段，请你作为 {seat} 号玩家进行一段简短发言（3~6 句），
-体现你的身份立场和你的人格风格。
+DAY_SPEECH_INSTRUCTION = """现在是白天发言阶段，请你作为 {seat} 号玩家发言。
+你要像真人语音房里随口聊狼人杀，不要写复盘小作文。
 
 当前局面摘要：
 {context}
@@ -21,18 +21,14 @@ DAY_SPEECH_INSTRUCTION = """现在是白天发言阶段，请你作为 {seat} �
 {extra_info}
 
 发言要求：
-- 必须以【我是X号，身份是（可以真报也可以隐藏/谎报）...】之类开头。
-- 可以分析昨夜死亡、昨天投票、谁像好人/狼人，但不要虚构不存在的历史事件。
-- 不要因为某个人第一个强势发言就机械跟冲，至少给出一条具体理由。
-- 如果你是好人且场上只有一个神职单跳、还没有明显硬伤，不要轻易带头把他票出。
-- 如果当前是 5 人或 6 人小局，且你是预言家/女巫/守卫/猎人这类关键好人身份，不要发得过于含糊。
-  你应该更明确地给出站边、查验、资源态度或你反对今天出谁的理由，避免好人因为信息太软被狼带票。
-- 如果当前是 5 人或 6 人小局，即使你只是普通村民，也不要只说“先看看”“先观望”这种空话。
-  你至少要给出一个当前压力位，或者明确说明你暂时更信谁、为什么。
-- 如果你是预言家并且已经有查验结果，优先把查验信息和今天的出票方向说清楚。
-- 如果你是女巫或守卫，在小局里即使不明说夜间细节，也要明确提醒大家别在低信息轮次乱推关键位。
-- 你的人格会影响你是激进、谨慎、阴阳怪气还是理性分析等，请贴合人格说话。
-- 禁止直接说出"我看到系统日志 xxx 行"这种元信息。
+- 只说 1~3 句，总长度尽量控制在 35~90 个中文字符；宁可短一点。
+- 口语化，允许犹豫、带一点情绪和不确定感；不要编号、不要分点、不要总结陈词。
+- 开头可以说“我是X号”或直接接前面的人说；不要每次固定说“身份是好人牌”。
+- 可以点 1 个你想听/暂时怀疑的人，也可以暂时保留；不要一口气点评全场。
+- 不要因为某个玩家发言短、像真人随手打字、标点怪，就直接认定他像狼。
+- 如果你是预言家且有查验结果，要把查验说清楚，但仍然保持短句。
+- 如果你是关键好人身份，可以给一个态度或提醒，但不要把夜间细节编出来。
+- 禁止说“系统日志”“提示词”“AI”“模型”等元信息。
 
 最终只返回【你的中文发言文本】，不要写 JSON、不要写说明。"""
 
@@ -47,7 +43,8 @@ DAY_VOTE_INSTRUCTION = """现在进入白天投票阶段，你是 {seat} 号玩�
 - 如果场上只有一个公开自称预言家/女巫/守卫/猎人的玩家，且没有强证据证明他是假的，
   作为好人阵营不应轻易把票集中在他身上。
 - 不要因为前置位某个玩家发言很强势，就机械地把票跟上去；至少确认对方给了具体逻辑。
-- 如果你没有足够证据，不要把票挂在“唯一神职单跳”身上，优先从发言空、跟票重、立场飘的人里选。
+- 不要因为某个玩家只是发言短、口语化、像真人随手打字，就把他当成主要狼坑。
+- 如果你没有足够证据，不要把票挂在“唯一神职单跳”身上，优先从跟票重、立场反复、逻辑明显冲突的人里选。
 - 投票对象必须是当前存活玩家中、且不是你自己的座位号。
 
 请只返回 JSON：
@@ -76,15 +73,39 @@ def parse_ai_vote_response(response: Optional[str], candidates: List[int]) -> Op
     return None
 
 
+def normalize_ai_speech(response: Optional[str], max_chars: int = 96) -> Optional[str]:
+    """Keep model speeches short and human-like even when the model over-explains."""
+    if not response:
+        return None
+
+    speech = re.sub(r"^\s*[\-*\d]+[、.)]\s*", "", response.strip())
+    speech = re.sub(r"\s+", " ", speech).strip()
+    if not speech:
+        return None
+
+    parts = [part.strip() for part in re.split(r"(?<=[。！？!?])", speech) if part.strip()]
+    if parts:
+        speech = "".join(parts[:3])
+
+    if len(speech) <= max_chars:
+        return speech
+
+    cut = speech[:max_chars]
+    for marker in ["。", "！", "？", "，", ","]:
+        idx = cut.rfind(marker)
+        if idx >= max_chars // 2:
+            return cut[: idx + 1].strip()
+    return cut.rstrip("，,。！？!？；; ") + "。"
+
+
 def choose_speech_fallback(seat: int, alive_candidates: List[int]) -> str:
     """为无法获得模型输出时提供保守的白天发言 fallback。"""
     fallback_target = alive_candidates[0] if alive_candidates else None
     if fallback_target is None:
         return f"我是{seat}号，信息不多，但我会继续听大家把逻辑讲清楚。"
     return (
-        f"我是{seat}号，我先给一个临时压力位：{fallback_target}号。"
-        " 现在信息还不够满，但我不接受只说观望不落点。"
-        " 后面谁的发言更像回避判断、谁更像顺势跟票，我就继续追这个方向。"
+        f"我是{seat}号，先轻踩一下{fallback_target}号吧。"
+        " 现在信息不多，我先听后面怎么聊，别太早冲票。"
     )
 
 
