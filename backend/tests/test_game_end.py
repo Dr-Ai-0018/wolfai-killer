@@ -55,6 +55,7 @@ class GameEndHelpersTests(unittest.TestCase):
             players=players,
             winner="狼人阵营",
             day_count=2,
+            night_count=2,
             logs=logs,
             day_summary={"vote_counts": {2: 1}},
             phantom_actions=[{"seat": 3, "role": "预言家"}],
@@ -63,6 +64,7 @@ class GameEndHelpersTests(unittest.TestCase):
         self.assertEqual(record["duration"], 125)
         self.assertEqual(record["num_wolves"], 1)
         self.assertEqual(record["num_humans"], 1)
+        self.assertEqual(record["total_rounds"], 4)
         self.assertEqual(len(record["public_logs"]), 1)
         self.assertEqual(len(record["private_logs"]), 2)
         self.assertEqual(record["logs"], record["public_logs"])

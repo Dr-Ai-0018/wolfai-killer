@@ -98,6 +98,20 @@ class SqliteRepoBasicTests(unittest.TestCase):
             self.assertAlmostEqual(overview["avg_duration"], 100.0)
             self.assertAlmostEqual(overview["avg_rounds"], 5.0)
 
+    def test_overview_history_and_detail_use_phase_logs_when_stored_rounds_are_legacy_days(self):
+        with _RepoCtx() as repo:
+            logs = [
+                {"type": "phase", "content": "第1夜：天黑请闭眼", "is_public": True},
+                {"type": "phase", "content": "开始白天发言环节", "is_public": True},
+                {"type": "phase", "content": "开始投票环节", "is_public": True},
+                {"type": "phase", "content": "第2夜：天黑请闭眼", "is_public": True},
+            ]
+            repo.record_game(_make_record("legacy", rounds=1, logs=logs))
+
+            self.assertEqual(repo.get_overview()["total_rounds"], 3)
+            self.assertEqual(repo.get_history()["games"][0]["total_rounds"], 3)
+            self.assertEqual(repo.get_game_detail("legacy")["total_rounds"], 3)
+
     def test_record_is_idempotent(self):
         with _RepoCtx() as repo:
             rec = _make_record("g1", players=[_wolf(1), _good(2)])

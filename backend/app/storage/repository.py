@@ -85,6 +85,16 @@ ROLE_KEYS = [
 ]
 
 
+def _is_round_phase(content: Any) -> bool:
+    text = str(content or "")
+    return ("夜：天黑请闭眼" in text) or ("开始白天发言环节" in text)
+
+
+def _effective_total_rounds(stored_rounds: int, phase_contents: Iterable[Any]) -> int:
+    phase_rounds = sum(1 for content in phase_contents if _is_round_phase(content))
+    return max(int(stored_rounds or 0), phase_rounds)
+
+
 # ========== SQLite 实现 ==========
 
 
@@ -263,15 +273,20 @@ class SqliteGameRepository:
 
     def _fetch_aggregates(self, session: Session) -> Dict[str, Any]:
         """一次性把全局 + 分组聚合都算出来，避免反复扫表。"""
-        # 全局
-        agg_row = session.exec(
-            select(
-                sa.func.count(Game.id),
-                sa.func.coalesce(sa.func.sum(Game.total_rounds), 0),
-                sa.func.coalesce(sa.func.sum(Game.duration_sec), 0),
-            )
-        ).one()
-        total_games, total_rounds, total_duration = agg_row
+        games = session.exec(select(Game.id, Game.total_rounds, Game.duration_sec)).all()
+        phase_rows = session.exec(
+            select(GameLog.game_id, GameLog.content).where(GameLog.type == "phase")
+        ).all()
+        phase_contents_by_game: Dict[str, List[str]] = defaultdict(list)
+        for game_id, content in phase_rows:
+            phase_contents_by_game[game_id].append(content)
+
+        total_games = len(games)
+        total_rounds = sum(
+            _effective_total_rounds(rounds, phase_contents_by_game.get(game_id, []))
+            for game_id, rounds, _duration in games
+        )
+        total_duration = sum(int(duration or 0) for _game_id, _rounds, duration in games)
 
         wolf_wins = session.exec(
             select(sa.func.count(Game.id)).where(Game.winner_camp.like("%狼人%"))
@@ -285,11 +300,11 @@ class SqliteGameRepository:
             return v[0] if isinstance(v, tuple) else v
 
         return {
-            "total_games": int(_scalar(total_games)),
-            "total_rounds": int(_scalar(total_rounds)),
+            "total_games": int(total_games),
+            "total_rounds": int(total_rounds),
             "wolf_wins": int(_scalar(wolf_wins)),
             "good_wins": int(_scalar(good_wins)),
-            "total_duration": int(_scalar(total_duration)),
+            "total_duration": int(total_duration),
         }
 
     def get_overview(self) -> Dict[str, Any]:
@@ -426,14 +441,21 @@ class SqliteGameRepository:
             ).all()
             game_ids = [g.id for g in rows]
             players_by_game: Dict[str, List[GamePlayer]] = defaultdict(list)
+            phase_contents_by_game: Dict[str, List[str]] = defaultdict(list)
             if game_ids:
                 for gp in session.exec(
                     select(GamePlayer).where(GamePlayer.game_id.in_(game_ids))
                 ).all():
                     players_by_game[gp.game_id].append(gp)
+                for game_id, content in session.exec(
+                    select(GameLog.game_id, GameLog.content)
+                    .where(GameLog.game_id.in_(game_ids))
+                    .where(GameLog.type == "phase")
+                ).all():
+                    phase_contents_by_game[game_id].append(content)
 
         games_payload = [
-            self._serialize_game(g, players_by_game.get(g.id, []))
+            self._serialize_game(g, players_by_game.get(g.id, []), phase_contents_by_game.get(g.id, []))
             for g in rows
         ]
         pages = (total + per_page - 1) // per_page if total else 1
@@ -457,9 +479,13 @@ class SqliteGameRepository:
                 select(GameLog).where(GameLog.game_id == game_id).order_by(GameLog.seq)
             ).all()
 
-        payload = self._serialize_game(game, players)
         public_logs = [self._serialize_log(l) for l in logs if l.is_public]
         private_logs = [self._serialize_log(l) for l in logs if not l.is_public]
+        payload = self._serialize_game(
+            game,
+            players,
+            [log.content for log in logs if log.type == "phase"],
+        )
         payload["public_logs"] = public_logs
         payload["private_logs"] = private_logs
         payload["logs"] = public_logs
@@ -467,7 +493,12 @@ class SqliteGameRepository:
 
     # ---------- 序列化 ----------
 
-    def _serialize_game(self, game: Game, players: Iterable[GamePlayer]) -> Dict[str, Any]:
+    def _serialize_game(
+        self,
+        game: Game,
+        players: Iterable[GamePlayer],
+        phase_contents: Optional[Iterable[Any]] = None,
+    ) -> Dict[str, Any]:
         players_payload = [
             {
                 "seat": p.seat,
@@ -491,7 +522,7 @@ class SqliteGameRepository:
             "num_wolves": game.num_wolves,
             "num_humans": game.num_humans,
             "winner_camp": game.winner_camp,
-            "total_rounds": game.total_rounds,
+            "total_rounds": _effective_total_rounds(game.total_rounds, phase_contents or []),
             "players": players_payload,
             "raw_record_path": game.raw_record_path,
             "day_summary": meta.get("day_summary"),

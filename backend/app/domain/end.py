@@ -65,6 +65,11 @@ def summarize_llm_usage(logs: Iterable[Dict[str, Any]]) -> Dict[str, int]:
     }
 
 
+def count_game_rounds(day_count: int, night_count: int) -> int:
+    """Count visible game phases instead of only completed days."""
+    return max(0, int(day_count or 0)) + max(0, int(night_count or 0))
+
+
 def build_game_record(
     *,
     game_id: str,
@@ -73,6 +78,7 @@ def build_game_record(
     players: Dict[int, Any],
     winner: str,
     day_count: int,
+    night_count: int = 0,
     logs: List[Dict[str, Any]],
     day_summary: Dict[str, Any],
     phantom_actions: List[Dict[str, Any]],
@@ -93,7 +99,7 @@ def build_game_record(
         "num_wolves": len([player for player in players.values() if player.camp.value == "狼人阵营"]),
         "num_humans": len([player for player in players.values() if player.is_human]),
         "winner_camp": winner,
-        "total_rounds": day_count,
+        "total_rounds": count_game_rounds(day_count, night_count),
         "players": players_info,
         "logs": public_logs,
         "public_logs": public_logs,

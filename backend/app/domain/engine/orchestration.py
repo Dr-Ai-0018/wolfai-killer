@@ -204,6 +204,7 @@ class _OrchestrationMixin:
                 players=self.players,
                 winner=winner,
                 day_count=self.day_count,
+                night_count=self.night_count,
                 logs=self.logs,
                 day_summary=self.build_day_summary(),
                 phantom_actions=self.phantom_actions,
