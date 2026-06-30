@@ -7,15 +7,17 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from app.domain.catalog import Role
 from app.domain.loop import emit_initial_roles, run_game_round
 
 
 class DummyLoopPlayer:
-    def __init__(self, seat):
+    def __init__(self, seat, role=Role.VILLAGER):
         self.seat = seat
+        self.role = role
 
     def to_private_dict(self):
-        return {"seat": self.seat, "role": "村民"}
+        return {"seat": self.seat, "role": self.role.value}
 
 
 class LoopEngineStub:
@@ -25,8 +27,15 @@ class LoopEngineStub:
         self.night_runs = 0
         self.day_runs = 0
         self.emits = []
+        self.logs = []
         self.end_calls = []
         self._winner_sequence = []
+
+    def add_log(self, log_type, content, **kwargs):
+        self.logs.append({"type": log_type, "content": content, **kwargs})
+
+    async def emit_state(self):
+        self.emits.append({"event": "state", "data": None, "to_seat": None})
 
     async def emit(self, event, data, to_seat=None):
         self.emits.append({"event": event, "data": data, "to_seat": to_seat})
@@ -50,15 +59,19 @@ class GameLoopTests(unittest.IsolatedAsyncioTestCase):
     async def test_emit_initial_roles_sends_private_role_to_each_seat(self):
         engine = LoopEngineStub()
         engine.players = {
-            1: DummyLoopPlayer(1),
-            2: DummyLoopPlayer(2),
+            1: DummyLoopPlayer(1, Role.WOLF),
+            2: DummyLoopPlayer(2, Role.SEER),
         }
 
         await emit_initial_roles(engine)
 
-        self.assertEqual(len(engine.emits), 2)
-        self.assertEqual(engine.emits[0]["event"], "your_role")
-        self.assertEqual(engine.emits[1]["to_seat"], 2)
+        self.assertEqual(engine.logs[0]["type"], "system")
+        self.assertIn("狼人x1", engine.logs[0]["content"])
+        self.assertIn("预言家x1", engine.logs[0]["content"])
+        self.assertEqual(len(engine.emits), 3)
+        self.assertEqual(engine.emits[0]["event"], "state")
+        self.assertEqual(engine.emits[1]["event"], "your_role")
+        self.assertEqual(engine.emits[2]["to_seat"], 2)
 
     async def test_run_game_round_stops_after_night_winner(self):
         engine = LoopEngineStub()

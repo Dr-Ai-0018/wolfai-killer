@@ -5,10 +5,20 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from typing import Any
 
 
+def build_public_role_setup_text(engine: Any) -> str:
+    """Build a public table composition summary without revealing seats."""
+    counts = Counter(player.role.value for player in engine.players.values())
+    parts = [f"{role}x{count}" for role, count in sorted(counts.items())]
+    return "本局公开板子：" + "，".join(parts)
+
+
 async def emit_initial_roles(engine: Any) -> None:
+    engine.add_log("system", build_public_role_setup_text(engine))
+    await engine.emit_state()
     for seat, player in engine.players.items():
         await engine.emit("your_role", player.to_private_dict(), to_seat=seat)
 

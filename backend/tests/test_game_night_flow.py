@@ -8,10 +8,17 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.domain.night.flow import execute_night_phase
+from app.domain.catalog import Role
 
 
 class DummyNightPhase:
     NIGHT = "night"
+
+
+class DummyNightPlayer:
+    def __init__(self, role, alive=True):
+        self.role = role
+        self.alive = alive
 
 
 class NightFlowEngineStub:
@@ -26,6 +33,17 @@ class NightFlowEngineStub:
         self.logs = []
         self.calls = []
         self.state_emits = 0
+        self.players = {
+            1: DummyNightPlayer(Role.WILD_CHILD),
+            2: DummyNightPlayer(Role.CUPID),
+            3: DummyNightPlayer(Role.GUARD),
+            4: DummyNightPlayer(Role.WOLF),
+            5: DummyNightPlayer(Role.BEAUTY),
+            6: DummyNightPlayer(Role.FOX),
+            7: DummyNightPlayer(Role.SEER),
+            8: DummyNightPlayer(Role.WITCH),
+            9: DummyNightPlayer(Role.VILLAGER),
+        }
 
     def add_log(self, log_type, content, **kwargs):
         self.logs.append({"type": log_type, "content": content, **kwargs})
@@ -93,6 +111,34 @@ class GameNightFlowTests(unittest.IsolatedAsyncioTestCase):
 
         non_announce = [call[0] for call in engine.calls if call[0] != "announce"]
         self.assertEqual(non_announce, ["wolf", "beauty", "clear", "resolve"])
+
+    async def test_execute_night_phase_only_runs_roles_in_this_setup(self):
+        engine = NightFlowEngineStub()
+        engine.players = {
+            1: DummyNightPlayer(Role.WOLF),
+            2: DummyNightPlayer(Role.SEER),
+            3: DummyNightPlayer(Role.VILLAGER),
+            4: DummyNightPlayer(Role.VILLAGER),
+        }
+
+        await execute_night_phase(engine)
+
+        non_announce = [call[0] for call in engine.calls if call[0] != "announce"]
+        self.assertEqual(non_announce, ["wolf", "seer", "clear", "resolve"])
+
+    async def test_execute_night_phase_keeps_dead_setup_roles_to_hide_death(self):
+        engine = NightFlowEngineStub()
+        engine.players = {
+            1: DummyNightPlayer(Role.WOLF),
+            2: DummyNightPlayer(Role.SEER, alive=False),
+            3: DummyNightPlayer(Role.VILLAGER),
+            4: DummyNightPlayer(Role.VILLAGER),
+        }
+
+        await execute_night_phase(engine)
+
+        non_announce = [call[0] for call in engine.calls if call[0] != "announce"]
+        self.assertEqual(non_announce, ["wolf", "seer", "clear", "resolve"])
 
 
 if __name__ == "__main__":
