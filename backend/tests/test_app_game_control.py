@@ -1,7 +1,7 @@
-import asyncio
 import pathlib
 import sys
 import unittest
+from unittest import mock
 
 from fastapi import HTTPException
 
@@ -52,15 +52,20 @@ class DummyGameManager:
 class AppGameControlTests(unittest.IsolatedAsyncioTestCase):
     async def test_start_game_response_schedules_engine_start(self):
         engine = DummyEngine()
-        payload = await start_game_response(DummyGameManager(engine), "game-1")
-        # spawn_engine_task 把 engine.start() 真实派发为 asyncio.Task；这里把
-        # 该 task 取消一下避免事件循环关闭时出现未 await 警告。
-        await asyncio.sleep(0)
-        for t in asyncio.all_tasks():
-            if t is not asyncio.current_task():
-                t.cancel()
+        scheduled = []
+
+        def fake_spawn(coro, spawned_engine, *, label):
+            scheduled.append((coro, spawned_engine, label))
+            coro.close()
+            return object()
+
+        with mock.patch("app.services.game_control.spawn_engine_task", side_effect=fake_spawn):
+            payload = await start_game_response(DummyGameManager(engine), "game-1")
+
         self.assertEqual(payload, {"success": True, "message": "Game started"})
-        self.assertTrue(engine.start_called)
+        self.assertEqual(len(scheduled), 1)
+        self.assertIs(scheduled[0][1], engine)
+        self.assertEqual(scheduled[0][2], "game_start")
 
     async def test_pause_resume_and_submit_action_responses(self):
         engine = DummyEngine(waiting_for_human=3, submit_result=True)

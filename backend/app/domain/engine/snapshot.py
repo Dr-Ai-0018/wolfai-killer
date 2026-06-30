@@ -72,7 +72,6 @@ class _SnapshotMixin:
             "total_players": self.total_players,
             "num_wolves": self.num_wolves,
             "start_time": _datetime_to_snapshot(self.start_time),
-            "god_mode_password": self.god_mode_password,
             "restricted_voters_next_day": (
                 sorted(self.restricted_voters_next_day)
                 if self.restricted_voters_next_day is not None
@@ -96,7 +95,6 @@ class _SnapshotMixin:
         engine = cls(
             snap["game_id"],
             config,
-            god_mode_password=snap.get("god_mode_password"),
         )
         if broadcast is not None:
             engine.set_broadcast(broadcast)

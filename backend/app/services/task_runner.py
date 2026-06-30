@@ -28,7 +28,11 @@ def _on_done(task: asyncio.Task, engine: Any, label: str) -> None:
     exc = task.exception()
     if exc is None:
         return
-    logger.exception("Engine task %s failed", label, exc_info=exc)
+    logger.error(
+        "Engine task %s failed",
+        label,
+        exc_info=(type(exc), exc, exc.__traceback__),
+    )
     try:
         engine.add_log(
             "task_failure",

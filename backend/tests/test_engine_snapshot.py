@@ -121,8 +121,11 @@ class EngineSnapshotTests(unittest.TestCase):
     def test_snapshot_round_trip_restores_public_state(self):
         engine = _build_engine()
 
-        restored = GameEngine.from_snapshot(engine.to_snapshot(), engine.config)
+        snapshot = engine.to_snapshot()
+        restored = GameEngine.from_snapshot(snapshot, engine.config)
 
+        self.assertNotIn("god_mode_password", snapshot)
+        self.assertIsNone(restored.god_mode_password)
         self.assertEqual(restored.to_snapshot(), engine.to_snapshot())
         self.assertEqual(restored.players[1].role, Role.WOLF_KING)
         self.assertEqual(restored.players[2].has_heal, False)
