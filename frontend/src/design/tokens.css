@@ -1,0 +1,137 @@
+/*
+ * 月夜狼人杀 · Design Tokens
+ * 融合方案:1B 铜金档案骨架 + 1A 温度点缀,去除 AI 冷调
+ * 所有页面/组件 CSS 只引用变量,不写死色/字/尺寸
+ */
+
+:root {
+  /* ============ 色板 · Color ============ */
+
+  /* 底色 · 焦黑系(深→浅) */
+  --color-bg:               #0a0705;   /* 页面主底,焦黑 */
+  --color-bg-deep:          #050403;   /* 更深,页面外框 / 无内容区 */
+  --color-surface-1:        #141010;   /* 一级面 / hero 底 */
+  --color-surface-2:        #1c1614;   /* 二级面 / 卡片 */
+  --color-surface-3:        #0d0906;   /* 网格单元格底,微浅于 bg */
+
+  /* 边界 · Border */
+  --color-border:           #2a1f1c;   /* 常规发丝分隔,暗棕 */
+  --color-border-strong:    #3a2820;   /* 强调发丝,发丝铜棕 */
+
+  /* 文本 · Text */
+  --color-text:             #e8dccb;   /* 主文本,卷纸骨白 */
+  --color-text-2:           #c4b39a;   /* 次要文本 */
+  --color-text-muted:       #8a7a63;   /* 元数据 / 弱化 */
+  --color-text-dim:         #3a2820;   /* 隐没占位 */
+
+  /* 品牌 · 血月 & 铜金 */
+  --color-blood:            #8b1e1a;   /* 主 CTA / 狼阵标识 */
+  --color-blood-hover:      #a5322a;   /* hover / 狼血亮色 */
+  --color-blood-glow:       rgba(139, 30, 26, 0.32);   /* 血月光晕 */
+
+  --color-gold:             #c9a24a;   /* 铜金,装饰、数字、章节号 */
+  --color-gold-dim:         #9a7d3a;   /* 铜金弱化 */
+
+  /* 阵营语义 */
+  --color-faction-wolf:     var(--color-blood-hover);   /* 狼阵 */
+  --color-faction-good:     var(--color-text);          /* 民阵 */
+  --color-faction-mid:      var(--color-gold);          /* 中立 */
+
+  /* 语义状态 */
+  --color-success:          #6b8256;   /* 沉绿 */
+  --color-warning:          var(--color-gold);
+  --color-danger:           var(--color-blood-hover);
+
+  /* ============ 字体 · Font ============ */
+
+  --font-serif-latin:       'Cormorant Garamond', serif;
+  --font-serif-cjk:         'Noto Serif SC', 'Source Han Serif SC', serif;
+  --font-serif:             var(--font-serif-latin), var(--font-serif-cjk);
+
+  --font-sans-latin:        'Inter', -apple-system, sans-serif;
+  --font-sans-cjk:          'Noto Sans SC', 'Source Han Sans SC', 'PingFang SC', sans-serif;
+  --font-sans:              var(--font-sans-latin), var(--font-sans-cjk);
+
+  --font-mono:              'IBM Plex Mono', 'JetBrains Mono', monospace;
+
+  /* 字号(桌面尺度) */
+  --text-xs:                11px;
+  --text-sm:                12px;
+  --text-base:              14px;
+  --text-md:                15px;
+  --text-lg:                18px;
+  --text-xl:                22px;
+  --text-2xl:               28px;
+  --text-3xl:               44px;
+  --text-4xl:               52px;
+  --text-5xl:               72px;
+  --text-6xl:               104px;
+  --text-hero:              128px;
+
+  /* 行高 & 字距 */
+  --leading-tight:          1.02;
+  --leading-snug:           1.16;
+  --leading-normal:         1.55;
+  --leading-relaxed:        1.75;
+  --leading-loose:          1.8;
+
+  --tracking-tight:         -0.02em;
+  --tracking-normal:        0;
+  --tracking-wide:          0.04em;
+  --tracking-wider:         0.14em;
+  --tracking-widest:        0.28em;
+  --tracking-mono-sm:       0.22em;
+  --tracking-mono-md:       0.28em;
+  --tracking-mono-lg:       0.32em;
+  --tracking-mono-xl:       0.42em;
+
+  /* ============ 间距 · Spacing ============ */
+
+  --space-1:                4px;
+  --space-2:                8px;
+  --space-3:                12px;
+  --space-4:                16px;
+  --space-5:                20px;
+  --space-6:                24px;
+  --space-7:                28px;
+  --space-8:                32px;
+  --space-10:               40px;
+  --space-11:               44px;
+  --space-12:               48px;
+  --space-14:               56px;
+  --space-16:               64px;
+  --space-18:               72px;
+  --space-22:               88px;
+  --space-25:               100px;
+  --space-28:               112px;
+  --space-30:               120px;
+
+  /* 页面栅格 */
+  --page-max:               1440px;
+  --page-pad-x:             56px;   /* 大屏水平 padding */
+  --page-pad-x-sm:          40px;   /* 中屏 */
+
+  /* ============ 边角 · Radius ============
+   * 融合方案严格 0 圆角。仅在极少数场景允许 1-2px。
+   */
+  --radius-0:               0;
+  --radius-1:               1px;
+  --radius-2:               2px;
+
+  /* ============ 边框 · Border Width ============ */
+  --border-hair:            1px;
+
+  /* ============ 动效 · Motion ============ */
+
+  --duration-fast:          140ms;
+  --duration-normal:        220ms;
+  --duration-slow:          420ms;
+
+  --ease-out:               cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out:            cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* ============ Z 层级 ============ */
+  --z-nav:                  100;
+  --z-modal:                500;
+  --z-toast:                800;
+}

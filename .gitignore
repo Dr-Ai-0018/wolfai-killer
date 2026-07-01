@@ -6,10 +6,15 @@
 .DS_Store
 Thumbs.db
 
-# IDE / Editor
+# IDE / Editor / AI CLI tools —— 一律不进 repo,也不在任何 md 里出现
 .vscode/
 .idea/
 *.iml
+.claude/
+.codex/
+.cursor/
+.aider*
+.continue*
 
 # Python / Backend
 __pycache__/
@@ -72,3 +77,8 @@ Desktop.ini
 *.bak
 *.orig
 llm_raw_*.log
+
+# 过程产物,不进 git —— 只 commit 代码本身
+# 文档 / 设计资源都是本地迭代物,别的仓库贡献者不需要
+docs/
+design-assets/
