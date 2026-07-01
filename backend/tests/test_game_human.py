@@ -25,8 +25,15 @@ class DummyEvent:
         await self._event.wait()
 
 
+class DummyPhase:
+    def __init__(self, value="day"):
+        self.value = value
+
+
 class HumanActionEngineStub:
     def __init__(self):
+        self.phase = DummyPhase()
+        self.paused = False
         self.waiting_for_human = None
         self.human_action_type = None
         self.human_action_options = {}
@@ -73,6 +80,23 @@ class GameHumanTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(response)
         self.assertTrue(any("超时，自动跳过" in log["content"] for log in engine.logs))
         self.assertEqual(engine.state_emits, 2)
+
+    async def test_wait_for_human_action_does_not_timeout_while_paused(self):
+        engine = HumanActionEngineStub()
+        engine.paused = True
+
+        async def resume_and_submit():
+            await asyncio.sleep(0.05)
+            engine.paused = False
+            engine.human_response = {"target": 5}
+            engine.human_response_event.set()
+
+        task = asyncio.create_task(resume_and_submit())
+        response = await wait_for_human_action(engine, 2, "vote", {"candidates": [5]}, timeout=1)
+        await task
+
+        self.assertEqual(response, {"target": 5})
+        self.assertFalse(any("超时，自动跳过" in log["content"] for log in engine.logs))
 
     def test_submit_human_action_response_validates_waiting_seat(self):
         engine = HumanActionEngineStub()

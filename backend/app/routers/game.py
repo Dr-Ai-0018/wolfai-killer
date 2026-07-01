@@ -12,6 +12,7 @@ from app.services.game_control import (
     resume_game_response,
     start_game_response,
     submit_action_response,
+    terminate_game_response,
 )
 from app.services.game_read import (
     get_game_log_response,
@@ -91,6 +92,12 @@ async def pause_game(game_id: str, game_manager = Depends(get_game_manager)):
 async def resume_game(game_id: str, game_manager = Depends(get_game_manager)):
     """Resume the game"""
     return resume_game_response(game_manager, game_id)
+
+
+@router.post("/{game_id}/terminate")
+async def terminate_game(game_id: str, game_manager = Depends(get_game_manager)):
+    """Terminate the game manually"""
+    return await terminate_game_response(game_manager, game_id)
 
 
 @router.post("/{game_id}/action")

@@ -161,6 +161,11 @@
                 class="glass px-4 py-2 rounded-xl text-white hover:bg-game-accent transition-colors">
           {{ gameState.paused ? '▶️ 继续' : '⏸️ 暂停' }}
         </button>
+        <button v-if="gameState.phase !== 'ended' && gameState.phase !== 'waiting'"
+                @click="terminateGame"
+                class="glass px-4 py-2 rounded-xl text-red-200 hover:bg-red-700/80 hover:text-white transition-colors">
+          终止本局
+        </button>
         <div class="glass rounded-xl px-4 py-2 text-2xl font-bold text-white">
           {{ formatTime(timer) }}
         </div>
@@ -214,6 +219,7 @@
                    player.alive ? 'bg-game-card border-2 shadow-lg' : 'bg-gray-800 opacity-50 grayscale',
                    getPlayerBorderClass(player),
                    selectedTarget === player.seat ? 'ring-4 ring-game-accent scale-110' : '',
+                   selectedPair.includes(player.seat) ? 'ring-4 ring-pink-400 scale-110' : '',
                    gameState.waiting_for_human === player.seat ? 'ring-4 ring-yellow-500 animate-pulse' : '',
                    latestSpeaker === player.seat ? 'ring-4 ring-violet-500' : ''
                  ]"
@@ -259,11 +265,11 @@
       <div v-if="gameState.winner" class="absolute inset-0 flex items-center justify-center bg-black/80 z-20">
         <div class="glass rounded-2xl p-8 text-center max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto">
           <div class="text-6xl mb-4">
-            {{ gameState.winner.includes('狼人') ? '🐺' : '🎉' }}
+            {{ gameState.winner === '手动终止' ? '⛔' : gameState.winner.includes('狼人') ? '🐺' : '🎉' }}
           </div>
           <h2 class="text-3xl font-bold text-white mb-4">游戏结束</h2>
           <p class="text-2xl mb-6" :class="gameState.winner.includes('狼人') ? 'text-red-400' : 'text-green-400'">
-            {{ gameState.winner }} 获胜！
+            {{ gameState.winner === '手动终止' ? '本局已手动终止' : `${gameState.winner} 获胜！` }}
           </p>
 
           <div class="mb-6 rounded-xl border border-game-border bg-slate-950/40 p-4 text-left">
@@ -504,6 +510,26 @@
               </button>
             </div>
           </div>
+
+          <!-- Cupid pair selection -->
+          <div v-else-if="pendingAction.action_type === 'cupid'">
+            <div class="text-sm text-gray-400 mb-2">
+              请在左侧圆圈中选择两名玩家成为情侣
+            </div>
+            <div class="text-white mb-2">
+              已选择：
+              <span v-if="selectedPair.length">{{ selectedPair.map((seat) => `${seat}号`).join('、') }}</span>
+              <span v-else class="text-gray-500">暂未选择</span>
+            </div>
+            <button @click="submitCupidPair"
+                    :disabled="selectedPair.length !== 2"
+                    :class="[
+                      'w-full py-3 rounded-lg text-white font-medium transition-colors',
+                      selectedPair.length === 2 ? 'bg-pink-600 hover:bg-pink-500' : 'bg-gray-600 cursor-not-allowed'
+                    ]">
+              💘 确认连接
+            </button>
+          </div>
           
           <!-- Target selection -->
           <div v-else-if="needsTargetSelection">
@@ -721,6 +747,7 @@ const wsConnected = ref(false)
 
 // Action state
 const selectedTarget = ref(null)
+const selectedPair = ref([])
 const selectedAllowedVoters = ref([])
 const speechInput = ref('')
 
@@ -838,6 +865,17 @@ const loadAfterlifeReview = async () => {
 }
 
 const selectTarget = (player) => {
+  if (pendingAction.value?.action_type === 'cupid') {
+    if (!player.alive) return
+    const candidates = pendingAction.value.options?.candidates || []
+    if (candidates.length > 0 && !candidates.includes(player.seat)) return
+    if (selectedPair.value.includes(player.seat)) {
+      selectedPair.value = selectedPair.value.filter((seat) => seat !== player.seat)
+      return
+    }
+    selectedPair.value = [...selectedPair.value.slice(-1), player.seat]
+    return
+  }
   if (!canSelectTarget(player, mySeat.value, pendingAction.value, needsTargetSelection.value)) return
   selectedTarget.value = player.seat
 }
@@ -854,6 +892,12 @@ const submitTargetAction = () => {
   
   gameWs?.sendAction({ target: selectedTarget.value })
   selectedTarget.value = null
+}
+
+const submitCupidPair = () => {
+  if (selectedPair.value.length !== 2) return
+  gameWs?.sendAction({ pair: selectedPair.value })
+  selectedPair.value = []
 }
 
 const toggleAllowedVoter = (seat) => {
@@ -892,6 +936,16 @@ const togglePause = async () => {
     gameState.value.paused = !gameState.value.paused
   } catch (error) {
     console.error('切换暂停状态失败：', error)
+  }
+}
+
+const terminateGame = async () => {
+  if (!window.confirm('确定要终止本局游戏吗？当前对局会直接结束并进入结算状态。')) return
+  try {
+    await gameApi.terminate(gameId.value)
+  } catch (error) {
+    console.error('终止游戏失败：', error)
+    alert('终止游戏失败')
   }
 }
 
@@ -1010,6 +1064,14 @@ watch(godModeActive, (active) => {
   }
 })
 
+watch(
+  () => pendingAction.value?.action_type,
+  () => {
+    selectedTarget.value = null
+    selectedPair.value = []
+  },
+)
+
 // Initialize
 onMounted(async () => {
   try {
@@ -1046,7 +1108,7 @@ onMounted(async () => {
   
   // Timer
   timerInterval = setInterval(() => {
-    if (pendingAction.value && timer.value > 0) {
+    if (pendingAction.value && !gameState.value.paused && timer.value > 0) {
       timer.value--
     }
   }, 1000)

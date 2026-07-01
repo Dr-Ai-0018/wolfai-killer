@@ -28,6 +28,7 @@ export const gameApi = {
   start: (gameId) => api.post(`/game/${gameId}/start`),
   pause: (gameId) => api.post(`/game/${gameId}/pause`),
   resume: (gameId) => api.post(`/game/${gameId}/resume`),
+  terminate: (gameId) => api.post(`/game/${gameId}/terminate`),
   submitAction: (gameId, actionType, data) => api.post(`/game/${gameId}/action`, { action_type: actionType, data }),
   
   // 上帝模式 API：密码走 X-God-Password header，避免泄漏到 access log / browser history

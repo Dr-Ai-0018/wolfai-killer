@@ -15,20 +15,30 @@ from app.services.game_control import (
     resume_game_response,
     start_game_response,
     submit_action_response,
+    terminate_game_response,
 )
 
 
 class DummyEngine:
     def __init__(self, waiting_for_human=None, submit_result=True):
+        self.phase = mock.Mock(value="day")
         self.waiting_for_human = waiting_for_human
+        self.human_action_type = "vote" if waiting_for_human else None
+        self.human_action_options = {"candidates": [1, 2]} if waiting_for_human else {}
+        self.human_response_event = mock.Mock()
         self.submit_result = submit_result
         self.pause_called = False
         self.resume_called = False
         self.submit_calls = []
         self.start_called = False
+        self.end_calls = []
 
     async def start(self):
         self.start_called = True
+
+    async def end_game(self, winner):
+        self.phase.value = "ended"
+        self.end_calls.append(winner)
 
     def pause(self):
         self.pause_called = True
@@ -81,6 +91,26 @@ class AppGameControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pause_payload, {"success": True, "message": "Game paused"})
         self.assertEqual(resume_payload, {"success": True, "message": "对局已继续"})
         self.assertEqual(submit_payload, {"success": True})
+
+    async def test_terminate_game_response_ends_game_and_clears_pending_action(self):
+        engine = DummyEngine(waiting_for_human=3)
+        payload = await terminate_game_response(DummyGameManager(engine), "game-1")
+
+        self.assertEqual(payload, {"success": True, "message": "对局已终止"})
+        self.assertEqual(engine.end_calls, ["手动终止"])
+        self.assertIsNone(engine.waiting_for_human)
+        self.assertIsNone(engine.human_action_type)
+        self.assertEqual(engine.human_action_options, {})
+        engine.human_response_event.set.assert_called_once()
+
+    async def test_terminate_game_response_is_idempotent_for_ended_game(self):
+        engine = DummyEngine()
+        engine.phase.value = "ended"
+
+        payload = await terminate_game_response(DummyGameManager(engine), "game-1")
+
+        self.assertEqual(payload, {"success": True, "message": "对局已结束"})
+        self.assertEqual(engine.end_calls, [])
 
     async def test_missing_game_still_raises_http_exception(self):
         with self.assertRaises(HTTPException):

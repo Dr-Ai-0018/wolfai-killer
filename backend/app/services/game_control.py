@@ -16,6 +16,19 @@ async def start_game_response(game_manager: Any, game_id: str) -> Dict[str, Any]
     return build_success_response("Game started")
 
 
+async def terminate_game_response(game_manager: Any, game_id: str) -> Dict[str, Any]:
+    """手动终止对局并走统一结束广播/归档路径。"""
+    engine = get_engine_or_404(game_manager, game_id)
+    if getattr(engine.phase, "value", engine.phase) == "ended":
+        return build_success_response("对局已结束")
+    engine.waiting_for_human = None
+    engine.human_action_type = None
+    engine.human_action_options = {}
+    await engine.end_game("手动终止")
+    engine.human_response_event.set()
+    return build_success_response("对局已终止")
+
+
 def pause_game_response(game_manager: Any, game_id: str) -> Dict[str, Any]:
     """暂停对局并返回统一响应。"""
     engine = get_engine_or_404(game_manager, game_id)

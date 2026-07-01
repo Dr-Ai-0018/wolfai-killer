@@ -25,6 +25,15 @@ class GameEndHelpersTests(unittest.TestCase):
         self.assertEqual(end_log, {"type": "end", "content": "游戏结束！狼人阵营获胜！"})
         self.assertEqual(reveal_log, {"type": "reveal", "content": "身份揭晓：1号：预言家，2号：狼人"})
 
+    def test_build_end_game_logs_handles_manual_termination(self):
+        players = {
+            1: Player(seat=1, role=Role.SEER, camp=Camp.GOOD, is_human=True),
+        }
+
+        end_log, _ = build_end_game_logs(players, "手动终止")
+
+        self.assertEqual(end_log, {"type": "end", "content": "游戏已手动终止"})
+
     def test_build_game_record_splits_logs_and_summarizes_llm_usage(self):
         analyst = Personality(
             code="analyst",

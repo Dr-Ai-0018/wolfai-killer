@@ -33,17 +33,30 @@ async def wait_for_human_action(
         to_seat=seat,
     )
 
-    try:
-        await asyncio.wait_for(engine.human_response_event.wait(), timeout=timeout)
-        response = engine.human_response
-    except asyncio.TimeoutError:
+    deadline = timeout
+    while deadline > 0:
+        if engine.phase.value == "ended":
+            raise asyncio.CancelledError()
+        if engine.paused:
+            await asyncio.sleep(1)
+            continue
+        try:
+            await asyncio.wait_for(engine.human_response_event.wait(), timeout=1)
+            if engine.phase.value == "ended":
+                raise asyncio.CancelledError()
+            response = engine.human_response
+            break
+        except asyncio.TimeoutError:
+            deadline -= 1
+    else:
         response = None
         engine.add_log("system", f"{seat}号玩家超时，自动跳过", seat=seat)
 
-    engine.waiting_for_human = None
-    engine.human_action_type = None
-    engine.human_action_options = {}
-    await engine.emit_state()
+    if engine.waiting_for_human == seat and engine.human_action_type == action_type:
+        engine.waiting_for_human = None
+        engine.human_action_type = None
+        engine.human_action_options = {}
+        await engine.emit_state()
     return response
 
 

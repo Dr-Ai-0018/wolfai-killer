@@ -9,9 +9,10 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 
 def build_end_game_logs(players: Dict[int, Any], winner: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    content = "游戏已手动终止" if winner == "手动终止" else f"游戏结束！{winner}获胜！"
     end_log = {
         "type": "end",
-        "content": f"游戏结束！{winner}获胜！",
+        "content": content,
     }
     roles_info = [f"{seat}号：{players[seat].role.value}" for seat in sorted(players.keys())]
     reveal_log = {
