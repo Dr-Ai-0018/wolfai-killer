@@ -22,7 +22,7 @@
           <div class="text-2xl font-bold text-white">{{ formatDuration(game.duration) }}</div>
         </div>
         <div class="glass rounded-xl p-4">
-          <div class="text-gray-400 text-sm mb-1">总回合</div>
+          <div class="text-gray-400 text-sm mb-1">昼夜阶段</div>
           <div class="text-2xl font-bold text-white">{{ game.total_rounds || 0 }}</div>
         </div>
         <div class="glass rounded-xl p-4">

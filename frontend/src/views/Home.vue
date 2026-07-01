@@ -119,7 +119,7 @@
             <div class="text-4xl font-bold text-game-accent-light mb-2">
               {{ stats.total_rounds || 0 }}
             </div>
-            <div class="text-gray-400">总回合数</div>
+            <div class="text-gray-400">总昼夜阶段</div>
           </div>
           <div class="glass rounded-xl p-6 text-center">
             <div class="text-4xl font-bold text-wolf-red mb-2">

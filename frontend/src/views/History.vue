@@ -27,7 +27,7 @@
           </div>
           <div class="glass rounded-xl p-6 text-center">
             <div class="text-4xl font-bold text-game-accent-light">{{ stats.total_rounds || 0 }}</div>
-            <div class="text-gray-400">总回合数</div>
+            <div class="text-gray-400">总昼夜阶段</div>
           </div>
           <div class="glass rounded-xl p-6 text-center">
             <div class="text-4xl font-bold text-wolf-red">{{ formatPercent(stats.wolf_win_rate) }}</div>
@@ -178,7 +178,7 @@
                 <div class="flex items-center space-x-6">
                   <div class="text-center">
                     <div class="text-white">{{ game.total_rounds }}</div>
-                    <div class="text-xs text-gray-500">回合</div>
+                    <div class="text-xs text-gray-500">阶段</div>
                   </div>
                   <div class="text-center">
                     <div class="text-white">{{ game.num_humans || 0 }}</div>
