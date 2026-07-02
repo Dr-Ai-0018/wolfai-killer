@@ -134,6 +134,7 @@ const currentRoute = computed(() => route.name)
   font-size: var(--text-xl);
   letter-spacing: var(--tracking-wider);
   color: var(--color-text);
+  white-space: nowrap;
 }
 
 .brand-divider {
@@ -161,6 +162,7 @@ const currentRoute = computed(() => route.name)
 }
 
 .nav-item {
+  white-space: nowrap;
   padding: 10px 22px;
   color: var(--color-text-muted);
   text-decoration: none;
@@ -183,6 +185,18 @@ const currentRoute = computed(() => route.name)
   font-size: var(--text-xs);
   letter-spacing: var(--tracking-mono-sm);
   color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+/* 窄窗:先丢弃装饰信息(拉丁副名、UTC),再压紧导航,保证单行不折 */
+@media (max-width: 1240px) {
+  .brand-latin, .brand-divider { display: none; }
+  .nav-item { padding: 10px 14px; }
+}
+@media (max-width: 900px) {
+  .nav-meta { display: none; }
+  .app-nav { gap: var(--space-4); }
+  .nav-item { padding: 8px 10px; font-size: var(--text-sm); }
 }
 
 /* ============ Main ============ */
