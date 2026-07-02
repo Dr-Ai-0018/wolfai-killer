@@ -78,6 +78,10 @@ const tempers = ref([])
 const temperStats = ref({})
 const roleStats = ref(null)
 const modelStats = ref(null)
+const timelineRecent = ref([])   // 逐局(dashboard 内含)
+const timelineDays = ref([])     // 按日(单独端点)
+const distributions = ref(null)
+const llmStats = ref(null)
 const vizReady = ref(false)
 
 onMounted(async () => {
@@ -86,18 +90,24 @@ onMounted(async () => {
     if (saved === 'grid' || saved === 'list') roleView.value = saved
   } catch (_) {}
 
-  const [ov, tp, ts, rs, ms] = await Promise.allSettled([
-    statsApi.getOverview(),
+  const [dash, tp, tl, llm] = await Promise.allSettled([
+    statsApi.getDashboard(),
     configApi.getPersonalities(),
-    statsApi.getPersonalityStats(),
-    statsApi.getRoleStats(),
-    statsApi.getModelStats(),
+    statsApi.getTimeline('day'),
+    statsApi.getLlm(),
   ])
-  if (ov.status === 'fulfilled') stats.value = ov.value.data
+  if (dash.status === 'fulfilled' && dash.value.data) {
+    const d = dash.value.data
+    stats.value = d.overview
+    roleStats.value = d.roles
+    modelStats.value = d.models
+    temperStats.value = d.personalities || {}
+    timelineRecent.value = d.timeline_recent || []
+    distributions.value = d.distributions
+  }
   if (tp.status === 'fulfilled' && Array.isArray(tp.value.data) && tp.value.data.length) tempers.value = tp.value.data
-  if (ts.status === 'fulfilled' && ts.value.data) temperStats.value = ts.value.data
-  if (rs.status === 'fulfilled') roleStats.value = rs.value.data
-  if (ms.status === 'fulfilled') modelStats.value = ms.value.data
+  if (tl.status === 'fulfilled' && Array.isArray(tl.value.data)) timelineDays.value = tl.value.data
+  if (llm.status === 'fulfilled') llmStats.value = llm.value.data
 
   // 数据落位后下一帧再放行图表动画,保证从 0 生长
   requestAnimationFrame(() => requestAnimationFrame(() => { vizReady.value = true }))
@@ -195,6 +205,46 @@ const modelDots = computed(() => {
     rate: v.win_rate * 100,
     size: 8 + Math.sqrt(v.games / maxG) * 16,
   }))
+})
+
+/* 对局走势(近 14 天,按日) */
+const dayBars = computed(() => {
+  const days = timelineDays.value
+  if (!days.length) return []
+  const recent = days.slice(-14)
+  const max = Math.max(...recent.map(d => d.games), 1)
+  return recent.map(d => ({
+    date: d.date.slice(5).replace('-', '·'),
+    games: d.games,
+    pct: (d.games / max) * 100,
+  }))
+})
+
+/* 回合分布直方 */
+const roundsHist = computed(() => {
+  const r = distributions.value?.rounds
+  if (!r?.length) return []
+  const max = Math.max(...r.map(b => b.count), 1)
+  return r.map(b => ({ bucket: b.bucket, count: b.count, pct: (b.count / max) * 100 }))
+})
+
+/* 近局胜负带(旧→新) */
+const winStrip = computed(() => {
+  const t = timelineRecent.value
+  if (!t.length) return []
+  return [...t].slice(0, 60).reverse().map(g => ({
+    id: g.game_id,
+    wolf: !!g.winner?.includes('狼'),
+    rounds: g.rounds,
+  }))
+})
+
+/* 推理可靠性(llm_failure 口径) */
+const llmFacts = computed(() => {
+  const l = llmStats.value
+  if (!l) return []
+  return Object.entries(l).map(([m, v]) =>
+    `${m} 故障率 ${(v.failure_rate * 100).toFixed(1)}%(${v.calls} 次调用)`)
 })
 
 const DONUT_C = 2 * Math.PI * 48
@@ -553,12 +603,79 @@ const donut = computed(() => {
           </div>
         </div>
 
+        <!-- 第二排:走势 + 回合分布 -->
+        <div class="viz-grid-2">
+          <div class="viz-panel">
+            <div class="vz-head">
+              <span class="vz-title">对 局 走 势</span>
+              <span class="vz-sub">DAILY VOLUME · 近 14 日</span>
+            </div>
+            <div class="cols" v-if="dayBars.length">
+              <div v-for="(d, i) in dayBars" :key="d.date" class="col">
+                <span class="col-val">{{ d.games }}</span>
+                <span class="col-track"><span
+                  class="col-fill"
+                  :style="{ height: vizReady ? d.pct + '%' : '0%', transitionDelay: (i * 60) + 'ms' }"
+                ></span></span>
+                <span class="col-date">{{ d.date }}</span>
+              </div>
+            </div>
+            <div v-else class="vz-empty">卷宗调取中 …</div>
+          </div>
+
+          <div class="viz-panel">
+            <div class="vz-head">
+              <span class="vz-title">昼 夜 几 何</span>
+              <span class="vz-sub">ROUNDS PER GAME</span>
+            </div>
+            <div class="cols cols-hist" v-if="roundsHist.length">
+              <div v-for="(b, i) in roundsHist" :key="b.bucket" class="col">
+                <span class="col-val">{{ b.count }}</span>
+                <span class="col-track"><span
+                  class="col-fill is-gold"
+                  :style="{ height: vizReady ? b.pct + '%' : '0%', transitionDelay: (i * 90) + 'ms' }"
+                ></span></span>
+                <span class="col-date">{{ b.bucket }} 昼夜</span>
+              </div>
+            </div>
+            <div v-else class="vz-empty">卷宗调取中 …</div>
+          </div>
+        </div>
+
+        <!-- 第三排:近局胜负带 -->
+        <div class="viz-strip" v-if="winStrip.length">
+          <div class="vz-head">
+            <span class="vz-title">近 局 胜 负 带</span>
+            <span class="vz-sub">RECENT VERDICTS · 旧 → 新 · {{ winStrip.length }} 局</span>
+          </div>
+          <div class="strip-ticks">
+            <i
+              v-for="(g, i) in winStrip"
+              :key="g.id"
+              class="tick"
+              :class="g.wolf ? 'is-wolf' : 'is-good'"
+              :style="{ transitionDelay: (i * 14) + 'ms', opacity: vizReady ? 1 : 0 }"
+              :title="`${g.id} · ${g.rounds} 昼夜`"
+            ></i>
+          </div>
+          <div class="strip-legend">
+            <span class="sl-item"><i class="dl-dot is-good"></i>民阵胜</span>
+            <span class="sl-item"><i class="dl-dot is-wolf"></i>狼阵胜</span>
+          </div>
+        </div>
+
         <div class="viz-facts" v-if="stats">
           <span>场均 {{ stats.avg_rounds.toFixed(1) }} 个昼夜</span>
           <span class="vf-sep">✦</span>
           <span>进行中 {{ stats.active_games }} 局</span>
-          <span class="vf-sep">✦</span>
-          <span>狼阵至今未开张 —— 耻辱柱高悬</span>
+          <template v-for="f in llmFacts" :key="f">
+            <span class="vf-sep">✦</span>
+            <span>推理 {{ f }}</span>
+          </template>
+          <template v-if="stats.wolf_wins === 0">
+            <span class="vf-sep">✦</span>
+            <span>狼阵至今未开张 —— 耻辱柱高悬</span>
+          </template>
         </div>
       </div>
     </section>
@@ -1461,6 +1578,85 @@ const donut = computed(() => {
 }
 .dal-scale i { font-style: normal; }
 
+/* 第二排:柱状 */
+.viz-grid-2 {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+.cols {
+  flex: 1;
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+}
+.col {
+  flex: 1;
+  max-width: 76px; /* 数据点少时柱子不至于肥成砖 */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+}
+.col-val {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-sm);
+  color: var(--color-text-2);
+}
+.col-track {
+  width: 100%;
+  height: 110px;
+  display: flex;
+  align-items: flex-end;
+  background: var(--color-surface-3);
+}
+.col-fill {
+  display: block;
+  width: 100%;
+  background: var(--color-text-muted);
+  transition: height 0.9s var(--ease-out);
+}
+.col-fill.is-gold { background: var(--color-gold-dim); }
+.col-date {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--tracking-mono-sm);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+.cols-hist { max-width: 320px; }
+
+/* 第三排:胜负带 */
+.viz-strip {
+  margin-top: var(--space-3);
+  background: var(--color-surface-2);
+  padding: var(--space-6) var(--space-7) var(--space-6);
+}
+.strip-ticks {
+  display: flex;
+  gap: 3px;
+  margin-bottom: var(--space-4);
+}
+.strip-ticks .tick {
+  flex: 1;
+  height: 20px;
+  transition: opacity 0.4s var(--ease-out);
+}
+.strip-ticks .tick.is-good { background: var(--color-text-muted); }
+.strip-ticks .tick.is-wolf { background: var(--color-blood); }
+.strip-legend {
+  display: flex;
+  gap: var(--space-6);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-sm);
+  color: var(--color-text-2);
+}
+.sl-item { display: inline-flex; align-items: center; gap: var(--space-2); }
+
 .viz-facts {
   margin-top: var(--space-10);
   display: flex;
@@ -1508,6 +1704,8 @@ const donut = computed(() => {
   .role-mini-grid { grid-template-columns: repeat(7, 1fr); }
   .temper-stage { grid-template-columns: 1fr; }
   .viz-grid { grid-template-columns: 1fr; }
+  .viz-grid-2 { grid-template-columns: 1fr; }
+  .cols-hist { max-width: none; }
   .tally-row { grid-template-columns: repeat(2, 1fr); row-gap: var(--space-12); }
   .tally-cell:nth-child(3) { border-left: none; padding-left: 0; }
 }

@@ -140,6 +140,12 @@ export const statsApi = {
   getModelStats: () => api.get('/stats/models'),
   getHistory: (page = 1, perPage = 20) => api.get('/stats/history', { params: { page, per_page: perPage } }),
   getGameDetail: (gameId) => api.get(`/stats/game/${gameId}`),
+  // v2 聚合口径(见 docs/backend-briefs/2026-07-01-stats-api-v2.md)
+  getDashboard: () => api.get('/stats/dashboard'),
+  getTimeline: (granularity = 'day', limit) =>
+    api.get('/stats/timeline', { params: { granularity, ...(limit ? { limit } : {}) } }),
+  getDistributions: () => api.get('/stats/distributions'),
+  getLlm: () => api.get('/stats/llm'),
 }
 
 // WebSocket connection class
