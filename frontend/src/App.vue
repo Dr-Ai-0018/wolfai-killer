@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 
 const route = useRoute()
@@ -12,6 +12,28 @@ const navItems = [
 ]
 
 const currentRoute = computed(() => route.name)
+
+/* ---- 滑轨指示:金线 + 菱花标滑到当前项下方 ---- */
+const navWrap = ref(null)
+const glider = ref({ x: 0, w: 0, o: 0 })
+
+function updateGlider() {
+  const wrap = navWrap.value
+  if (!wrap) return
+  const el = wrap.querySelector('.nav-item.is-active')
+  if (!el) { glider.value = { ...glider.value, o: 0 }; return }
+  glider.value = { x: el.offsetLeft, w: el.offsetWidth, o: 1 }
+}
+
+onMounted(() => {
+  updateGlider()
+  // 字体加载完成后宽度会变,重测一次
+  document.fonts?.ready?.then(updateGlider)
+  window.addEventListener('resize', updateGlider)
+})
+onBeforeUnmount(() => window.removeEventListener('resize', updateGlider))
+/* 首次加载时路由异步解析,fullPath 不会再变 —— 必须盯 name 才能等到首个激活项 */
+watch(() => [route.name, route.fullPath], () => nextTick(updateGlider))
 </script>
 
 <template>
@@ -26,7 +48,7 @@ const currentRoute = computed(() => route.name)
         <span class="brand-latin">MOONLIT&nbsp;INQUEST</span>
       </router-link>
 
-      <div class="nav-pill" role="navigation">
+      <div class="nav-pill" role="navigation" ref="navWrap">
         <router-link
           v-for="item in navItems"
           :key="item.name"
@@ -34,6 +56,11 @@ const currentRoute = computed(() => route.name)
           class="nav-item"
           :class="{ 'is-active': currentRoute === item.name || (item.name === 'History' && currentRoute === 'GameDetail') }"
         >{{ item.label }}</router-link>
+        <span
+          class="nav-glider"
+          aria-hidden="true"
+          :style="{ transform: `translateX(${glider.x}px)`, width: glider.w + 'px', opacity: glider.o }"
+        ><span class="ng-gem">✦</span></span>
       </div>
 
       <div class="nav-meta" aria-hidden="true">UTC +08:00</div>
@@ -151,33 +178,53 @@ const currentRoute = computed(() => route.name)
   color: var(--color-text-2);
 }
 
-/* Pill segmented nav */
+/* ---- 滑轨导航:去方框,金线+菱花标在导航底缘滑行 ---- */
 .nav-pill {
+  position: relative;
   display: flex;
-  align-items: center;
-  border: var(--border-hair) solid var(--color-border-strong);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  letter-spacing: var(--tracking-mono-md);
+  align-items: stretch;
+  align-self: stretch;
 }
 
 .nav-item {
+  display: inline-flex;
+  align-items: center;
   white-space: nowrap;
-  padding: 10px 22px;
+  padding: 0 22px;
   color: var(--color-text-muted);
   text-decoration: none;
-  border-right: var(--border-hair) solid var(--color-border-strong);
-  transition: color var(--duration-fast) var(--ease-out),
-              background var(--duration-fast) var(--ease-out);
   font-family: var(--font-serif-cjk);
   font-size: var(--text-base);
   letter-spacing: var(--tracking-wider);
+  transition: color var(--duration-normal) var(--ease-out);
 }
-.nav-item:last-child { border-right: none; }
-.nav-item:hover { color: var(--color-text-2); }
-.nav-item.is-active {
-  color: var(--color-text);
-  background: var(--color-surface-2);
+.nav-item:hover { color: var(--color-text); }
+.nav-item.is-active { color: var(--color-gold); }
+
+/* 金线滑轨:压在 app-nav 底部 1px 分隔线上,像轨道被点亮一段 */
+.nav-glider {
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  height: 1px;
+  background: var(--color-gold);
+  box-shadow: 0 0 14px rgba(201, 162, 74, 0.55);
+  transition: transform var(--duration-slow) cubic-bezier(0.22, 1, 0.36, 1),
+              width var(--duration-slow) cubic-bezier(0.22, 1, 0.36, 1),
+              opacity var(--duration-normal) var(--ease-out);
+  pointer-events: none;
+}
+.ng-gem {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  color: var(--color-gold);
+  font-size: 9px;
+  line-height: 1;
+  background: var(--color-bg);
+  padding: 0 5px;
+  text-shadow: 0 0 8px rgba(201, 162, 74, 0.8);
 }
 
 .nav-meta {
@@ -191,12 +238,12 @@ const currentRoute = computed(() => route.name)
 /* 窄窗:先丢弃装饰信息(拉丁副名、UTC),再压紧导航,保证单行不折 */
 @media (max-width: 1240px) {
   .brand-latin, .brand-divider { display: none; }
-  .nav-item { padding: 10px 14px; }
+  .nav-item { padding: 0 14px; }
 }
 @media (max-width: 900px) {
   .nav-meta { display: none; }
   .app-nav { gap: var(--space-4); }
-  .nav-item { padding: 8px 10px; font-size: var(--text-sm); }
+  .nav-item { padding: 0 10px; font-size: var(--text-sm); }
 }
 
 /* ============ Main ============ */

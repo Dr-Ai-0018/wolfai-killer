@@ -1,6 +1,6 @@
 <script setup>
-import { ref, onMounted, watch } from 'vue'
-import { statsApi } from '@/api'
+import { ref, computed, onMounted, watch } from 'vue'
+import { statsApi, configApi } from '@/api'
 
 /* ============ 角色数据(与后端 catalog 对齐的首页展示子集) ============ */
 
@@ -35,8 +35,8 @@ const principles = [
     body: '每一位智能玩家可绑定不同大模型,思考、发言、投票、开枪皆走推理链;失败即写入 llm_failure 日志,而非静默随机兜底。',
   },
   {
-    num: 'II', title: '八种人格倾向',
-    body: '从勇敢领袖到佛系摆烂,人格影响发言节奏、投票偏好、技能取舍 —— 而非仅仅换一个名字。你与之博弈的是性情,而非算法。',
+    num: 'II', title: '十二种人格倾向',
+    body: '从勇敢领袖到爱搞事阴阳人,人格影响发言节奏、投票偏好、技能取舍 —— 而非仅仅换一个名字。你与之博弈的是性情,而非算法。',
   },
   {
     num: 'III', title: '真人混座对局',
@@ -44,48 +44,63 @@ const principles = [
   },
 ]
 
-const personalities = [
-  { num: 'I',    name: '勇敢领袖', desc: '敢于发言 · 敢带节奏 · 愿拍板做决定' },
-  { num: 'II',   name: '胆小细腻', desc: '谨慎观望 · 怕背锅 · 多以跟票为主' },
-  { num: 'III',  name: '激进冲锋', desc: '强势发言 · 发起冲票 · 偏爱首战' },
-  { num: 'IV',   name: '老谋深算', desc: '藏匿动机 · 图谋长期 · 惯于反打' },
-  { num: 'V',    name: '佛系摆烂', desc: '随缘发言 · 不深推 · 少动杀心' },
-  { num: 'VI',   name: '理性分析', desc: '善列信息 · 算票型 · 依概率决策' },
-  { num: 'VII',  name: '疑心病重', desc: '对多数人保持怀疑 · 难被说服' },
-  { num: 'VIII', name: '团结协作', desc: '追随可信任的队友 · 抱团稳票' },
+/* 后端不在时的性情兜底(展示子集) */
+const FALLBACK_TEMPERS = [
+  { code: 'leader_bold',      name: '勇敢领袖型', description: '敢于发言、敢带节奏、愿意拍板做决定,偏乐观,愿意承担风险,但不会无脑送死。' },
+  { code: 'careful_timid',    name: '胆小细腻型', description: '谨慎、怕背锅,喜欢观望和跟票,很少主动带节奏,但思考细致。' },
+  { code: 'aggressive',       name: '激进冲锋型', description: '喜欢强势发言和发起冲票,对怀疑对象会反复进攻,容忍一定误伤。' },
+  { code: 'schemer',          name: '老谋深算型', description: '重视长期收益,会刻意隐藏真实想法,偶尔说反话迷惑别人。' },
+  { code: 'buddha',           name: '佛系摆烂型', description: '偏随缘,不太愿意深度推理,但会遵守基本阵营利益,不会故意自爆。' },
+  { code: 'rational_analyst', name: '理性分析型', description: '像理工男/女,偏好列举信息、分析票型和概率,尽量减少感性判断。' },
+  { code: 'suspicious',       name: '疑心病重型', description: '对多数人都保持怀疑,很容易起身对抗他人观点,但仍以本阵营获胜为目标。' },
+  { code: 'team_player',      name: '团结协作型', description: '更愿意跟随自己信任的队友,不轻易起冲突,注重团队共识。' },
 ]
 
-/* ============ § 002 主从联动 + 视图切换 ============ */
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI']
+const CN_NUM = { 8: '八', 9: '九', 10: '十', 11: '十一', 12: '十二', 13: '十三', 14: '十四' }
+
+/* ============ 视图状态 ============ */
 
 const roleView = ref('grid')
 const LS_KEY = 'moonlit.home.roleView'
 
 const activeRole = ref(allRoles[0])
-
-onMounted(() => {
-  try {
-    const saved = localStorage.getItem(LS_KEY)
-    if (saved === 'grid' || saved === 'list') roleView.value = saved
-  } catch (_) {}
-})
+const activeTemper = ref(0)
 
 watch(roleView, (v) => {
   try { localStorage.setItem(LS_KEY, v) } catch (_) {}
 })
 
-/* ============ § 003 性情 tab 条 ============ */
-
-const activeTemper = ref(0)
-
-/* ============ § 004 真实统计 ============ */
+/* ============ 真实数据 ============ */
 
 const stats = ref(null)
+const tempers = ref([])
+const temperStats = ref({})
+const roleStats = ref(null)
+const modelStats = ref(null)
+const vizReady = ref(false)
 
 onMounted(async () => {
   try {
-    const res = await statsApi.getOverview()
-    stats.value = res.data
-  } catch (_) { /* 后端不在时保持 null,区域显示占位 */ }
+    const saved = localStorage.getItem(LS_KEY)
+    if (saved === 'grid' || saved === 'list') roleView.value = saved
+  } catch (_) {}
+
+  const [ov, tp, ts, rs, ms] = await Promise.allSettled([
+    statsApi.getOverview(),
+    configApi.getPersonalities(),
+    statsApi.getPersonalityStats(),
+    statsApi.getRoleStats(),
+    statsApi.getModelStats(),
+  ])
+  if (ov.status === 'fulfilled') stats.value = ov.value.data
+  if (tp.status === 'fulfilled' && Array.isArray(tp.value.data) && tp.value.data.length) tempers.value = tp.value.data
+  if (ts.status === 'fulfilled' && ts.value.data) temperStats.value = ts.value.data
+  if (rs.status === 'fulfilled') roleStats.value = rs.value.data
+  if (ms.status === 'fulfilled') modelStats.value = ms.value.data
+
+  // 数据落位后下一帧再放行图表动画,保证从 0 生长
+  requestAnimationFrame(() => requestAnimationFrame(() => { vizReady.value = true }))
 })
 
 function fmtPct(x) {
@@ -97,6 +112,7 @@ function fmtNum(x) {
   return Number(x).toLocaleString('en-US')
 }
 
+/* ============ § 002 阵营判定 ============ */
 /* 注意:activeRole 经 ref() 包成 reactive proxy 后与原对象不同引用,
  * includes/=== 按引用比对会失效 —— 一律按 num 判定。 */
 const wolfNums = new Set(wolves.map(r => r.num))
@@ -107,38 +123,120 @@ function campOf(r) {
   return 'good'
 }
 const campText = { wolf: 'WOLF · 狼阵', good: 'GOOD · 民阵', mid: 'MID · 中立' }
+
+/* ============ 顶部 ticker ============ */
+
+const tickerItems = computed(() => {
+  const s = stats.value
+  const n = temperList.value.length
+  return [
+    { k: 'ch', label: 'CHAPTER', value: 'I · 月夜审判' },
+    { k: 'ro', label: 'ROLES',   value: '十四种身份' },
+    { k: 'te', label: 'TEMPERS', value: `${CN_NUM[n] || n}种性情` },
+    { k: 'ar', label: 'ARCHIVE', value: s ? `${s.total_games} 局已归档` : '卷宗调取中', cls: 'is-gold' },
+    { k: 'wf', label: 'WOLF',    value: s ? `狼阵胜率 ${fmtPct(s.wolf_win_rate)}%` : '狼阵胜率 —', cls: 'is-blood' },
+    { k: 'gd', label: 'GOOD',    value: s ? `民阵胜率 ${fmtPct(s.good_win_rate)}%` : '民阵胜率 —' },
+    { k: 'tp', label: 'TEMPO',   value: s ? `场均 ${s.avg_rounds.toFixed(1)} 个昼夜` : '场均 —' },
+    { k: 'st', label: 'STATUS',  value: '待开局 · READY', cls: 'is-gold' },
+    { k: 'lu', label: 'LUNA',    value: '◐ WAXING' },
+  ]
+})
+
+/* ============ § 003 性情图谱 ============ */
+
+const temperList = computed(() => {
+  const src = tempers.value.length ? tempers.value : FALLBACK_TEMPERS
+  return src.map((t, i) => ({
+    ...t,
+    roman: ROMAN[i] || String(i + 1),
+    stats: temperStats.value?.[t.name] || null,
+  }))
+})
+const activeT = computed(() => {
+  const list = temperList.value
+  return list[Math.min(activeTemper.value, list.length - 1)]
+})
+const maxTemperGames = computed(() =>
+  Math.max(1, ...temperList.value.map(t => t.stats?.games || 0))
+)
+const temperCn = computed(() => {
+  const n = temperList.value.length
+  return CN_NUM[n] || String(n)
+})
+
+/* ============ § 004 图表 ============ */
+
+const WOLF_NAME_SET = new Set(['狼人', '狼王', '白狼王', '狼美人'])
+const MID_NAME_SET  = new Set(['丘比特', '天使', '野孩子'])
+
+const roleBars = computed(() => {
+  if (!roleStats.value) return []
+  const entries = Object.entries(roleStats.value)
+    .filter(([, v]) => v.games > 0)
+    .sort((a, b) => b[1].games - a[1].games)
+    .slice(0, 7)
+  const max = entries[0]?.[1].games || 1
+  return entries.map(([name, v]) => ({
+    name,
+    games: v.games,
+    deathRate: v.death_rate,
+    pct: (v.games / max) * 100,
+    camp: WOLF_NAME_SET.has(name) ? 'wolf' : MID_NAME_SET.has(name) ? 'mid' : 'good',
+  }))
+})
+
+const modelDots = computed(() => {
+  if (!modelStats.value) return []
+  const entries = Object.entries(modelStats.value).sort((a, b) => b[1].games - a[1].games)
+  const maxG = entries[0]?.[1].games || 1
+  return entries.map(([name, v]) => ({
+    name,
+    games: v.games,
+    rate: v.win_rate * 100,
+    size: 8 + Math.sqrt(v.games / maxG) * 16,
+  }))
+})
+
+const DONUT_C = 2 * Math.PI * 48
+const donut = computed(() => {
+  const s = stats.value
+  if (!s || !s.total_games) {
+    return { goodDash: `0 ${DONUT_C}`, wolfDash: `0 ${DONUT_C}`, wolfRot: 0 }
+  }
+  const goodFrac = s.good_wins / s.total_games
+  const wolfFrac = s.wolf_wins / s.total_games
+  return {
+    goodDash: `${DONUT_C * goodFrac} ${DONUT_C}`,
+    wolfDash: `${DONUT_C * wolfFrac} ${DONUT_C}`,
+    wolfRot: goodFrac * 360,
+  }
+})
 </script>
 
 <template>
   <div class="home">
 
+    <!-- ============ 卷首 ticker:档案信息 + 实时战绩,无限滚动 ============ -->
+    <div class="ticker anim-1" aria-hidden="true">
+      <div class="ticker-track">
+        <template v-for="n in 2" :key="n">
+          <span v-for="item in tickerItems" :key="n + item.k" class="tk-item">
+            <span class="tk-label">{{ item.label }}</span>
+            <span class="tk-value" :class="item.cls">{{ item.value }}</span>
+            <span class="tk-sep">✦</span>
+          </span>
+        </template>
+      </div>
+    </div>
+
     <!-- ============ Hero ============ -->
     <section class="hero">
-      <div class="dossier-strip anim-1">
-        <div class="dossier-cell">
-          <div class="dossier-label">CHAPTER</div>
-          <div class="dossier-value">I · 月夜审判</div>
-        </div>
-        <div class="dossier-cell">
-          <div class="dossier-label">ROLES</div>
-          <div class="dossier-value">十四种身份</div>
-        </div>
-        <div class="dossier-cell">
-          <div class="dossier-label">TEMPERS</div>
-          <div class="dossier-value">八种性情</div>
-        </div>
-        <div class="dossier-cell">
-          <div class="dossier-label">STATUS</div>
-          <div class="dossier-value is-ready">待开局 · READY</div>
-        </div>
-      </div>
-
       <div class="hero-body">
         <div class="hero-copy">
           <div class="chapter-marker anim-2">CHAPTER · I · MOONLIT INQUEST</div>
           <h1 class="hero-title anim-3">月夜之审<br><span class="hero-title-accent">谁</span>人为狼</h1>
           <p class="hero-lede anim-4">
-            十四种身份,八种性情。自月出至天明,一场无声的审判 ——
+            十四种身份,{{ temperCn }}种性情。自月出至天明,一场无声的审判 ——
             每一句发言、每一次抬手,皆存于卷,以待复盘。
           </p>
           <div class="hero-cta anim-5">
@@ -267,40 +365,80 @@ const campText = { wolf: 'WOLF · 狼阵', good: 'GOOD · 民阵', mid: 'MID · 
       </div>
     </section>
 
-    <!-- ============ § 003 · 八种性情(tab 细带,紧) ============ -->
-    <section class="section">
+    <!-- ============ § 003 · 性情图谱(左名录 + 右案宗,真实战绩) ============ -->
+    <section class="section section-tempers">
       <div class="section-head">
         <span class="section-num">§ 003</span>
-        <h2 class="section-title">八种性情</h2>
+        <h2 class="section-title">{{ temperCn }}种性情</h2>
         <span class="section-rule"></span>
+        <div class="tally-note">TEMPERS · {{ temperList.length }} 备</div>
       </div>
-      <div class="temper-tabs" role="tablist" aria-label="性情">
-        <button
-          v-for="(p, i) in personalities"
-          :key="p.num"
-          type="button" role="tab"
-          :aria-selected="activeTemper === i"
-          class="temper-tab"
-          :class="{ 'is-active': activeTemper === i }"
-          @mouseenter="activeTemper = i"
-          @focus="activeTemper = i"
-          @click="activeTemper = i"
-        >
-          <span class="tt-num">{{ p.num }}</span>
-          <span class="tt-name">{{ p.name }}</span>
-        </button>
-      </div>
-      <div class="temper-display">
-        <span class="td-fleur" aria-hidden="true">✦</span>
-        <p class="td-desc">
-          <span class="td-name">{{ personalities[activeTemper].name }}</span>
-          <span class="td-sep">——</span>
-          {{ personalities[activeTemper].desc }}
-        </p>
+
+      <div class="temper-stage">
+        <div class="temper-list" role="tablist" aria-label="性情名录">
+          <button
+            v-for="(t, i) in temperList"
+            :key="t.code || t.name"
+            type="button" role="tab"
+            :aria-selected="activeTemper === i"
+            class="temper-row"
+            :class="{ 'is-active': activeTemper === i }"
+            @mouseenter="activeTemper = i"
+            @focus="activeTemper = i"
+            @click="activeTemper = i"
+          >
+            <span class="tr-roman">{{ t.roman }}</span>
+            <span class="tr-name">{{ t.name }}</span>
+            <span class="tr-games">{{ t.stats ? t.stats.games + ' 局' : '· ·' }}</span>
+          </button>
+        </div>
+
+        <div class="temper-detail" v-if="activeT">
+          <div class="td-meta">
+            <span class="td-roman">{{ activeT.roman }}</span>
+            <span class="td-code">{{ (activeT.code || 'TEMPER').toUpperCase() }}</span>
+          </div>
+          <h3 class="td-title">{{ activeT.name }}</h3>
+          <p class="td-body">{{ activeT.description }}</p>
+
+          <template v-if="activeT.stats && activeT.stats.games">
+            <div class="td-divider"></div>
+            <div class="td-stats">
+              <div class="ts-row">
+                <span class="ts-label">出 场</span>
+                <span class="ts-bar"><span
+                  class="ts-fill is-gold"
+                  :style="{ width: vizReady ? (activeT.stats.games / maxTemperGames * 100) + '%' : '0%' }"
+                ></span></span>
+                <span class="ts-val">{{ activeT.stats.games }} 局</span>
+              </div>
+              <div class="ts-row">
+                <span class="ts-label">总 胜 率</span>
+                <span class="ts-bar"><span
+                  class="ts-fill is-text"
+                  :style="{ width: vizReady ? (activeT.stats.win_rate * 100) + '%' : '0%' }"
+                ></span></span>
+                <span class="ts-val">{{ fmtPct(activeT.stats.win_rate) }}%</span>
+              </div>
+              <div class="ts-row">
+                <span class="ts-label">为 狼 时</span>
+                <span class="ts-bar"><span
+                  class="ts-fill is-blood"
+                  :style="{ width: vizReady ? (activeT.stats.wolf_win_rate * 100) + '%' : '0%' }"
+                ></span></span>
+                <span class="ts-val">{{ fmtPct(activeT.stats.wolf_win_rate) }}%</span>
+              </div>
+            </div>
+            <div class="td-foot">
+              样本 {{ activeT.stats.games }} 局 · 执狼 {{ activeT.stats.wolf_games }} · 执民 {{ activeT.stats.good_games }}
+            </div>
+          </template>
+          <div v-else class="td-foot td-empty">卷宗尚无此性情的战绩记录 —— 待其首战。</div>
+        </div>
       </div>
     </section>
 
-    <!-- ============ § 004 · 至今归档(破容器全宽色带) ============ -->
+    <!-- ============ § 004 · 至今归档(全宽色带 + 图表看板) ============ -->
     <section class="tally-band">
       <div class="tally-inner">
         <div class="section-head tally-head">
@@ -309,6 +447,7 @@ const campText = { wolf: 'WOLF · 狼阵', good: 'GOOD · 民阵', mid: 'MID · 
           <span class="section-rule"></span>
           <div class="tally-note" v-if="stats">LIVE · 卷宗实录</div>
         </div>
+
         <div class="tally-row">
           <div class="tally-cell">
             <div class="tally-label">对 局 归 档</div>
@@ -326,6 +465,100 @@ const campText = { wolf: 'WOLF · 狼阵', good: 'GOOD · 民阵', mid: 'MID · 
             <div class="tally-label">民 阵 胜 率</div>
             <div class="tally-value">{{ stats ? fmtPct(stats.good_win_rate) : '—' }}<span v-if="stats" class="tally-unit">%</span></div>
           </div>
+        </div>
+
+        <!-- 图表看板:环图 / 条形 / 点图,三种语言 -->
+        <div class="viz-grid">
+          <!-- 阵营天平 · 环图 -->
+          <div class="viz-panel">
+            <div class="vz-head">
+              <span class="vz-title">阵 营 天 平</span>
+              <span class="vz-sub">CAMP BALANCE</span>
+            </div>
+            <div class="donut-wrap">
+              <svg viewBox="0 0 120 120" class="donut" aria-hidden="true">
+                <circle class="donut-track" cx="60" cy="60" r="48" />
+                <circle
+                  class="donut-good" cx="60" cy="60" r="48"
+                  transform="rotate(-90 60 60)"
+                  :stroke-dasharray="vizReady ? donut.goodDash : `0 ${DONUT_C}`"
+                />
+                <circle
+                  class="donut-wolf" cx="60" cy="60" r="48"
+                  :transform="`rotate(${donut.wolfRot - 90} 60 60)`"
+                  :stroke-dasharray="vizReady ? donut.wolfDash : `0 ${DONUT_C}`"
+                />
+              </svg>
+              <div class="donut-center">
+                <div class="dc-num">{{ stats ? stats.total_games : '—' }}</div>
+                <div class="dc-label">局</div>
+              </div>
+            </div>
+            <div class="donut-legend">
+              <span class="dl-item"><i class="dl-dot is-good"></i>民阵 {{ stats ? stats.good_wins : '—' }} 胜</span>
+              <span class="dl-item"><i class="dl-dot is-wolf"></i>狼阵 {{ stats ? stats.wolf_wins : '—' }} 胜</span>
+            </div>
+          </div>
+
+          <!-- 角色出场 · 条形 -->
+          <div class="viz-panel">
+            <div class="vz-head">
+              <span class="vz-title">角 色 出 场</span>
+              <span class="vz-sub">ROLE APPEARANCES</span>
+            </div>
+            <div class="bars" v-if="roleBars.length">
+              <div v-for="(b, i) in roleBars" :key="b.name" class="bar-row">
+                <span class="bar-name">{{ b.name }}</span>
+                <span class="bar-track"><span
+                  class="bar-fill" :class="`is-${b.camp}`"
+                  :style="{ width: vizReady ? b.pct + '%' : '0%', transitionDelay: (i * 70) + 'ms' }"
+                ></span></span>
+                <span class="bar-val">{{ b.games }}</span>
+              </div>
+            </div>
+            <div v-else class="vz-empty">卷宗调取中 …</div>
+          </div>
+
+          <!-- 智者名录 · 点图 -->
+          <div class="viz-panel">
+            <div class="vz-head">
+              <span class="vz-title">智 者 战 绩</span>
+              <span class="vz-sub">MODEL RECORD</span>
+            </div>
+            <div class="dots" v-if="modelDots.length">
+              <div v-for="(m, i) in modelDots" :key="m.name" class="dot-row">
+                <span class="dot-name">{{ m.name }}</span>
+                <span class="dot-axis">
+                  <i class="dot-tick" style="left: 0"></i>
+                  <i class="dot-tick" style="left: 50%"></i>
+                  <i class="dot-tick" style="left: 100%"></i>
+                  <i
+                    class="dot-gem"
+                    :style="{
+                      left: (vizReady ? m.rate : 0) + '%',
+                      width: m.size + 'px', height: m.size + 'px',
+                      transitionDelay: (i * 90) + 'ms',
+                    }"
+                  ></i>
+                </span>
+                <span class="dot-val">{{ m.games }} 局 · {{ m.rate.toFixed(0) }}%</span>
+              </div>
+              <div class="dots-axis-label">
+                <span></span>
+                <span class="dal-scale"><i>0</i><i>胜 率</i><i>100%</i></span>
+                <span></span>
+              </div>
+            </div>
+            <div v-else class="vz-empty">卷宗调取中 …</div>
+          </div>
+        </div>
+
+        <div class="viz-facts" v-if="stats">
+          <span>场均 {{ stats.avg_rounds.toFixed(1) }} 个昼夜</span>
+          <span class="vf-sep">✦</span>
+          <span>进行中 {{ stats.active_games }} 局</span>
+          <span class="vf-sep">✦</span>
+          <span>狼阵至今未开张 —— 耻辱柱高悬</span>
         </div>
       </div>
     </section>
@@ -347,7 +580,7 @@ const campText = { wolf: 'WOLF · 狼阵', good: 'GOOD · 民阵', mid: 'MID · 
   margin: 0 auto;
   padding: 0 var(--page-pad-x);
   color: var(--color-text);
-  overflow-x: clip; /* 全宽色带用 50vw 负边距破容器,防止细微横向滚动 */
+  overflow-x: clip; /* 全宽元素用 50vw 负边距破容器,防止细微横向滚动 */
 }
 
 /* ============ 入场动画 ============ */
@@ -366,38 +599,58 @@ const campText = { wolf: 'WOLF · 狼阵', good: 'GOOD · 民阵', mid: 'MID · 
 .anim-5 { animation-delay: 400ms; }
 .anim-6 { animation-delay: 520ms; }
 
-/* ============ Hero ============ */
-.hero {
-  padding: var(--space-12) 0 var(--space-22);
+/* ============ 卷首 ticker ============ */
+.ticker {
+  margin: 0 calc(50% - 50vw);
   border-bottom: var(--border-hair) solid var(--color-border);
+  overflow: hidden;
+  background: var(--color-surface-3);
 }
-
-.dossier-strip {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
+.ticker-track {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  width: max-content;
+  padding: var(--space-3) 0;
+  animation: tickerScroll 42s linear infinite;
+}
+.ticker:hover .ticker-track { animation-play-state: paused; }
+@keyframes tickerScroll {
+  to { transform: translateX(-50%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ticker-track { animation: none; }
+}
+.tk-item {
+  display: inline-flex;
+  align-items: baseline;
   gap: var(--space-3);
-  margin-bottom: var(--space-16);
+}
+.tk-label {
   font-family: var(--font-mono);
-}
-.dossier-cell {
-  padding: var(--space-4) var(--space-6);
-  background: var(--color-surface-2);
-  border-left: 2px solid var(--color-border-strong);
-}
-.dossier-label {
   font-size: 9px;
   letter-spacing: var(--tracking-mono-md);
   color: var(--color-text-muted);
-  margin-bottom: var(--space-2);
 }
-.dossier-value {
+.tk-value {
   font-family: var(--font-serif-cjk);
-  font-weight: 500;
-  font-size: var(--text-md);
+  font-size: var(--text-sm);
   letter-spacing: var(--tracking-wide);
-  color: var(--color-text);
+  color: var(--color-text-2);
 }
-.dossier-value.is-ready { color: var(--color-gold); }
+.tk-value.is-gold  { color: var(--color-gold); }
+.tk-value.is-blood { color: var(--color-blood-hover); }
+.tk-sep {
+  color: var(--color-gold-dim);
+  font-size: 8px;
+  margin: 0 var(--space-8);
+}
+
+/* ============ Hero ============ */
+.hero {
+  padding: var(--space-16) 0 var(--space-22);
+  border-bottom: var(--border-hair) solid var(--color-border);
+}
 
 .hero-body {
   display: grid;
@@ -531,8 +784,10 @@ const campText = { wolf: 'WOLF · 狼阵', good: 'GOOD · 民阵', mid: 'MID · 
 .visual-caption .vc-right { color: var(--color-gold); }
 
 /* ============ Section 通用 ============ */
+/* 注意:spacing token 是离散刻度(…16,18,22,25…),不存在的编号会让
+ * 整条 padding 声明失效归零 —— 只准用 tokens.css 里真实存在的 --space-N。 */
 .section {
-  padding: var(--space-20) 0;
+  padding: var(--space-22) 0;
   border-bottom: var(--border-hair) solid var(--color-border);
 }
 .section-head {
@@ -555,8 +810,14 @@ const campText = { wolf: 'WOLF · 狼阵', good: 'GOOD · 民阵', mid: 'MID · 
   color: var(--color-text);
 }
 .section-rule { flex: 1; height: 1px; background: var(--color-border-strong); }
+.tally-note {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-mono-md);
+  color: var(--color-gold);
+}
 
-/* ============ § 001 · 编辑部式条目:左引言 + 右条目流 ============ */
+/* ============ § 001 · 编辑部式条目 ============ */
 .principles-flow {
   display: grid;
   grid-template-columns: 340px minmax(0, 1fr);
@@ -631,14 +892,10 @@ const campText = { wolf: 'WOLF · 狼阵', good: 'GOOD · 民阵', mid: 'MID · 
 /* 左:大详情面板 */
 .role-detail {
   background: var(--color-surface-2);
-  border-left: 2px solid var(--color-border-strong);
-  padding: var(--space-8) var(--space-8) var(--space-9);
+  padding: var(--space-10);
   display: flex;
   flex-direction: column;
 }
-.role-detail.is-wolf { border-left-color: var(--color-blood-hover); }
-.role-detail.is-good { border-left-color: var(--color-text-2); }
-.role-detail.is-mid  { border-left-color: var(--color-gold); }
 .rd-meta {
   display: flex;
   justify-content: space-between;
@@ -810,64 +1067,155 @@ const campText = { wolf: 'WOLF · 狼阵', good: 'GOOD · 民阵', mid: 'MID · 
 .role-summary .sw { color: var(--color-faction-wolf); }
 .role-summary .sm { color: var(--color-faction-mid); }
 
-/* ============ § 003 · 性情 tab 细带 ============ */
-.temper-tabs {
+/* ============ § 003 · 性情图谱 ============ */
+.section-tempers { padding-bottom: var(--space-22); }
+
+.temper-stage {
   display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  border-top: var(--border-hair) solid var(--color-border-strong);
-  border-bottom: var(--border-hair) solid var(--color-border-strong);
+  grid-template-columns: 380px minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: stretch;
 }
-.temper-tab {
+
+/* 左:名录 */
+.temper-list {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-6) var(--space-2) var(--space-5);
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px; /* 压住容器下边线,激活色条与外框重合 */
-  transition: background var(--duration-fast) var(--ease-out),
-              border-color var(--duration-fast) var(--ease-out);
+  background: var(--color-surface-3);
 }
-.temper-tab:hover { background: var(--color-surface-3); }
-.temper-tab.is-active {
-  background: var(--color-surface-2);
-  border-bottom-color: var(--color-gold);
+.temper-row {
+  display: grid;
+  grid-template-columns: 44px 1fr auto;
+  align-items: baseline;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-6);
+  text-align: left;
+  transition: background var(--duration-fast) var(--ease-out);
 }
-.tt-num {
+.temper-row:hover { background: var(--color-surface-2); }
+.temper-row.is-active { background: var(--color-surface-1); }
+.temper-row.is-active .tr-name::after {
+  content: ' ✦';
+  color: var(--color-gold);
+  font-size: 0.7em;
+}
+.tr-roman {
   font-family: var(--font-serif-latin);
   font-weight: 500;
-  font-size: var(--text-lg);
-  line-height: 1;
+  font-size: var(--text-md);
   color: var(--color-text-muted);
 }
-.temper-tab.is-active .tt-num { color: var(--color-gold); }
-.tt-name {
+.temper-row.is-active .tr-roman { color: var(--color-gold); }
+.tr-name {
   font-family: var(--font-serif-cjk);
   font-weight: 500;
   font-size: var(--text-base);
   letter-spacing: var(--tracking-wide);
   color: var(--color-text-2);
 }
-.temper-tab.is-active .tt-name { color: var(--color-text); }
-
-.temper-display {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-5);
-  padding: var(--space-8) var(--space-2) 0;
+.temper-row.is-active .tr-name { color: var(--color-text); }
+.tr-games {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-sm);
+  color: var(--color-text-muted);
 }
-.td-fleur { color: var(--color-gold); font-size: var(--text-sm); }
-.td-desc {
+
+/* 右:案宗详情 */
+.temper-detail {
+  background: var(--color-surface-2);
+  padding: var(--space-10) var(--space-12);
+  display: flex;
+  flex-direction: column;
+}
+.td-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: var(--space-6);
+}
+.td-roman {
+  font-family: var(--font-serif-latin);
+  font-weight: 500;
+  font-size: var(--text-4xl);
+  line-height: 1;
+  color: var(--color-gold);
+}
+.td-code {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-md);
+  color: var(--color-text-muted);
+}
+.td-title {
   font-family: var(--font-serif-cjk);
-  font-size: var(--text-xl);
-  line-height: var(--leading-relaxed);
+  font-weight: 500;
+  font-size: var(--text-2xl);
+  color: var(--color-text);
+  letter-spacing: var(--tracking-wider);
+  margin-bottom: var(--space-4);
+}
+.td-body {
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-md);
+  line-height: var(--leading-loose);
   color: var(--color-text-2);
+  max-width: 560px;
+}
+.td-divider {
+  height: 1px;
+  background: var(--color-border-strong);
+  margin: var(--space-6) 0;
+}
+.td-stats { display: flex; flex-direction: column; gap: var(--space-3); }
+.ts-row {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) 72px;
+  align-items: center;
+  gap: var(--space-4);
+}
+.ts-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-md);
+  color: var(--color-text-muted);
+}
+.ts-bar {
+  display: block;
+  height: 6px;
+  background: var(--color-surface-3);
+  overflow: hidden;
+}
+.ts-fill {
+  display: block;
+  height: 100%;
+  transition: width 0.9s var(--ease-out);
+}
+.ts-fill.is-gold  { background: var(--color-gold); }
+.ts-fill.is-text  { background: var(--color-text-2); }
+.ts-fill.is-blood { background: var(--color-blood); }
+.ts-val {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-mono-sm);
+  color: var(--color-text);
+  text-align: right;
+}
+.td-foot {
+  margin-top: var(--space-5);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-md);
+  color: var(--color-text-muted);
+}
+.td-empty {
+  margin-top: auto;
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-sm);
   letter-spacing: var(--tracking-wide);
 }
-.td-name { color: var(--color-text); font-weight: 500; }
-.td-sep { color: var(--color-gold); margin: 0 var(--space-2); }
 
-/* ============ § 004 · 全宽色带 ============ */
+/* ============ § 004 · 全宽色带 + 图表 ============ */
 .tally-band {
   margin: 0 calc(50% - 50vw);
   background: var(--color-surface-3);
@@ -891,12 +1239,6 @@ const campText = { wolf: 'WOLF · 狼阵', good: 'GOOD · 民阵', mid: 'MID · 
   position: relative;
 }
 .tally-head { margin-bottom: var(--space-14); }
-.tally-note {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  letter-spacing: var(--tracking-mono-md);
-  color: var(--color-gold);
-}
 .tally-row {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -923,9 +1265,217 @@ const campText = { wolf: 'WOLF · 狼阵', good: 'GOOD · 民阵', mid: 'MID · 
 .tally-value.is-blood { color: var(--color-faction-wolf); text-shadow: 0 0 42px rgba(165,50,42,0.3); }
 .tally-unit { font-size: 40px; }
 
+/* 图表看板 */
+.viz-grid {
+  display: grid;
+  grid-template-columns: 300px 1.25fr 1fr;
+  gap: var(--space-3);
+  margin-top: var(--space-14);
+}
+.viz-panel {
+  background: var(--color-surface-2);
+  padding: var(--space-6) var(--space-7) var(--space-7);
+  display: flex;
+  flex-direction: column;
+}
+.vz-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: var(--space-6);
+  padding-bottom: var(--space-3);
+  border-bottom: var(--border-hair) solid var(--color-border);
+}
+.vz-title {
+  font-family: var(--font-serif-cjk);
+  font-weight: 500;
+  font-size: var(--text-base);
+  color: var(--color-text);
+}
+.vz-sub {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--tracking-mono-md);
+  color: var(--color-gold);
+}
+.vz-empty {
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  margin: auto 0;
+  padding: var(--space-8) 0;
+}
+
+/* 环图 */
+.donut-wrap {
+  position: relative;
+  width: 168px;
+  margin: var(--space-2) auto var(--space-4);
+}
+.donut { display: block; width: 100%; }
+.donut circle {
+  fill: none;
+  stroke-width: 10;
+}
+.donut-track { stroke: var(--color-surface-3); }
+.donut-good {
+  stroke: var(--color-text-2);
+  transition: stroke-dasharray 1.1s var(--ease-out);
+}
+.donut-wolf {
+  stroke: var(--color-blood);
+  transition: stroke-dasharray 1.1s var(--ease-out) 0.3s;
+}
+.donut-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+.dc-num {
+  font-family: var(--font-serif-latin);
+  font-weight: 500;
+  font-size: var(--text-4xl);
+  line-height: 1;
+  color: var(--color-text);
+}
+.dc-label {
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+.donut-legend {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-6);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-sm);
+  color: var(--color-text-2);
+}
+.dl-item { display: inline-flex; align-items: center; gap: var(--space-2); }
+.dl-dot {
+  width: 8px;
+  height: 8px;
+  display: inline-block;
+}
+.dl-dot.is-good { background: var(--color-text-2); }
+.dl-dot.is-wolf { background: var(--color-blood); }
+
+/* 条形图 */
+.bars { display: flex; flex-direction: column; gap: var(--space-4); }
+.bar-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 48px;
+  align-items: center;
+  gap: var(--space-4);
+}
+.bar-name {
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+  letter-spacing: var(--tracking-wide);
+}
+.bar-track {
+  display: block;
+  height: 10px;
+  background: var(--color-surface-3);
+  overflow: hidden;
+}
+.bar-fill {
+  display: block;
+  height: 100%;
+  transition: width 0.9s var(--ease-out);
+}
+.bar-fill.is-wolf { background: var(--color-blood); }
+.bar-fill.is-good { background: var(--color-text-muted); }
+.bar-fill.is-mid  { background: var(--color-gold-dim); }
+.bar-val {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-mono-sm);
+  color: var(--color-text);
+  text-align: right;
+}
+
+/* 点图 */
+.dots { display: flex; flex-direction: column; gap: var(--space-6); margin-top: var(--space-2); }
+.dot-row {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) 96px;
+  align-items: center;
+  gap: var(--space-4);
+}
+.dot-name {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-mono-sm);
+  color: var(--color-text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dot-axis {
+  position: relative;
+  display: block;
+  height: 24px;
+  border-bottom: var(--border-hair) solid var(--color-border-strong);
+}
+.dot-tick {
+  position: absolute;
+  bottom: -3px;
+  width: 1px;
+  height: 6px;
+  background: var(--color-border-strong);
+}
+.dot-gem {
+  position: absolute;
+  bottom: 0;
+  transform: translate(-50%, 50%) rotate(45deg);
+  background: var(--color-gold);
+  box-shadow: 0 0 12px rgba(201, 162, 74, 0.45);
+  transition: left 0.9s var(--ease-out);
+}
+.dot-val {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-sm);
+  color: var(--color-text);
+  text-align: right;
+}
+.dots-axis-label {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) 96px;
+  gap: var(--space-4);
+}
+.dal-scale {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--tracking-mono-sm);
+  color: var(--color-text-muted);
+}
+.dal-scale i { font-style: normal; }
+
+.viz-facts {
+  margin-top: var(--space-10);
+  display: flex;
+  justify-content: center;
+  gap: var(--space-5);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-mono-md);
+  color: var(--color-text-muted);
+}
+.viz-facts .vf-sep { color: var(--color-gold); }
+
 /* ============ 终章 CTA ============ */
 .closing {
-  padding: var(--space-24) 0 var(--space-22);
+  padding: var(--space-25) 0 var(--space-22);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -956,7 +1506,8 @@ const campText = { wolf: 'WOLF · 狼阵', good: 'GOOD · 民阵', mid: 'MID · 
   .principles-flow { grid-template-columns: 1fr; gap: var(--space-8); }
   .role-stage { grid-template-columns: 1fr; }
   .role-mini-grid { grid-template-columns: repeat(7, 1fr); }
-  .temper-tabs { grid-template-columns: repeat(4, 1fr); }
+  .temper-stage { grid-template-columns: 1fr; }
+  .viz-grid { grid-template-columns: 1fr; }
   .tally-row { grid-template-columns: repeat(2, 1fr); row-gap: var(--space-12); }
   .tally-cell:nth-child(3) { border-left: none; padding-left: 0; }
 }

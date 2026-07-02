@@ -1044,17 +1044,18 @@ function campLabel(kind) {
 /* 状态与 CTA */
 .cp-status {
   padding: var(--space-3) var(--space-4);
-  border-left: 2px solid var(--color-gold);
   background: var(--color-surface-1);
   font-family: var(--font-serif-cjk);
   font-size: var(--text-sm);
   letter-spacing: var(--tracking-wide);
   color: var(--color-gold);
 }
-.cp-status.is-err {
-  border-left-color: var(--color-blood-hover);
-  color: var(--color-blood-hover);
+.cp-status::before {
+  content: '✦';
+  margin-right: var(--space-3);
+  font-size: 0.8em;
 }
+.cp-status.is-err { color: var(--color-blood-hover); }
 
 .btn {
   padding: var(--space-4) var(--space-8);
