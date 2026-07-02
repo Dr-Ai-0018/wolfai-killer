@@ -59,6 +59,35 @@ const currentRoute = computed(() => route.name)
   display: flex;
   flex-direction: column;
   background: var(--color-bg);
+  position: relative;
+}
+
+/* 全局暗噪点纹理:压掉"平板数字感",给深色底一层布面质感。
+ * 注意:不能用 mix-blend-mode —— fixed 全屏层 + 混合模式会让滚动时整个
+ * 视口每帧重混合,渲染器直接卡死(实测截图超时)。纯低透明度即可。 */
+.app-shell::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  pointer-events: none;
+  opacity: 0.035;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* 顶部血月余晖:整页从上方渗入一点暖色,避免纯黑死板 */
+.app-shell::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 640px;
+  pointer-events: none;
+  background: radial-gradient(ellipse 70% 100% at 72% -10%,
+    rgba(139, 30, 26, 0.10) 0%,
+    rgba(139, 30, 26, 0.04) 45%,
+    transparent 70%);
 }
 
 /* ============ Nav ============ */

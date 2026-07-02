@@ -1,10 +1,8 @@
 <script setup>
 import { ref, onMounted, watch } from 'vue'
+import { statsApi } from '@/api'
 
-/* ============ 数据 ============
- * 后端 catalog.py 定义了 20 种角色,首页仅展示当前板子上启用的 14 种。
- * 后续接 configApi.getRoles() 从后端拉,先内联。
- */
+/* ============ 角色数据(与后端 catalog 对齐的首页展示子集) ============ */
 
 const wolves = [
   { num: '01', char: '狼', name: '狼人',   note: '夜间与同伴共谋一次袭击' },
@@ -42,31 +40,48 @@ const personalities = [
   { num: 'VIII', name: '团结协作', desc: '追随可信任的队友 · 抱团稳票' },
 ]
 
-/* ============ 交互 ============ */
+/* ============ § 002 视图切换 ============ */
 
-// § 002 视图切换 —— 宫格 / 索引
-const roleView = ref('grid')   // 'grid' | 'list'
+const roleView = ref('grid')
 const LS_KEY = 'moonlit.home.roleView'
 
 onMounted(() => {
   try {
     const saved = localStorage.getItem(LS_KEY)
     if (saved === 'grid' || saved === 'list') roleView.value = saved
-  } catch (_) { /* localStorage 不可用则用默认 */ }
+  } catch (_) {}
 })
 
 watch(roleView, (v) => {
   try { localStorage.setItem(LS_KEY, v) } catch (_) {}
 })
 
-/* ============ 案卷首部数据 ============ */
+/* ============ § 004 真实统计 ============ */
 
-const dossierMeta = [
-  { key: 'chapter', label: 'CHAPTER',  value: 'I · MOONLIT INQUEST' },
-  { key: 'roles',   label: 'TABLE',    value: '十四位 · IN CASE' },
-  { key: 'tempers', label: 'TEMPERS',  value: '八种 · TEMPERAMENTS' },
-  { key: 'status',  label: 'STATUS',   value: '待开局 · READY' },
-]
+const stats = ref(null)
+
+onMounted(async () => {
+  try {
+    const res = await statsApi.getOverview()
+    stats.value = res.data
+  } catch (_) { /* 后端不在时保持 null,区域显示占位 */ }
+})
+
+function fmtPct(x) {
+  if (x == null) return '—'
+  return (x * 100).toFixed(1)
+}
+function fmtNum(x) {
+  if (x == null) return '—'
+  return Number(x).toLocaleString('en-US')
+}
+
+function campOf(r) {
+  if (wolves.includes(r)) return 'wolf'
+  if (neutrals.includes(r)) return 'mid'
+  return 'good'
+}
+const campText = { wolf: 'WOLF · 狼阵', good: 'GOOD · 民阵', mid: 'MID · 中立' }
 </script>
 
 <template>
@@ -74,41 +89,52 @@ const dossierMeta = [
 
     <!-- ============ Hero ============ -->
     <section class="hero">
-      <!-- 案卷首部元数据条:CHAPTER / TABLE / TEMPERS / STATUS -->
-      <div class="dossier-strip">
-        <div v-for="item in dossierMeta" :key="item.key" class="dossier-cell">
-          <div class="dossier-label">{{ item.label }}</div>
-          <div class="dossier-value">{{ item.value }}</div>
+      <div class="dossier-strip anim-1">
+        <div class="dossier-cell">
+          <div class="dossier-label">CHAPTER</div>
+          <div class="dossier-value">I · 月夜审判</div>
+        </div>
+        <div class="dossier-cell">
+          <div class="dossier-label">ROLES</div>
+          <div class="dossier-value">十四种身份</div>
+        </div>
+        <div class="dossier-cell">
+          <div class="dossier-label">TEMPERS</div>
+          <div class="dossier-value">八种性情</div>
+        </div>
+        <div class="dossier-cell">
+          <div class="dossier-label">STATUS</div>
+          <div class="dossier-value is-ready">待开局 · READY</div>
         </div>
       </div>
 
       <div class="hero-body">
-        <!-- 左:主标 + 副标 + CTA -->
         <div class="hero-copy">
-          <div class="chapter-marker">CHAPTER · I · MOONLIT INQUEST</div>
-          <h1 class="hero-title">月夜之审<br><span class="hero-title-accent">谁</span>人为狼</h1>
-          <p class="hero-lede">
+          <div class="chapter-marker anim-2">CHAPTER · I · MOONLIT INQUEST</div>
+          <h1 class="hero-title anim-3">月夜之审<br><span class="hero-title-accent">谁</span>人为狼</h1>
+          <p class="hero-lede anim-4">
             十四种身份,八种性情。自月出至天明,一场无声的审判 ——
             每一句发言、每一次抬手,皆存于卷,以待复盘。
           </p>
-          <div class="hero-cta">
+          <div class="hero-cta anim-5">
             <router-link to="/setup" class="btn btn-primary">开始对局</router-link>
-            <router-link to="/history" class="btn btn-ghost">阅览角色</router-link>
+            <router-link to="/history" class="btn btn-ghost">翻阅归档</router-link>
           </div>
-          <div class="scroll-hint" aria-hidden="true">
+          <div class="scroll-hint anim-6" aria-hidden="true">
             <span class="rule"></span>
             <span class="fleur">✦</span>
             <span>SCROLL BELOW · 卷 页 之 内</span>
           </div>
         </div>
 
-        <!-- 右:血月圆盘(纯 CSS)+ 四角天象标记 -->
-        <div class="hero-moon-frame" aria-hidden="true">
-          <div class="moon-corner tl">I · LUNA SANGUINEA</div>
-          <div class="moon-corner tr">◐ WAXING</div>
-          <div class="blood-moon"></div>
-          <div class="moon-corner bl">DECL · 42° 21′ 06″</div>
-          <div class="moon-corner br">RA · 21H 12M</div>
+        <!-- 右:黑石浮雕狼头 + 背后血月光晕 -->
+        <div class="hero-visual anim-4" aria-hidden="true">
+          <div class="moon-glow"></div>
+          <img class="wolf-relief" src="/hero-wolf.png" alt="" />
+          <div class="visual-caption">
+            <span class="vc-left">LUNA SANGUINEA · 血月当空</span>
+            <span class="vc-right">◐ WAXING</span>
+          </div>
         </div>
       </div>
     </section>
@@ -156,86 +182,52 @@ const dossierMeta = [
         <span class="section-rule"></span>
         <div class="view-toggle" role="tablist" aria-label="身份视图">
           <button
-            type="button"
-            role="tab"
+            type="button" role="tab"
             :aria-selected="roleView === 'grid'"
-            class="view-toggle-btn"
-            :class="{ 'is-active': roleView === 'grid' }"
+            class="view-toggle-btn" :class="{ 'is-active': roleView === 'grid' }"
             @click="roleView = 'grid'"
           >宫格</button>
           <button
-            type="button"
-            role="tab"
+            type="button" role="tab"
             :aria-selected="roleView === 'list'"
-            class="view-toggle-btn"
-            :class="{ 'is-active': roleView === 'list' }"
+            class="view-toggle-btn" :class="{ 'is-active': roleView === 'list' }"
             @click="roleView = 'list'"
           >索引</button>
         </div>
       </div>
 
-      <!-- 宫格视图(1A · 7 列 × 2 行) -->
+      <!-- 宫格 · 14 张 = 7 × 2,gap 卡片 -->
       <div v-if="roleView === 'grid'" class="role-grid">
-        <div
-          v-for="r in allRoles"
-          :key="r.num"
-          class="role-card"
-          :class="{
-            'is-wolf': wolves.includes(r),
-            'is-good': goods.includes(r),
-            'is-mid':  neutrals.includes(r),
-          }"
-        >
+        <div v-for="r in allRoles" :key="r.num" class="role-card" :class="`is-${campOf(r)}`">
           <div class="role-num">{{ r.num }}</div>
           <div class="role-glyph">{{ r.char }}</div>
           <div class="role-name">{{ r.name }}</div>
-          <div class="role-camp">
-            <template v-if="wolves.includes(r)">WOLF · 狼阵</template>
-            <template v-else-if="goods.includes(r)">GOOD · 民阵</template>
-            <template v-else>MID · 中立</template>
-          </div>
+          <div class="role-camp">{{ campText[campOf(r)] }}</div>
           <div class="role-note">{{ r.note }}</div>
         </div>
       </div>
 
-      <!-- 索引视图(1B · 表格) -->
+      <!-- 索引 · 表格 -->
       <div v-else class="role-index">
         <div class="role-index-head">
-          <div>№</div>
-          <div>字</div>
-          <div>身 份</div>
-          <div>阵 营</div>
-          <div>夜 之 权 柄</div>
+          <div>№</div><div>字</div><div>身 份</div><div>阵 营</div><div>夜 之 权 柄</div>
         </div>
-        <div
-          v-for="r in allRoles"
-          :key="r.num"
-          class="role-index-row"
-          :class="{
-            'is-wolf': wolves.includes(r),
-            'is-good': goods.includes(r),
-            'is-mid':  neutrals.includes(r),
-          }"
-        >
+        <div v-for="r in allRoles" :key="r.num" class="role-index-row" :class="`is-${campOf(r)}`">
           <div class="ri-num">{{ r.num }}</div>
           <div class="ri-char">{{ r.char }}</div>
           <div class="ri-name">{{ r.name }}</div>
-          <div class="ri-camp">
-            <template v-if="wolves.includes(r)">WOLF · 狼阵</template>
-            <template v-else-if="goods.includes(r)">GOOD · 民阵</template>
-            <template v-else>MID · 中立</template>
-          </div>
+          <div class="ri-camp">{{ campText[campOf(r)] }}</div>
           <div class="ri-note">{{ r.note }}</div>
         </div>
       </div>
 
       <div class="role-summary">
         <span class="summary-rule"></span>
-        <span>WOLF · {{ wolves.length }}</span>
+        <span class="sw">WOLF · {{ wolves.length }}</span>
         <span class="summary-sep">/</span>
         <span>GOOD · {{ goods.length }}</span>
         <span class="summary-sep">/</span>
-        <span>MID · {{ neutrals.length }}</span>
+        <span class="sm">MID · {{ neutrals.length }}</span>
         <span class="summary-rule long"></span>
       </div>
     </section>
@@ -249,36 +241,39 @@ const dossierMeta = [
       </div>
       <div class="temper-grid">
         <article v-for="p in personalities" :key="p.num" class="temper-card">
-          <div class="temper-num">{{ p.num }}</div>
-          <h3 class="temper-name">{{ p.name }}</h3>
+          <div class="temper-head">
+            <span class="temper-num">{{ p.num }}</span>
+            <span class="temper-name">{{ p.name }}</span>
+          </div>
           <p class="temper-desc">{{ p.desc }}</p>
         </article>
       </div>
     </section>
 
-    <!-- ============ § 004 · 至今归档 ============ -->
+    <!-- ============ § 004 · 至今归档(真实数据) ============ -->
     <section class="section section-tally">
       <div class="section-head">
         <span class="section-num">§ 004</span>
         <h2 class="section-title">至今归档</h2>
         <span class="section-rule"></span>
+        <div class="tally-note" v-if="stats">LIVE · 卷宗实录</div>
       </div>
       <div class="tally-grid">
         <div class="tally-cell">
           <div class="tally-label">对 局 归 档</div>
-          <div class="tally-value">328</div>
+          <div class="tally-value">{{ stats ? fmtNum(stats.total_games) : '—' }}</div>
         </div>
         <div class="tally-cell">
           <div class="tally-label">昼 夜 阶 段</div>
-          <div class="tally-value">1,472</div>
+          <div class="tally-value">{{ stats ? fmtNum(stats.total_rounds) : '—' }}</div>
         </div>
         <div class="tally-cell">
           <div class="tally-label">狼 阵 胜 率</div>
-          <div class="tally-value is-blood">47.2<span class="tally-unit">%</span></div>
+          <div class="tally-value is-blood">{{ stats ? fmtPct(stats.wolf_win_rate) : '—' }}<span v-if="stats" class="tally-unit">%</span></div>
         </div>
         <div class="tally-cell">
           <div class="tally-label">民 阵 胜 率</div>
-          <div class="tally-value">52.8<span class="tally-unit">%</span></div>
+          <div class="tally-value">{{ stats ? fmtPct(stats.good_win_rate) : '—' }}<span v-if="stats" class="tally-unit">%</span></div>
         </div>
       </div>
     </section>
@@ -294,39 +289,58 @@ const dossierMeta = [
   color: var(--color-text);
 }
 
+/* ============ 入场动画 ============ */
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: none; }
+}
+.anim-1, .anim-2, .anim-3, .anim-4, .anim-5, .anim-6 {
+  opacity: 0;
+  animation: fadeUp var(--duration-slow) var(--ease-out) forwards;
+}
+.anim-1 { animation-delay: 40ms; }
+.anim-2 { animation-delay: 120ms; }
+.anim-3 { animation-delay: 200ms; }
+.anim-4 { animation-delay: 300ms; }
+.anim-5 { animation-delay: 400ms; }
+.anim-6 { animation-delay: 520ms; }
+
 /* ============ Hero ============ */
 .hero {
-  padding: var(--space-14) 0 var(--space-25);
+  padding: var(--space-12) 0 var(--space-22);
   border-bottom: var(--border-hair) solid var(--color-border);
 }
 
 .dossier-strip {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  border: var(--border-hair) solid var(--color-border-strong);
-  font-family: var(--font-mono);
+  gap: var(--space-3);
   margin-bottom: var(--space-16);
+  font-family: var(--font-mono);
 }
 .dossier-cell {
   padding: var(--space-4) var(--space-6);
-  border-right: var(--border-hair) solid var(--color-border-strong);
+  background: var(--color-surface-2);
+  border-left: 2px solid var(--color-border-strong);
 }
-.dossier-cell:last-child { border-right: none; }
 .dossier-label {
   font-size: 9px;
   letter-spacing: var(--tracking-mono-md);
   color: var(--color-text-muted);
-  margin-bottom: var(--space-1);
+  margin-bottom: var(--space-2);
 }
 .dossier-value {
-  font-size: var(--text-base);
-  letter-spacing: var(--tracking-mono-sm);
-  color: var(--color-gold);
+  font-family: var(--font-serif-cjk);
+  font-weight: 500;
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-wide);
+  color: var(--color-text);
 }
+.dossier-value.is-ready { color: var(--color-gold); }
 
 .hero-body {
   display: grid;
-  grid-template-columns: 1.35fr 1fr;
+  grid-template-columns: 1.25fr 1fr;
   gap: var(--space-16);
   align-items: center;
 }
@@ -346,9 +360,10 @@ const dossierMeta = [
   line-height: var(--leading-tight);
   letter-spacing: var(--tracking-wide);
   color: var(--color-text);
-  margin-bottom: var(--space-11);
+  margin-bottom: var(--space-10);
+  text-shadow: 0 0 80px rgba(139, 30, 26, 0.25);
 }
-.hero-title-accent { color: var(--color-blood); }
+.hero-title-accent { color: var(--color-blood-hover); }
 
 .hero-lede {
   font-family: var(--font-serif-cjk);
@@ -362,7 +377,7 @@ const dossierMeta = [
 .hero-cta {
   display: flex;
   gap: var(--space-4);
-  margin-bottom: var(--space-25);
+  margin-bottom: var(--space-22);
 }
 .btn {
   display: inline-flex;
@@ -373,20 +388,27 @@ const dossierMeta = [
   font-size: var(--text-base);
   letter-spacing: var(--tracking-widest);
   text-decoration: none;
-  transition: background var(--duration-fast) var(--ease-out),
-              border-color var(--duration-fast) var(--ease-out),
-              color var(--duration-fast) var(--ease-out);
+  transition: all var(--duration-normal) var(--ease-out);
 }
 .btn-primary {
   background: var(--color-blood);
   color: var(--color-text);
+  box-shadow: 0 0 0 0 rgba(165, 50, 42, 0);
 }
-.btn-primary:hover { background: var(--color-blood-hover); }
+.btn-primary:hover {
+  background: var(--color-blood-hover);
+  box-shadow: 0 0 28px 2px rgba(165, 50, 42, 0.35);
+}
 .btn-ghost {
   border: var(--border-hair) solid var(--color-border-strong);
   color: var(--color-text);
+  background: var(--color-surface-2);
 }
-.btn-ghost:hover { border-color: var(--color-gold); color: var(--color-gold); }
+.btn-ghost:hover {
+  border-color: var(--color-gold);
+  color: var(--color-gold);
+  background: var(--color-bg);
+}
 
 .scroll-hint {
   display: flex;
@@ -397,63 +419,66 @@ const dossierMeta = [
   font-size: var(--text-xs);
   letter-spacing: var(--tracking-mono-lg);
 }
-.scroll-hint .rule {
-  width: 72px;
-  height: 1px;
-  background: var(--color-border-strong);
-}
+.scroll-hint .rule { width: 72px; height: 1px; background: var(--color-border-strong); }
 .scroll-hint .fleur { color: var(--color-gold); }
 
-/* Hero 右侧血月 */
-.hero-moon-frame {
+/* Hero 右:浮雕 + 血月光晕 */
+.hero-visual {
   position: relative;
-  height: 520px;
   display: flex;
   align-items: center;
   justify-content: center;
-  border: var(--border-hair) solid var(--color-border);
+  min-height: 480px;
 }
-.moon-corner {
+.moon-glow {
   position: absolute;
+  width: 500px;
+  height: 500px;
+  border-radius: 50%;
+  background: radial-gradient(circle,
+    rgba(165, 50, 42, 0.28) 0%,
+    rgba(139, 30, 26, 0.16) 38%,
+    rgba(42, 8, 6, 0.06) 62%,
+    transparent 75%);
+  filter: blur(2px);
+  animation: moonPulse 7s ease-in-out infinite;
+}
+@keyframes moonPulse {
+  0%, 100% { opacity: 0.85; transform: scale(1); }
+  50%      { opacity: 1;    transform: scale(1.04); }
+}
+.wolf-relief {
+  position: relative;
+  width: 440px;
+  height: auto;
+  -webkit-mask-image: radial-gradient(ellipse 72% 72% at center, black 55%, transparent 98%);
+  mask-image: radial-gradient(ellipse 72% 72% at center, black 55%, transparent 98%);
+  filter: contrast(1.04) brightness(0.96);
+}
+.visual-caption {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-between;
   font-family: var(--font-mono);
   font-size: 10px;
   letter-spacing: var(--tracking-mono-lg);
   color: var(--color-text-muted);
-  padding: var(--space-5);
 }
-.moon-corner.tr { color: var(--color-gold); }
-.moon-corner.tl { top: 0; left: 0; }
-.moon-corner.tr { top: 0; right: 0; }
-.moon-corner.bl { bottom: 0; left: 0; }
-.moon-corner.br { bottom: 0; right: 0; }
-
-.blood-moon {
-  width: 420px;
-  height: 420px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 42% 40%,
-    #d8543a 0%,
-    #a5322a 20%,
-    #6b1810 46%,
-    #2a0806 78%);
-  box-shadow:
-    0 0 140px 24px var(--color-blood-glow),
-    inset -28px -32px 100px rgba(0, 0, 0, 0.6),
-    inset 20px 20px 60px rgba(216, 84, 58, 0.14);
-}
+.visual-caption .vc-right { color: var(--color-gold); }
 
 /* ============ Section 通用 ============ */
 .section {
-  padding: var(--space-25) 0;
+  padding: var(--space-22) 0;
   border-bottom: var(--border-hair) solid var(--color-border);
 }
-.section-tally { padding-bottom: var(--space-25); }
-
 .section-head {
   display: flex;
   align-items: baseline;
   gap: var(--space-8);
-  margin-bottom: var(--space-18);
+  margin-bottom: var(--space-14);
 }
 .section-num {
   font-family: var(--font-mono);
@@ -464,33 +489,32 @@ const dossierMeta = [
 .section-title {
   font-family: var(--font-serif);
   font-weight: 500;
-  font-size: var(--text-4xl);
+  font-size: var(--text-3xl);
   letter-spacing: var(--tracking-wide);
   color: var(--color-text);
 }
-.section-rule {
-  flex: 1;
-  height: 1px;
-  background: var(--color-border-strong);
-}
+.section-rule { flex: 1; height: 1px; background: var(--color-border-strong); }
 
-/* ============ § 001 · Principles ============ */
+/* ============ § 001 ============ */
 .principles {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: var(--space-12);
+  gap: var(--space-10);
 }
 .principle {
-  padding-top: var(--space-10);
-  border-top: var(--border-hair) solid var(--color-gold);
+  padding: var(--space-8) var(--space-8) var(--space-10);
+  background: var(--color-surface-2);
+  border-top: 2px solid var(--color-gold);
+  transition: background var(--duration-normal) var(--ease-out);
 }
+.principle:hover { background: var(--color-surface-1); }
 .principle-numeral {
   font-family: var(--font-serif-latin);
   font-weight: 500;
   font-size: var(--text-5xl);
   line-height: 1;
   color: var(--color-gold);
-  margin-bottom: var(--space-7);
+  margin-bottom: var(--space-6);
 }
 .principle-title {
   font-family: var(--font-serif-cjk);
@@ -498,7 +522,7 @@ const dossierMeta = [
   font-size: var(--text-xl);
   color: var(--color-text);
   letter-spacing: var(--tracking-wide);
-  margin-bottom: var(--space-5);
+  margin-bottom: var(--space-4);
 }
 .principle-body {
   font-family: var(--font-sans);
@@ -510,17 +534,12 @@ const dossierMeta = [
   font-family: var(--font-mono);
   font-size: 13px;
   color: var(--color-gold);
-  background: none;
-  padding: 0;
 }
 
-/* ============ § 002 · Roles ============ */
+/* ============ § 002 ============ */
 .view-toggle {
   display: flex;
   border: var(--border-hair) solid var(--color-border-strong);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  letter-spacing: var(--tracking-mono-md);
 }
 .view-toggle-btn {
   padding: 8px 18px;
@@ -529,34 +548,34 @@ const dossierMeta = [
   font-size: var(--text-base);
   letter-spacing: var(--tracking-wider);
   border-right: var(--border-hair) solid var(--color-border-strong);
-  transition: color var(--duration-fast) var(--ease-out),
-              background var(--duration-fast) var(--ease-out);
+  transition: all var(--duration-fast) var(--ease-out);
 }
 .view-toggle-btn:last-child { border-right: none; }
 .view-toggle-btn:hover { color: var(--color-text-2); }
-.view-toggle-btn.is-active {
-  color: var(--color-text);
-  background: var(--color-surface-2);
-}
+.view-toggle-btn.is-active { color: var(--color-text); background: var(--color-surface-2); }
 
-/* 宫格视图 */
+/* 宫格:gap 卡片,7×2 */
 .role-grid {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
-  border-top: var(--border-hair) solid var(--color-border-strong);
-  border-left: var(--border-hair) solid var(--color-border-strong);
+  gap: var(--space-3);
 }
 .role-card {
-  padding: var(--space-8) var(--space-5) var(--space-6);
-  border-right: var(--border-hair) solid var(--color-border-strong);
-  border-bottom: var(--border-hair) solid var(--color-border-strong);
-  background: var(--color-surface-3);
+  padding: var(--space-7) var(--space-4) var(--space-6);
+  background: var(--color-surface-2);
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  min-height: 216px;
+  border-bottom: 2px solid transparent;
+  transition: background var(--duration-normal) var(--ease-out),
+              border-color var(--duration-normal) var(--ease-out),
+              transform var(--duration-normal) var(--ease-out);
 }
+.role-card:hover { background: var(--color-surface-1); transform: translateY(-3px); }
+.role-card.is-wolf:hover { border-bottom-color: var(--color-blood-hover); }
+.role-card.is-good:hover { border-bottom-color: var(--color-text-2); }
+.role-card.is-mid:hover  { border-bottom-color: var(--color-gold); }
 .role-num {
   font-family: var(--font-mono);
   font-size: 9px;
@@ -567,13 +586,13 @@ const dossierMeta = [
 .role-glyph {
   font-family: var(--font-serif-cjk);
   font-weight: 500;
-  font-size: 60px;
+  font-size: 52px;
   line-height: 1;
-  margin-bottom: var(--space-5);
+  margin-bottom: var(--space-4);
 }
-.role-card.is-wolf .role-glyph { color: var(--color-faction-wolf); }
+.role-card.is-wolf .role-glyph { color: var(--color-faction-wolf); text-shadow: 0 0 24px rgba(165,50,42,0.35); }
 .role-card.is-good .role-glyph { color: var(--color-faction-good); }
-.role-card.is-mid  .role-glyph { color: var(--color-faction-mid); }
+.role-card.is-mid  .role-glyph { color: var(--color-faction-mid);  text-shadow: 0 0 24px rgba(201,162,74,0.3); }
 .role-name {
   font-family: var(--font-serif-cjk);
   font-weight: 500;
@@ -583,12 +602,12 @@ const dossierMeta = [
 }
 .role-camp {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 9px;
   letter-spacing: var(--tracking-mono-md);
-  margin-bottom: var(--space-4);
+  margin-bottom: var(--space-3);
 }
 .role-card.is-wolf .role-camp { color: var(--color-faction-wolf); }
-.role-card.is-good .role-camp { color: var(--color-text-2); }
+.role-card.is-good .role-camp { color: var(--color-text-muted); }
 .role-card.is-mid  .role-camp { color: var(--color-faction-mid); }
 .role-note {
   font-family: var(--font-sans);
@@ -597,7 +616,7 @@ const dossierMeta = [
   color: var(--color-text-muted);
 }
 
-/* 索引视图 */
+/* 索引表 */
 .role-index-head {
   display: grid;
   grid-template-columns: 64px 88px 1fr 160px 2fr;
@@ -612,10 +631,13 @@ const dossierMeta = [
 .role-index-row {
   display: grid;
   grid-template-columns: 64px 88px 1fr 160px 2fr;
-  padding: var(--space-6);
-  border-bottom: var(--border-hair) solid var(--color-border);
+  padding: var(--space-5) var(--space-6);
   align-items: center;
+  background: transparent;
+  transition: background var(--duration-fast) var(--ease-out);
 }
+.role-index-row:nth-child(even) { background: var(--color-surface-3); }
+.role-index-row:hover { background: var(--color-surface-2); }
 .ri-num {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
@@ -625,7 +647,7 @@ const dossierMeta = [
 .ri-char {
   font-family: var(--font-serif-cjk);
   font-weight: 500;
-  font-size: 34px;
+  font-size: 32px;
   line-height: 1;
 }
 .role-index-row.is-wolf .ri-char { color: var(--color-faction-wolf); }
@@ -649,7 +671,6 @@ const dossierMeta = [
 .ri-note {
   font-family: var(--font-sans);
   font-size: var(--text-base);
-  line-height: var(--leading-normal);
   color: var(--color-text-2);
 }
 
@@ -663,35 +684,42 @@ const dossierMeta = [
   font-size: var(--text-xs);
   letter-spacing: var(--tracking-mono-md);
 }
-.role-summary .summary-rule {
-  width: 80px;
-  height: 1px;
-  background: var(--color-border-strong);
-}
+.role-summary .summary-rule { width: 80px; height: 1px; background: var(--color-border-strong); }
 .role-summary .summary-rule.long { flex: 1; }
 .role-summary .summary-sep { color: var(--color-gold); }
+.role-summary .sw { color: var(--color-faction-wolf); }
+.role-summary .sm { color: var(--color-faction-mid); }
 
-/* ============ § 003 · Temperaments ============ */
+/* ============ § 003 ============ */
 .temper-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  border-top: var(--border-hair) solid var(--color-border-strong);
-  border-left: var(--border-hair) solid var(--color-border-strong);
+  gap: var(--space-3);
 }
 .temper-card {
-  padding: var(--space-10) var(--space-7) var(--space-8);
-  border-right: var(--border-hair) solid var(--color-border-strong);
-  border-bottom: var(--border-hair) solid var(--color-border-strong);
-  background: var(--color-surface-3);
-  min-height: 170px;
+  padding: var(--space-7) var(--space-7) var(--space-8);
+  background: var(--color-surface-2);
+  border-left: 2px solid var(--color-border-strong);
+  transition: background var(--duration-normal) var(--ease-out),
+              border-color var(--duration-normal) var(--ease-out);
+}
+.temper-card:hover {
+  background: var(--color-surface-1);
+  border-left-color: var(--color-gold);
+}
+.temper-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
 }
 .temper-num {
   font-family: var(--font-serif-latin);
   font-weight: 500;
-  font-size: 26px;
+  font-size: var(--text-2xl);
   color: var(--color-gold);
   line-height: 1;
-  margin-bottom: var(--space-4);
+  min-width: 44px;
 }
 .temper-name {
   font-family: var(--font-serif-cjk);
@@ -699,49 +727,52 @@ const dossierMeta = [
   font-size: var(--text-xl);
   color: var(--color-text);
   letter-spacing: var(--tracking-wide);
-  margin-bottom: var(--space-3);
 }
 .temper-desc {
   font-family: var(--font-sans);
   font-size: 13px;
-  line-height: 1.65;
+  line-height: 1.7;
   color: var(--color-text-muted);
 }
 
-/* ============ § 004 · Tally ============ */
+/* ============ § 004 ============ */
+.section-tally { border-bottom: none; }
+.tally-note {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-mono-md);
+  color: var(--color-gold);
+}
 .tally-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  border-top: var(--border-hair) solid var(--color-gold);
-  border-bottom: var(--border-hair) solid var(--color-border-strong);
+  gap: var(--space-3);
 }
 .tally-cell {
-  padding: var(--space-14) var(--space-7);
+  padding: var(--space-12) var(--space-7);
   text-align: center;
-  border-right: var(--border-hair) solid var(--color-border-strong);
+  background: var(--color-surface-2);
+  border-top: 2px solid var(--color-border-strong);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  transition: border-color var(--duration-normal) var(--ease-out);
 }
-.tally-cell:last-child { border-right: none; }
-.tally-value {
-  font-family: var(--font-serif-latin);
-  font-weight: 500;
-  font-size: 96px;
-  line-height: 1;
-  color: var(--color-text);
-  margin-bottom: var(--space-6);
-}
-.tally-value.is-blood { color: var(--color-faction-wolf); }
-.tally-unit { font-size: 44px; }
+.tally-cell:hover { border-top-color: var(--color-gold); }
 .tally-label {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   letter-spacing: var(--tracking-mono-lg);
   color: var(--color-gold);
-  order: -1;
   margin-bottom: var(--space-6);
 }
-.tally-cell {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
+.tally-value {
+  font-family: var(--font-serif-latin);
+  font-weight: 500;
+  font-size: 84px;
+  line-height: 1;
+  color: var(--color-text);
 }
+.tally-value.is-blood { color: var(--color-faction-wolf); }
+.tally-unit { font-size: 40px; }
 </style>
