@@ -16,6 +16,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, select
 
+from app.domain.catalog import PERSONALITIES, ROLE_CODE_MAP
 from app.storage.models import Game, GameLog, GamePlayer
 
 
@@ -31,6 +32,9 @@ class GameRepository(Protocol):
     def get_role_stats(self) -> Dict[str, Any]: ...
     def get_personality_stats(self) -> Dict[str, Any]: ...
     def get_model_stats(self) -> Dict[str, Any]: ...
+    def get_timeline(self, granularity: str = "day", limit: int = 60) -> List[Dict[str, Any]]: ...
+    def get_distributions(self) -> Dict[str, Any]: ...
+    def get_llm_stats(self) -> Dict[str, Any]: ...
     def get_detailed_stats(self) -> Dict[str, Any]: ...
     def get_history(self, page: int = 1, per_page: int = 20) -> Dict[str, Any]: ...
     def get_game_detail(self, game_id: str) -> Optional[Dict[str, Any]]: ...
@@ -59,7 +63,8 @@ def _parse_iso(value: Any) -> Optional[datetime]:
 
 
 def _serialize_dt(value: Optional[datetime]) -> Optional[str]:
-    """统一以 Z 后缀输出，与后端别处约定一致。"""
+    """统一以 ISO8601 UTC + Z 后缀输出，避免前端猜时区。"""
+    value = _ensure_utc(value)
     if value is None:
         return None
     iso = value.isoformat()
@@ -84,6 +89,13 @@ ROLE_KEYS = [
     "狐狸", "天使", "丘比特", "白痴", "长老",
 ]
 
+ROLE_NAME_TO_CODE = {role.value: code for code, role in ROLE_CODE_MAP.items()}
+for _role_name in ROLE_NAME_TO_CODE:
+    if _role_name not in ROLE_KEYS:
+        ROLE_KEYS.append(_role_name)
+PERSONALITY_NAME_TO_CODE = {p.name: p.code for p in PERSONALITIES}
+DURATION_BUCKET_WIDTH_S = 600
+
 
 def _is_round_phase(content: Any) -> bool:
     text = str(content or "")
@@ -93,6 +105,29 @@ def _is_round_phase(content: Any) -> bool:
 def _effective_total_rounds(stored_rounds: int, phase_contents: Iterable[Any]) -> int:
     phase_rounds = sum(1 for content in phase_contents if _is_round_phase(content))
     return max(int(stored_rounds or 0), phase_rounds)
+
+
+def _effective_duration_sec(
+    stored_duration: Any,
+    started_at: Optional[datetime],
+    ended_at: Optional[datetime],
+) -> int:
+    duration = int(stored_duration or 0)
+    if duration > 0:
+        return duration
+
+    start = _ensure_utc(started_at)
+    end = _ensure_utc(ended_at)
+    if start is None or end is None:
+        return 0
+    return max(0, int((end - start).total_seconds()))
+
+
+def _winner_counts(winner: Optional[str]) -> Dict[str, int]:
+    return {
+        "wolf_wins": 1 if "狼人" in (winner or "") else 0,
+        "good_wins": 1 if "好人" in (winner or "") else 0,
+    }
 
 
 # ========== SQLite 实现 ==========
@@ -273,7 +308,9 @@ class SqliteGameRepository:
 
     def _fetch_aggregates(self, session: Session) -> Dict[str, Any]:
         """一次性把全局 + 分组聚合都算出来，避免反复扫表。"""
-        games = session.exec(select(Game.id, Game.total_rounds, Game.duration_sec)).all()
+        games = session.exec(
+            select(Game.id, Game.total_rounds, Game.duration_sec, Game.started_at, Game.ended_at)
+        ).all()
         phase_rows = session.exec(
             select(GameLog.game_id, GameLog.content).where(GameLog.type == "phase")
         ).all()
@@ -284,9 +321,12 @@ class SqliteGameRepository:
         total_games = len(games)
         total_rounds = sum(
             _effective_total_rounds(rounds, phase_contents_by_game.get(game_id, []))
-            for game_id, rounds, _duration in games
+            for game_id, rounds, _duration, _started_at, _ended_at in games
         )
-        total_duration = sum(int(duration or 0) for _game_id, _rounds, duration in games)
+        total_duration = sum(
+            _effective_duration_sec(duration, started_at, ended_at)
+            for _game_id, _rounds, duration, started_at, ended_at in games
+        )
 
         wolf_wins = session.exec(
             select(sa.func.count(Game.id)).where(Game.winner_camp.like("%狼人%"))
@@ -319,7 +359,13 @@ class SqliteGameRepository:
             "wolf_win_rate": (agg["wolf_wins"] / total) if total else 0,
             "good_win_rate": (agg["good_wins"] / total) if total else 0,
             "avg_duration": (agg["total_duration"] / total) if total else 0,
+            "avg_duration_s": (agg["total_duration"] / total) if total else 0,
             "avg_rounds": (agg["total_rounds"] / total) if total else 0,
+            "units": {
+                "avg_duration": "seconds",
+                "avg_duration_s": "seconds",
+                "timestamps": "ISO8601 UTC",
+            },
         }
 
     def get_role_stats(self) -> Dict[str, Any]:
@@ -343,7 +389,10 @@ class SqliteGameRepository:
                 .group_by(GamePlayer.role)
             ).all()
 
-        result = {role: _empty_role_stat() for role in ROLE_KEYS}
+        result = {
+            role: {**_empty_role_stat(), "role_code": ROLE_NAME_TO_CODE.get(role) or role}
+            for role in ROLE_KEYS
+        }
         for role, games, deaths, wins in rows:
             games = int(games or 0)
             wins = int(wins or 0)
@@ -355,17 +404,28 @@ class SqliteGameRepository:
                 "deaths": deaths,
                 "win_rate": (wins / games) if games else 0,
                 "death_rate": (deaths / games) if games else 0,
+                "role_code": ROLE_NAME_TO_CODE.get(role) or role,
             })
             result[role] = stat
         return result
 
     def get_personality_stats(self) -> Dict[str, Any]:
-        return self._group_camp_stats(GamePlayer.personality_name)
+        return self._group_camp_stats(
+            GamePlayer.personality_name,
+            code_field="personality_code",
+            code_lookup=PERSONALITY_NAME_TO_CODE,
+        )
 
     def get_model_stats(self) -> Dict[str, Any]:
         return self._group_camp_stats(GamePlayer.model_name)
 
-    def _group_camp_stats(self, group_col) -> Dict[str, Any]:
+    def _group_camp_stats(
+        self,
+        group_col,
+        *,
+        code_field: Optional[str] = None,
+        code_lookup: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
         with Session(self.engine) as session:
             rows = session.exec(
                 select(
@@ -414,7 +474,154 @@ class SqliteGameRepository:
                 "wolf_win_rate": (stat["wolf_wins"] / wolf_games) if wolf_games else 0,
                 "good_win_rate": (stat["good_wins"] / good_games) if good_games else 0,
             }
+            if code_field is not None:
+                result[name][code_field] = (code_lookup or {}).get(name) or name
         return result
+
+    def get_timeline(self, granularity: str = "day", limit: int = 60) -> List[Dict[str, Any]]:
+        granularity = (granularity or "day").lower()
+        limit = max(1, min(int(limit or 60), 500))
+
+        with Session(self.engine) as session:
+            if granularity == "game":
+                games = session.exec(
+                    select(Game)
+                    .where(Game.ended_at.isnot(None))
+                    .order_by(Game.ended_at.is_(None), Game.ended_at.desc(), Game.id.desc())
+                    .limit(limit)
+                ).all()
+                game_ids = [g.id for g in games]
+                phase_contents_by_game = self._phase_contents_for_games(session, game_ids)
+                return [
+                    {
+                        "game_id": game.id,
+                        "ended_at": _serialize_dt(game.ended_at),
+                        "winner": game.winner_camp,
+                        "rounds": _effective_total_rounds(
+                            game.total_rounds,
+                            phase_contents_by_game.get(game.id, []),
+                        ),
+                        "duration_s": _effective_duration_sec(
+                            game.duration_sec,
+                            game.started_at,
+                            game.ended_at,
+                        ),
+                        "total_players": int(game.total_players or 0),
+                    }
+                    for game in games
+                ]
+
+            games = session.exec(
+                select(Game).where(Game.ended_at.isnot(None)).order_by(Game.ended_at.asc(), Game.id.asc())
+            ).all()
+            game_ids = [g.id for g in games]
+            phase_contents_by_game = self._phase_contents_for_games(session, game_ids)
+
+        by_day: Dict[str, Dict[str, Any]] = {}
+        for game in games:
+            ended_at = _ensure_utc(game.ended_at)
+            if ended_at is None:
+                continue
+            day = ended_at.date().isoformat()
+            bucket = by_day.setdefault(day, {
+                "date": day,
+                "games": 0,
+                "wolf_wins": 0,
+                "good_wins": 0,
+                "_rounds": 0,
+            })
+            bucket["games"] += 1
+            bucket["_rounds"] += _effective_total_rounds(
+                game.total_rounds,
+                phase_contents_by_game.get(game.id, []),
+            )
+            wins = _winner_counts(game.winner_camp)
+            bucket["wolf_wins"] += wins["wolf_wins"]
+            bucket["good_wins"] += wins["good_wins"]
+
+        return [
+            {
+                "date": day,
+                "games": item["games"],
+                "wolf_wins": item["wolf_wins"],
+                "good_wins": item["good_wins"],
+                "avg_rounds": (item["_rounds"] / item["games"]) if item["games"] else 0,
+            }
+            for day, item in sorted(by_day.items())
+        ]
+
+    def get_distributions(self) -> Dict[str, Any]:
+        with Session(self.engine) as session:
+            games = session.exec(
+                select(Game.id, Game.total_rounds, Game.duration_sec, Game.started_at, Game.ended_at)
+            ).all()
+            phase_contents_by_game = self._phase_contents_for_games(
+                session,
+                [game_id for game_id, _r, _d, _s, _e in games],
+            )
+
+        round_buckets: Dict[int, int] = defaultdict(int)
+        duration_buckets: Dict[int, int] = defaultdict(int)
+        for game_id, rounds, duration, started_at, ended_at in games:
+            effective_rounds = _effective_total_rounds(rounds, phase_contents_by_game.get(game_id, []))
+            round_buckets[int(effective_rounds)] += 1
+            duration_s = _effective_duration_sec(duration, started_at, ended_at)
+            duration_bucket = (duration_s // DURATION_BUCKET_WIDTH_S) * DURATION_BUCKET_WIDTH_S
+            duration_buckets[duration_bucket] += 1
+
+        return {
+            "rounds": [
+                {"bucket": bucket, "count": count}
+                for bucket, count in sorted(round_buckets.items())
+            ],
+            "duration": [
+                {"bucket_s": bucket, "count": count}
+                for bucket, count in sorted(duration_buckets.items())
+            ],
+            "duration_bucket_width_s": DURATION_BUCKET_WIDTH_S,
+            "units": {
+                "rounds.bucket": "rounds",
+                "duration.bucket_s": "seconds",
+            },
+        }
+
+    def get_llm_stats(self) -> Dict[str, Any]:
+        with Session(self.engine) as session:
+            rows = session.exec(
+                select(GameLog.type, GameLog.meta)
+                .where(GameLog.type.in_(["llm_trace", "llm_failure"]))
+            ).all()
+
+        result: Dict[str, Dict[str, Any]] = defaultdict(lambda: {"calls": 0, "failures": 0})
+        for log_type, meta in rows:
+            meta = meta or {}
+            model = str(meta.get("model") or meta.get("model_name") or "").strip()
+            if not model:
+                continue
+            result[model]["calls"] += 1
+            if log_type == "llm_failure":
+                result[model]["failures"] += 1
+
+        return {
+            model: {
+                **stat,
+                "failure_rate": (stat["failures"] / stat["calls"]) if stat["calls"] else 0,
+            }
+            for model, stat in sorted(result.items())
+        }
+
+    def _phase_contents_for_games(self, session: Session, game_ids: Iterable[str]) -> Dict[str, List[str]]:
+        ids = [game_id for game_id in game_ids if game_id]
+        if not ids:
+            return {}
+        phase_contents_by_game: Dict[str, List[str]] = defaultdict(list)
+        for game_id, content in session.exec(
+            select(GameLog.game_id, GameLog.content)
+            .where(GameLog.game_id.in_(ids))
+            .where(GameLog.type == "phase")
+        ).all():
+            phase_contents_by_game[game_id].append(content)
+        return phase_contents_by_game
 
     def get_detailed_stats(self) -> Dict[str, Any]:
         return {
@@ -517,7 +724,7 @@ class SqliteGameRepository:
             "game_id": game.id,
             "start_time": _serialize_dt(game.started_at),
             "end_time": _serialize_dt(game.ended_at),
-            "duration": game.duration_sec,
+            "duration": _effective_duration_sec(game.duration_sec, game.started_at, game.ended_at),
             "total_players": game.total_players,
             "num_wolves": game.num_wolves,
             "num_humans": game.num_humans,

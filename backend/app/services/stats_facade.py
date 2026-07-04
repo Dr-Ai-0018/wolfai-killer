@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from app.storage.db import create_engine, init_db
 from app.storage.repository import SqliteGameRepository
@@ -72,6 +72,15 @@ class GameStatsManager:
 
     def get_model_stats(self) -> Dict[str, Any]:
         return self.repo.get_model_stats()
+
+    def get_timeline(self, granularity: str = "day", limit: int = 60) -> List[Dict[str, Any]]:
+        return self.repo.get_timeline(granularity=granularity, limit=limit)
+
+    def get_distributions(self) -> Dict[str, Any]:
+        return self.repo.get_distributions()
+
+    def get_llm_stats(self) -> Dict[str, Any]:
+        return self.repo.get_llm_stats()
 
     def get_detailed_stats(self) -> Dict[str, Any]:
         return self.repo.get_detailed_stats()

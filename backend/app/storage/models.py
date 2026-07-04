@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 
 import sqlalchemy as sa
+from pydantic import ConfigDict
 from sqlmodel import Column, Field, SQLModel
 
 
@@ -57,6 +58,7 @@ class Game(SQLModel, table=True):
 
 class GamePlayer(SQLModel, table=True):
     __tablename__ = "game_players"
+    model_config = ConfigDict(protected_namespaces=())
 
     game_id: str = Field(sa_column=Column(sa.String(64), sa.ForeignKey("games.id", ondelete="CASCADE"), primary_key=True))
     seat: int = Field(sa_column=Column(sa.Integer, primary_key=True))

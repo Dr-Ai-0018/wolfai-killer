@@ -49,13 +49,15 @@ def _make_record(
     winner: str = "好人阵营",
     duration: int = 100,
     rounds: int = 5,
+    start_time: str = "2026-06-25T10:00:00Z",
+    end_time: str = None,
     players: list = None,
     logs: list = None,
 ) -> Dict[str, Any]:
     return {
         "game_id": game_id,
-        "start_time": "2026-06-25T10:00:00Z",
-        "end_time": f"2026-06-25T10:0{rounds}:00Z",
+        "start_time": start_time,
+        "end_time": end_time or f"2026-06-25T10:0{rounds}:00Z",
         "duration": duration,
         "total_players": len(players or []),
         "num_wolves": sum(1 for p in (players or []) if p.get("camp") == "狼人阵营"),
@@ -185,6 +187,7 @@ class SqliteRepoAggregationTests(unittest.TestCase):
             stats = repo.get_role_stats()
             # 狼人：2 局，赢 1，死 1
             self.assertEqual(stats["狼人"]["games"], 2)
+            self.assertEqual(stats["狼人"]["role_code"], "WOLF")
             self.assertEqual(stats["狼人"]["wins"], 1)
             self.assertEqual(stats["狼人"]["deaths"], 1)
             # 狼王：1 局，赢 0，死 1
@@ -211,6 +214,7 @@ class SqliteRepoAggregationTests(unittest.TestCase):
 
             pstats = repo.get_personality_stats()
             self.assertEqual(pstats["冲锋"]["games"], 2)
+            self.assertEqual(pstats["冲锋"]["personality_code"], "冲锋")
             self.assertEqual(pstats["冲锋"]["wolf_games"], 2)
             self.assertEqual(pstats["冲锋"]["wins"], 1)
             self.assertEqual(pstats["冲锋"]["wolf_wins"], 1)
@@ -222,6 +226,80 @@ class SqliteRepoAggregationTests(unittest.TestCase):
             mstats = repo.get_model_stats()
             self.assertEqual(mstats["m-alpha"]["wolf_games"], 2)
             self.assertEqual(mstats["m-beta"]["good_games"], 2)
+
+    def test_known_personality_stats_include_machine_code(self):
+        with _RepoCtx() as repo:
+            repo.record_game(_make_record("g1", winner="好人阵营", players=[
+                _good(1, personality="理性分析型"),
+            ]))
+
+            stats = repo.get_personality_stats()
+            self.assertEqual(stats["理性分析型"]["personality_code"], "rational_analyst")
+
+    def test_timeline_distributions_and_llm_stats(self):
+        with _RepoCtx() as repo:
+            llm_logs = [
+                {"type": "llm_trace", "content": "ok", "is_public": False, "meta": {"model": "m-alpha"}},
+                {"type": "llm_failure", "content": "fail", "is_public": False, "meta": {"model": "m-alpha"}},
+                {"type": "llm_trace", "content": "ok", "is_public": False, "meta": {"model": "m-beta"}},
+            ]
+            repo.record_game(_make_record(
+                "g1",
+                winner="好人阵营",
+                duration=599,
+                rounds=3,
+                end_time="2026-06-25T23:00:00Z",
+                players=[_good(1)],
+                logs=llm_logs,
+            ))
+            repo.record_game(_make_record(
+                "g2",
+                winner="狼人阵营",
+                duration=601,
+                rounds=5,
+                end_time="2026-06-26T01:00:00Z",
+                players=[_wolf(1)],
+            ))
+
+            day_timeline = repo.get_timeline()
+            self.assertEqual(day_timeline, [
+                {"date": "2026-06-25", "games": 1, "wolf_wins": 0, "good_wins": 1, "avg_rounds": 3.0},
+                {"date": "2026-06-26", "games": 1, "wolf_wins": 1, "good_wins": 0, "avg_rounds": 5.0},
+            ])
+
+            game_timeline = repo.get_timeline(granularity="game", limit=1)
+            self.assertEqual(len(game_timeline), 1)
+            self.assertEqual(game_timeline[0]["game_id"], "g2")
+            self.assertEqual(game_timeline[0]["ended_at"], "2026-06-26T01:00:00Z")
+            self.assertEqual(game_timeline[0]["duration_s"], 601)
+
+            distributions = repo.get_distributions()
+            self.assertEqual(distributions["rounds"], [{"bucket": 3, "count": 1}, {"bucket": 5, "count": 1}])
+            self.assertEqual(distributions["duration"], [{"bucket_s": 0, "count": 1}, {"bucket_s": 600, "count": 1}])
+            self.assertEqual(distributions["duration_bucket_width_s"], 600)
+
+            llm = repo.get_llm_stats()
+            self.assertEqual(llm["m-alpha"]["calls"], 2)
+            self.assertEqual(llm["m-alpha"]["failures"], 1)
+            self.assertAlmostEqual(llm["m-alpha"]["failure_rate"], 0.5)
+            self.assertEqual(llm["m-beta"]["failure_rate"], 0)
+
+    def test_duration_stats_fall_back_to_start_and_end_time_when_stored_duration_is_zero(self):
+        with _RepoCtx() as repo:
+            repo.record_game(_make_record(
+                "legacy-duration",
+                duration=0,
+                rounds=4,
+                start_time="2026-06-25T10:00:00Z",
+                end_time="2026-06-25T10:30:00Z",
+                players=[_good(1)],
+            ))
+
+            self.assertEqual(repo.get_overview()["avg_duration_s"], 1800)
+            self.assertEqual(repo.get_timeline(granularity="game")[0]["duration_s"], 1800)
+            self.assertEqual(repo.get_distributions()["duration"], [{"bucket_s": 1800, "count": 1}])
+            self.assertEqual(repo.get_history()["games"][0]["duration"], 1800)
+            self.assertEqual(repo.get_game_detail("legacy-duration")["duration"], 1800)
 
     def test_get_game_detail_returns_players_and_logs(self):
         with _RepoCtx() as repo:

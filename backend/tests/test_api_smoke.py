@@ -163,6 +163,21 @@ class ApiSmokeTests(unittest.TestCase):
         model_stats = self.client.get("/api/stats/models")
         self.assertEqual(model_stats.status_code, 200)
 
+        timeline = self.client.get("/api/stats/timeline?granularity=game&limit=5")
+        self.assertEqual(timeline.status_code, 200)
+        self.assertIsInstance(timeline.json(), list)
+
+        distributions = self.client.get("/api/stats/distributions")
+        self.assertEqual(distributions.status_code, 200)
+        self.assertIn("duration_bucket_width_s", distributions.json())
+
+        llm = self.client.get("/api/stats/llm")
+        self.assertEqual(llm.status_code, 200)
+
+        dashboard = self.client.get("/api/stats/dashboard")
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertIn("timeline_recent", dashboard.json())
+
         history = self.client.get("/api/stats/history?page=1&per_page=5")
         self.assertEqual(history.status_code, 200)
         self.assertIn("games", history.json())
