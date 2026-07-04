@@ -228,6 +228,21 @@ const roundsHist = computed(() => {
   return r.map(b => ({ bucket: b.bucket, count: b.count, pct: (b.count / max) * 100 }))
 })
 
+/* 时长分布:当前批量验证局全挤在 0 号桶(600s 宽),单桶直方图=废图,
+ * 只有 ≥2 个桶时才渲染 —— 真实 LLM 对局数据进来后自动点亮。 */
+const durationHist = computed(() => {
+  const d = distributions.value?.duration
+  if (!d || d.length < 2) return []
+  const width = distributions.value?.duration_bucket_width_s || 600
+  const max = Math.max(...d.map(b => b.count), 1)
+  return d.map(b => ({
+    key: b.bucket_s,
+    label: `${Math.round(b.bucket_s / 60)}–${Math.round((b.bucket_s + width) / 60)} 分`,
+    count: b.count,
+    pct: (b.count / max) * 100,
+  }))
+})
+
 /* 近局胜负带(旧→新) */
 const winStrip = computed(() => {
   const t = timelineRecent.value
@@ -603,8 +618,8 @@ const donut = computed(() => {
           </div>
         </div>
 
-        <!-- 第二排:走势 + 回合分布 -->
-        <div class="viz-grid-2">
+        <!-- 第二排:走势 + 回合分布(+ 时长分布,数据够桶才亮) -->
+        <div class="viz-grid-2" :class="{ 'has-duration': durationHist.length }">
           <div class="viz-panel">
             <div class="vz-head">
               <span class="vz-title">对 局 走 势</span>
@@ -639,6 +654,23 @@ const donut = computed(() => {
               </div>
             </div>
             <div v-else class="vz-empty">卷宗调取中 …</div>
+          </div>
+
+          <div class="viz-panel" v-if="durationHist.length">
+            <div class="vz-head">
+              <span class="vz-title">时 长 几 何</span>
+              <span class="vz-sub">DURATION SPREAD</span>
+            </div>
+            <div class="cols cols-hist">
+              <div v-for="(b, i) in durationHist" :key="b.key" class="col">
+                <span class="col-val">{{ b.count }}</span>
+                <span class="col-track"><span
+                  class="col-fill is-blood"
+                  :style="{ height: vizReady ? b.pct + '%' : '0%', transitionDelay: (i * 90) + 'ms' }"
+                ></span></span>
+                <span class="col-date">{{ b.label }}</span>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1619,7 +1651,9 @@ const donut = computed(() => {
   background: var(--color-text-muted);
   transition: height 0.9s var(--ease-out);
 }
-.col-fill.is-gold { background: var(--color-gold-dim); }
+.col-fill.is-gold  { background: var(--color-gold-dim); }
+.col-fill.is-blood { background: var(--color-blood); }
+.viz-grid-2.has-duration { grid-template-columns: 1.4fr 1fr 1fr; }
 .col-date {
   font-family: var(--font-mono);
   font-size: 9px;
