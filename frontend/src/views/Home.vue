@@ -406,6 +406,13 @@ const donut = computed(() => {
             @focus="activeRole = r"
             @click="activeRole = r"
           >
+            <img
+              class="cell-bg"
+              :src="`/roles/${r.code}.webp`"
+              alt=""
+              aria-hidden="true"
+              loading="lazy"
+            />
             <span class="cell-num">{{ r.num }}</span>
             <span class="cell-glyph">{{ r.char }}</span>
             <span class="cell-name">{{ r.name }}</span>
@@ -1138,14 +1145,15 @@ const donut = computed(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-2);
+  justify-content: center;
+  gap: var(--space-3);
   transition: background var(--duration-fast) var(--ease-out),
               border-color var(--duration-fast) var(--ease-out),
               box-shadow var(--duration-fast) var(--ease-out);
   position: relative;
   overflow: hidden;
 }
-/* 十四身份卡·纸感底 + hover 阵营边光 */
+/* 十四身份卡·纸感底 + 浮雕底纹立绘 + hover 阵营边光 */
 .role-cell::before {
   content: '';
   position: absolute; inset: 0;
@@ -1154,9 +1162,26 @@ const donut = computed(() => {
   opacity: 0.5;
   z-index: 0;
 }
-.role-cell > * { position: relative; z-index: 1; }
+/* 立绘背景层：石章雕像浮在卡底,前景刻字。opacity 极低,不抢字 */
+.cell-bg {
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  width: 108%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  opacity: 0.10;
+  pointer-events: none;
+  -webkit-mask-image: radial-gradient(circle at center, black 52%, transparent 90%);
+  mask-image: radial-gradient(circle at center, black 52%, transparent 90%);
+  transition: opacity var(--duration-normal) var(--ease-out);
+  z-index: 0;
+}
+.role-cell > *:not(.cell-bg) { position: relative; z-index: 1; }
 .role-cell:hover { background: var(--color-surface-1); box-shadow: var(--mat-edge-gold-hover); }
+.role-cell:hover .cell-bg { opacity: 0.28; }
 .role-cell.is-active { background: var(--color-surface-1); }
+.role-cell.is-active .cell-bg { opacity: 0.35; }
 .role-cell.is-active.is-wolf { border-bottom-color: var(--color-blood-hover); box-shadow: var(--mat-edge-blood-hover); }
 .role-cell.is-active.is-good { border-bottom-color: var(--color-text-2); box-shadow: var(--mat-edge-gold-hover); }
 .role-cell.is-active.is-mid  { border-bottom-color: var(--color-gold); box-shadow: var(--mat-edge-gold-hover); }
@@ -1799,6 +1824,11 @@ const donut = computed(() => {
   .hero-visual { min-height: 380px; }
   .principles-flow { grid-template-columns: 1fr; gap: var(--space-8); }
   .role-stage { grid-template-columns: 1fr; }
+  /* 单列时 role-detail 内立绘不全宽,收敛到 300px 居中 */
+  .role-detail { align-items: center; text-align: center; }
+  .rd-portrait { max-width: 300px; }
+  .rd-title-row { max-width: 300px; width: 100%; }
+  .rd-note-label, .rd-note { max-width: 500px; text-align: center; }
   .role-mini-grid { grid-template-columns: repeat(7, 1fr); }
   .temper-stage { grid-template-columns: 1fr; }
   .viz-grid { grid-template-columns: 1fr; }
