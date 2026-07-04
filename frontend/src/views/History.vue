@@ -72,6 +72,10 @@ const hasNext = computed(() => page.value < pages.value)
         <div class="chapter-marker">CHAPTER · III · THE ARCHIVE</div>
         <h1 class="page-title">对局归档</h1>
       </div>
+      <div class="ph-count" v-if="total">
+        <span class="pc-num">{{ total }}</span>
+        <span class="pc-lbl">卷 · 已 归 档</span>
+      </div>
       <p class="page-lede">
         每一场审判皆有卷宗 ——<br>谁执狼牙,谁守月夜,翻开便知。
       </p>
@@ -142,16 +146,16 @@ const hasNext = computed(() => page.value < pages.value)
   padding: var(--space-12) var(--page-pad-x) var(--space-25);
 }
 
-/* ============ 页头(与开局页同语言) ============ */
+/* ============ 页头:标题左 · 卷数中 · 引言右 ============ */
 .page-head {
   display: flex;
   align-items: flex-end;
-  justify-content: space-between;
   gap: var(--space-10);
   padding: var(--space-4) 0 var(--space-12);
   border-bottom: var(--border-hair) solid var(--color-border);
   margin-bottom: var(--space-10);
 }
+.ph-left { flex: 1; min-width: 0; }
 .chapter-marker {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
@@ -167,6 +171,42 @@ const hasNext = computed(() => page.value < pages.value)
   color: var(--color-text);
   line-height: 1;
 }
+
+/* 卷数章号:大金字数字，把「101」当作页头的第二呼吸点，胜负字失效时它接棒 */
+.ph-count {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-6);
+  flex-shrink: 0;
+  position: relative;
+}
+/* 左侧短分割（发丝短线，非全高 accent bar，仅作块间分隔） */
+.ph-count::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 20%;
+  bottom: 20%;
+  width: 1px;
+  background: var(--color-border-strong);
+}
+.pc-num {
+  font-family: var(--font-serif-latin);
+  font-weight: 400;
+  font-size: 88px;
+  line-height: 0.85;
+  letter-spacing: -0.02em;
+  color: var(--color-gold);
+}
+.pc-lbl {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-lg);
+  color: var(--color-text-muted);
+}
+
 .page-lede {
   font-family: var(--font-serif-cjk);
   font-size: var(--text-base);
@@ -355,6 +395,9 @@ const hasNext = computed(() => page.value < pages.value)
 @media (max-width: 1160px) {
   .page-head { flex-direction: column; align-items: flex-start; gap: var(--space-6); }
   .page-lede { text-align: left; }
+  .ph-count { flex-direction: row; align-items: baseline; padding: 0; }
+  .ph-count::before { display: none; }
+  .pc-num { font-size: 56px; }
 }
 @media (max-width: 860px) {
   .ledger-row { grid-template-columns: minmax(0, 1fr) auto; }

@@ -32,6 +32,10 @@
   --color-gold:             #c9a24a;   /* 铜金,装饰、数字、章节号 */
   --color-gold-dim:         #9a7d3a;   /* 铜金弱化 */
 
+  /* 月光 · 冷色点缀(小面积用,打破全页焦黑一致) */
+  --color-moonlight:        #7d8a9c;   /* 月光银灰,夜间/私密行动 tag */
+  --color-moonlight-dim:    #4a5364;   /* 月光弱化,发丝/纹样 */
+
   /* 阵营语义 */
   --color-faction-wolf:     var(--color-blood-hover);   /* 狼阵 */
   --color-faction-good:     var(--color-text);          /* 民阵 */

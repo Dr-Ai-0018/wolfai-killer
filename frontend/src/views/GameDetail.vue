@@ -58,11 +58,13 @@ const FILTERS = [
   { key: 'vote',   label: '投 票' },
   { key: 'blood',  label: '命 案' },
   { key: 'night',  label: '夜 录' },
+  { key: 'fault',  label: '故 障' },
 ]
 const activeFilter = ref('all')
 
 const BLOOD_TYPES = new Set(['death', 'eliminate', 'wolf_king', 'hunter_shot'])
 const GOLD_TYPES  = new Set(['end', 'reveal'])
+const FAULT_TYPES = new Set(['llm_failure', 'llm_error', 'error'])
 
 /* 后端 logs 仅公开日志,夜间私密行动在 private_logs —— 复盘页两者合并按 seq 归位 */
 const logs = computed(() => {
@@ -84,6 +86,7 @@ const filteredLogs = computed(() => {
     if (f === 'vote')   return l.type === 'vote'
     if (f === 'blood')  return BLOOD_TYPES.has(l.type)
     if (f === 'night')  return l.is_public === false
+    if (f === 'fault')  return FAULT_TYPES.has(l.type)
     return true
   })
 })
@@ -94,6 +97,7 @@ function rowClass(l) {
     'is-gold':  GOLD_TYPES.has(l.type),
     'is-night': l.is_public === false,
     'is-vote':  l.type === 'vote',
+    'is-fault': FAULT_TYPES.has(l.type),
   }
 }
 
@@ -102,8 +106,20 @@ const TYPE_LABEL = {
   wolf_action: '狼刀', seer_action: '查验', witch_action: '巫术', guard_action: '守护',
   cupid_action: '连情', fox_action: '狐探', wolf_king: '狼枪', hunter_shot: '猎枪',
   end: '终局', reveal: '揭示',
+  llm_failure: '故障', llm_error: '故障', error: '故障',
 }
 function typeLabel(l) { return TYPE_LABEL[l.type] || l.type }
+
+/* 故障日志压缩:LLMHttpError: HTTP 503: {"error":{"code":"model_not_found",...}} → HTTP 503 · model_not_found */
+function compactFault(content) {
+  if (!content) return ''
+  const http = content.match(/HTTP\s+(\d{3})/i)
+  const code = content.match(/"code"\s*:\s*"([^"]+)"/)
+  const parts = []
+  if (http) parts.push(`HTTP ${http[1]}`)
+  if (code) parts.push(code[1])
+  return parts.length ? parts.join(' · ') : content.slice(0, 120)
+}
 
 function seatCampClass(seat) {
   const p = players.value.find(x => x.seat === seat)
@@ -116,7 +132,7 @@ const llm = computed(() => detail.value?.llm_usage_summary)
 <template>
   <div class="detail">
 
-    <!-- ============ 页头 ============ -->
+    <!-- ============ 页头:主判词右升为 hero,案卷不再重复 ============ -->
     <header class="page-head">
       <div class="ph-left">
         <div class="chapter-marker">
@@ -126,10 +142,15 @@ const llm = computed(() => detail.value?.llm_usage_summary)
         </div>
         <h1 class="page-title">卷宗复盘</h1>
       </div>
-      <p class="page-lede" v-if="detail">
-        {{ fmtTime(detail.end_time) }} 归档<br>
-        <span class="lede-id">{{ detail.game_id }}</span>
-      </p>
+      <div v-if="detail" class="ph-verdict" :class="wolfWon ? 'is-wolf' : 'is-good'">
+        <span class="pv-fleur">✦</span>
+        <span class="pv-camp">{{ wolfWon ? '狼 阵 胜' : '民 阵 胜' }}</span>
+        <span class="pv-latin">{{ wolfWon ? 'VICTORIA LUPORUM' : 'VICTORIA PAGI' }}</span>
+        <p class="pv-meta">
+          {{ fmtTime(detail.end_time) }} 归档
+          <br><span class="pv-id">{{ detail.game_id }}</span>
+        </p>
+      </div>
     </header>
 
     <div v-if="loading" class="notice">正在展开卷宗 …</div>
@@ -174,7 +195,10 @@ const llm = computed(() => detail.value?.llm_usage_summary)
               <span class="lg-seat" :class="l.seat ? seatCampClass(l.seat) : ''">
                 {{ l.seat ? '座 ' + pad2(l.seat) : '—' }}
               </span>
-              <p class="lg-content">{{ l.content }}</p>
+              <p class="lg-content" v-if="FAULT_TYPES.has(l.type)" :title="l.content">
+                {{ compactFault(l.content) }}
+              </p>
+              <p class="lg-content" v-else>{{ l.content }}</p>
               <span class="lg-tags">
                 <span v-if="l.is_public === false" class="tag-night">夜</span>
                 <span class="lg-type">{{ typeLabel(l) }}</span>
@@ -184,13 +208,13 @@ const llm = computed(() => detail.value?.llm_usage_summary)
         </div>
       </div>
 
-      <!-- ============ 右:案卷概要(吸顶) ============ -->
+      <!-- ============ 右:案卷概要(吸顶,判词已升至页头,此处直入档案) ============ -->
       <aside class="detail-side">
         <div class="case-panel">
-          <div class="cp-verdict" :class="wolfWon ? 'is-wolf' : 'is-good'">
-            <span class="cv-fleur">✦</span>
-            <span class="cv-camp">{{ wolfWon ? '狼 阵 胜' : '民 阵 胜' }}</span>
-            <span class="cv-latin">{{ wolfWon ? 'VICTORIA LUPORUM' : 'VICTORIA PAGI' }}</span>
+          <div class="cp-head">
+            <span class="cp-head-mark">▬</span>
+            <span class="cp-head-cn">档 · 案 卷 概 要</span>
+            <span class="cp-head-latin">FASCICULUS</span>
           </div>
 
           <dl class="cp-rows">
@@ -280,6 +304,62 @@ const llm = computed(() => detail.value?.llm_usage_summary)
   flex-shrink: 0;
 }
 .lede-id {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-sm);
+  color: var(--color-text-dim);
+}
+
+/* 页头判词 hero：胜负字从案卷升至页头，与标题左右对峙 */
+.ph-verdict {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  padding-left: var(--space-8);
+  position: relative;
+}
+.ph-verdict::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 15%;
+  bottom: 15%;
+  width: 1px;
+  background: var(--color-border-strong);
+}
+.pv-fleur {
+  font-size: 10px;
+  color: var(--color-gold);
+  margin-bottom: -4px;
+}
+.ph-verdict.is-wolf .pv-fleur { color: var(--color-blood-hover); }
+.pv-camp {
+  font-family: var(--font-serif-cjk);
+  font-weight: 500;
+  font-size: var(--text-4xl);
+  letter-spacing: var(--tracking-widest);
+  color: var(--color-text);
+  line-height: 1;
+}
+.ph-verdict.is-wolf .pv-camp { color: var(--color-blood-hover); }
+.pv-latin {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-lg);
+  color: var(--color-gold-dim);
+}
+.ph-verdict.is-wolf .pv-latin { color: var(--color-blood); }
+.pv-meta {
+  margin-top: var(--space-3);
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  line-height: var(--leading-relaxed);
+  text-align: right;
+}
+.pv-id {
   font-family: var(--font-mono);
   font-size: 10px;
   letter-spacing: var(--tracking-mono-sm);
@@ -400,7 +480,24 @@ const llm = computed(() => detail.value?.llm_usage_summary)
   letter-spacing: var(--tracking-mono-sm);
   color: var(--color-text-muted);
 }
-.log-row.is-night .lg-content { color: var(--color-text-muted); }
+/* 夜行动私密日志：月光冷灰，把黑板打开一点 */
+.log-row.is-night .lg-content { color: var(--color-moonlight); }
+.log-row.is-night .tag-night {
+  color: var(--color-moonlight);
+  border-color: var(--color-moonlight-dim);
+}
+/* 故障行：压缩成单行 mono，hover 展开 */
+.log-row.is-fault .lg-content {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-sm);
+  color: var(--color-text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: help;
+}
+.log-row.is-fault .lg-type { color: var(--color-blood-hover); }
 
 .lg-tags { display: inline-flex; align-items: baseline; gap: var(--space-2); }
 .tag-night {
@@ -432,26 +529,28 @@ const llm = computed(() => detail.value?.llm_usage_summary)
   gap: var(--space-6);
 }
 
-.cp-verdict {
+/* 案卷首行标签：判词已升页头，此处只保留"档案"标签，避免与页头重复 */
+.cp-head {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-5) 0 var(--space-6);
+  gap: var(--space-3);
+  padding: var(--space-4) 0 var(--space-5);
   border-bottom: var(--border-hair) solid var(--color-border);
 }
-.cv-fleur { font-size: var(--text-sm); }
-.cp-verdict.is-good .cv-fleur { color: var(--color-gold); }
-.cp-verdict.is-wolf .cv-fleur { color: var(--color-blood-hover); }
-.cv-camp {
+.cp-head-mark {
+  color: var(--color-gold);
+  font-size: 12px;
+  letter-spacing: -0.1em;
+}
+.cp-head-cn {
+  flex: 1;
   font-family: var(--font-serif-cjk);
   font-weight: 500;
-  font-size: var(--text-2xl);
+  font-size: var(--text-base);
+  color: var(--color-text);
   letter-spacing: var(--tracking-widest);
 }
-.cp-verdict.is-good .cv-camp { color: var(--color-text); }
-.cp-verdict.is-wolf .cv-camp { color: var(--color-blood-hover); }
-.cv-latin {
+.cp-head-latin {
   font-family: var(--font-mono);
   font-size: 9px;
   letter-spacing: var(--tracking-mono-lg);
@@ -559,5 +658,9 @@ const llm = computed(() => detail.value?.llm_usage_summary)
   .page-head { flex-direction: column; align-items: flex-start; gap: var(--space-6); }
   .page-lede { text-align: left; }
   .section-head { flex-wrap: wrap; }
+  .ph-verdict { align-items: flex-start; padding-left: 0; }
+  .ph-verdict::before { display: none; }
+  .pv-meta { text-align: left; }
+  .pv-camp { font-size: var(--text-3xl); }
 }
 </style>

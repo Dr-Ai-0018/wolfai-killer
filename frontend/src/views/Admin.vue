@@ -403,7 +403,7 @@ onMounted(checkAdminStatus)
 
           <!-- § III 当前模型册 -->
           <section class="section">
-            <div class="section-head">
+            <div class="section-head is-sub">
               <span class="section-num">§ III</span>
               <h2 class="section-title">当 前 模 型 册</h2>
               <span class="section-rule"></span>
@@ -436,7 +436,7 @@ onMounted(checkAdminStatus)
 
           <!-- § IV 超时策略 -->
           <section class="section">
-            <div class="section-head">
+            <div class="section-head is-sub">
               <span class="section-num">§ IV</span>
               <h2 class="section-title">超 时 策 略</h2>
               <span class="section-rule"></span>
@@ -467,7 +467,9 @@ onMounted(checkAdminStatus)
         <aside class="admin-side">
           <div class="case-panel">
             <div class="cp-verdict is-good">
-              <span class="cv-fleur">✦</span>
+              <div class="cv-seal" aria-hidden="true">
+                <span class="cv-seal-glyph">印</span>
+              </div>
               <span class="cv-camp">已 就 位</span>
               <span class="cv-latin">IN SEDES</span>
             </div>
@@ -1170,7 +1172,36 @@ onMounted(checkAdminStatus)
   padding: var(--space-5) 0 var(--space-6);
   border-bottom: var(--border-hair) solid var(--color-border);
 }
-.cv-fleur { font-size: var(--text-sm); color: var(--color-gold); }
+/* 迷你验印章：呼应验印堂 SIGILLUM，让 Admin 案卷不再和其他页共用 ✦ 装饰 */
+.cv-seal {
+  width: 32px;
+  height: 32px;
+  border: 1.5px solid var(--color-gold);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  margin-bottom: var(--space-2);
+  background:
+    radial-gradient(circle at center, rgba(201, 162, 74, 0.08) 0%, transparent 70%),
+    var(--color-surface-1);
+}
+.cv-seal::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border: 1px solid var(--color-gold-dim);
+  pointer-events: none;
+}
+.cv-seal-glyph {
+  font-family: var(--font-serif-cjk);
+  font-weight: 500;
+  font-size: 15px;
+  color: var(--color-gold);
+  line-height: 1;
+  z-index: 1;
+}
+
 .cv-camp {
   font-family: var(--font-serif-cjk);
   font-weight: 500;

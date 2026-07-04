@@ -1719,17 +1719,28 @@ const donut = computed(() => {
 }
 .sl-item { display: inline-flex; align-items: center; gap: var(--space-2); }
 
+/* facts 条:从"挤一行"改成横向 wrap,单条上限收窄,不容易挤断 */
 .viz-facts {
   margin-top: var(--space-10);
   display: flex;
   justify-content: center;
-  gap: var(--space-5);
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-7);
+  row-gap: var(--space-4);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   letter-spacing: var(--tracking-mono-md);
   color: var(--color-text-muted);
+  padding: 0 var(--space-6);
 }
-.viz-facts .vf-sep { color: var(--color-gold); }
+.viz-facts > span:not(.vf-sep) {
+  white-space: nowrap;
+}
+.viz-facts .vf-sep {
+  color: var(--color-gold);
+  font-size: 9px;
+}
 
 /* ============ 终章 CTA ============ */
 .closing {

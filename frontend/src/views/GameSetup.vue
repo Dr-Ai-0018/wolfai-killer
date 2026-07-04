@@ -195,6 +195,7 @@ function campLabel(kind) {
 
     <!-- ============ 页头:标题左 · 引言右,一行收束 ============ -->
     <header class="page-head">
+      <span class="page-num" aria-hidden="true">II</span>
       <div class="ph-left">
         <div class="chapter-marker">CHAPTER · II · SET THE BOARD</div>
         <h1 class="page-title">开始对局</h1>
@@ -313,7 +314,7 @@ function campLabel(kind) {
 
         <!-- ============ § III · 何座为你(整行座位条) ============ -->
         <section class="section">
-          <div class="section-head">
+          <div class="section-head is-sub">
             <span class="section-num">§ III</span>
             <h2 class="section-title">何座为你</h2>
             <span class="section-rule"></span>
@@ -386,7 +387,7 @@ function campLabel(kind) {
 
         <!-- ============ § V · 上帝之眼(细带收尾) ============ -->
         <section class="section section-last">
-          <div class="section-head">
+          <div class="section-head is-sub">
             <span class="section-num">§ V</span>
             <h2 class="section-title">上帝之眼</h2>
             <span class="section-rule"></span>
@@ -484,16 +485,28 @@ function campLabel(kind) {
   padding: var(--space-12) var(--page-pad-x) var(--space-25);
 }
 
-/* ============ 页头:标题 / 引言 左右对峙 ============ */
+/* ============ 页头:章号 · 标题 · 引言 三段错落 ============ */
 .page-head {
   display: flex;
   align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--space-10);
+  gap: var(--space-8);
   padding: var(--space-4) 0 var(--space-12);
   border-bottom: var(--border-hair) solid var(--color-border);
   margin-bottom: var(--space-12);
 }
+/* 大罗马章号：书页边缘题标,暗棕不刺目,只作层次锚点 */
+.page-num {
+  font-family: var(--font-serif-latin);
+  font-weight: 400;
+  font-size: 168px;
+  line-height: 0.8;
+  letter-spacing: -0.04em;
+  color: var(--color-border-strong);
+  align-self: flex-end;
+  flex-shrink: 0;
+  padding-bottom: 4px;
+}
+.ph-left { flex: 1; min-width: 0; }
 .chapter-marker {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
@@ -564,6 +577,30 @@ function campLabel(kind) {
   letter-spacing: var(--tracking-wide);
 }
 .section-rule { flex: 1; height: 1px; background: var(--color-border-strong); }
+
+/* 次级 section-head:标题缩小,rule 收细,让主段落有分量差 */
+.section-head.is-sub {
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+  align-items: center;
+}
+.section-head.is-sub .section-num {
+  font-size: var(--text-xs);
+  color: var(--color-gold-dim);
+}
+.section-head.is-sub .section-title {
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-wider);
+  color: var(--color-text-2);
+}
+.section-head.is-sub .section-rule {
+  background: var(--color-border);
+}
+.section-head.is-sub .tally {
+  font-size: 10px;
+  color: var(--color-text-muted);
+}
 .tally {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -1121,6 +1158,7 @@ function campLabel(kind) {
   .case-panel { position: static; }
   .page-head { flex-direction: column; align-items: flex-start; gap: var(--space-6); }
   .page-lede { text-align: left; }
+  .page-num { font-size: 120px; line-height: 0.8; margin-bottom: calc(var(--space-4) * -1); }
 }
 @media (max-width: 860px) {
   .role-grid-featured { grid-template-columns: repeat(2, 1fr); }
