@@ -757,12 +757,32 @@ function campLabel(kind) {
 }
 .role-card.featured:hover .rc-bg,
 .role-card.featured.is-picked .rc-bg { opacity: 0.28; }
-.role-card.compact  { padding: var(--space-3) var(--space-3); gap: var(--space-3); }
+.role-card.compact  {
+  padding: var(--space-3) var(--space-3);
+  gap: var(--space-3);
+  position: relative;
+  overflow: hidden;
+}
+/* 民众卡·纸纹底 + hover 金光边 —— 让灰卡"皮肤"活起来 */
+.role-card.compact::before {
+  content: '';
+  position: absolute; inset: 0;
+  pointer-events: none;
+  background-image: var(--mat-paper);
+  opacity: 0.55;
+  z-index: 0;
+}
+.role-card.compact > * { position: relative; z-index: 1; }
+.role-card.compact:hover {
+  box-shadow: var(--mat-edge-gold-hover);
+}
 .role-card.is-picked {
   background: var(--color-surface-1);
   border-bottom-color: var(--color-gold-dim);
 }
+.role-card.compact.is-picked { box-shadow: var(--mat-edge-gold-hover); }
 .role-card.is-wolf.is-picked { border-bottom-color: var(--color-blood-hover); }
+.role-card.compact.is-wolf.is-picked { box-shadow: var(--mat-edge-blood-hover); }
 
 .rc-head {
   display: flex;
@@ -864,12 +884,27 @@ function campLabel(kind) {
   align-items: center;
   gap: var(--space-2);
   transition: all var(--duration-fast) var(--ease-out);
+  position: relative;
+  overflow: hidden;
 }
-.seat-btn:hover { background: var(--color-surface-1); }
+/* 座位卡·蚀刻斜纹 + hover 金边光,呼应"卷宗记名"的手感 */
+.seat-btn::before {
+  content: '';
+  position: absolute; inset: 0;
+  pointer-events: none;
+  background-image: var(--mat-etched);
+  z-index: 0;
+}
+.seat-btn > * { position: relative; z-index: 1; }
+.seat-btn:hover {
+  background: var(--color-surface-1);
+  box-shadow: var(--mat-edge-gold-hover);
+}
 .seat-btn.is-human {
   background: var(--color-surface-1);
   border-bottom-color: var(--color-blood-hover);
   color: var(--color-text);
+  box-shadow: var(--mat-edge-blood-hover);
 }
 .seat-num {
   font-family: var(--font-serif-latin);
@@ -1020,7 +1055,27 @@ function campLabel(kind) {
   display: flex;
   flex-direction: column;
   gap: var(--space-6);
+  overflow: hidden;
 }
+/* 案卷·纸纹底层 + 顶部一线玻璃高光,让面片"翘"起来 */
+.case-panel::before {
+  content: '';
+  position: absolute; inset: 0;
+  pointer-events: none;
+  background-image: var(--mat-paper);
+  opacity: 0.45;
+  z-index: 0;
+}
+.case-panel::after {
+  content: '';
+  position: absolute;
+  top: 2px; left: 0; right: 0;
+  height: 32%;
+  pointer-events: none;
+  background-image: var(--mat-glass-top);
+  z-index: 0;
+}
+.case-panel > * { position: relative; z-index: 1; }
 
 .cp-head {
   display: flex;

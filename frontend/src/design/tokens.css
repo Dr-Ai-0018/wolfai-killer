@@ -138,4 +138,45 @@
   --z-nav:                  100;
   --z-modal:                500;
   --z-toast:                800;
+
+  /* ============ 材质 · Materials ============
+   * 复用的材质 asset。视图内按定位组合使用,不是"全上"。
+   * SVG data URI 使用 fractalNoise,在暗色底上极低对比呈现"纸感"。
+   */
+
+  /* 纸纹：细颗粒噪点,给灰卡吃掉"贴纸感",适合信息卡片、案卷底 */
+  --mat-paper: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.58  0 0 0 0 0.48  0 0 0 0 0.32  0 0 0 0.35 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
+
+  /* 蚀刻斜纹：极淡 45° 金线,像卷宗表面被反复摩挲的痕迹 */
+  --mat-etched: repeating-linear-gradient(
+    48deg,
+    transparent,
+    transparent 5px,
+    rgba(201, 162, 74, 0.028) 5px,
+    rgba(201, 162, 74, 0.028) 6px
+  );
+
+  /* 铜金金属流：极微妙的方向光,只在大面片顶部/斜角给"高光" */
+  --mat-metal: linear-gradient(
+    135deg,
+    var(--color-surface-2) 0%,
+    var(--color-surface-1) 42%,
+    var(--color-surface-2) 58%,
+    var(--color-surface-1) 100%
+  );
+
+  /* 边缘晕光·金 / 血：只用于 hover / 选中态,内 inset 光晕 + 底边条 */
+  --mat-edge-gold-hover:
+    inset 0 -1px 0 var(--color-gold),
+    inset 0 0 28px rgba(201, 162, 74, 0.08);
+  --mat-edge-blood-hover:
+    inset 0 -1px 0 var(--color-blood-hover),
+    inset 0 0 28px rgba(165, 50, 42, 0.10);
+
+  /* 底顶缘玻璃：案卷/舞台面板顶部一道半透明高光,让面片"翘"起来 */
+  --mat-glass-top: linear-gradient(
+    180deg,
+    rgba(232, 220, 203, 0.03) 0%,
+    transparent 8%
+  );
 }

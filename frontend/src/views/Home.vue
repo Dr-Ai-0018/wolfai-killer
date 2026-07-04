@@ -1076,8 +1076,8 @@ const donut = computed(() => {
   object-fit: cover;
   display: block;
   margin-bottom: var(--space-6);
-  -webkit-mask-image: radial-gradient(ellipse 88% 88% at center, black 62%, transparent 99%);
-  mask-image: radial-gradient(ellipse 88% 88% at center, black 62%, transparent 99%);
+  -webkit-mask-image: radial-gradient(ellipse 92% 92% at center, black 62%, transparent 99%);
+  mask-image: radial-gradient(ellipse 92% 92% at center, black 62%, transparent 99%);
   animation: portraitIn var(--duration-slow) var(--ease-out);
 }
 .rd-title-row {
@@ -1140,13 +1140,26 @@ const donut = computed(() => {
   align-items: center;
   gap: var(--space-2);
   transition: background var(--duration-fast) var(--ease-out),
-              border-color var(--duration-fast) var(--ease-out);
+              border-color var(--duration-fast) var(--ease-out),
+              box-shadow var(--duration-fast) var(--ease-out);
+  position: relative;
+  overflow: hidden;
 }
-.role-cell:hover { background: var(--color-surface-1); }
+/* 十四身份卡·纸感底 + hover 阵营边光 */
+.role-cell::before {
+  content: '';
+  position: absolute; inset: 0;
+  pointer-events: none;
+  background-image: var(--mat-paper);
+  opacity: 0.5;
+  z-index: 0;
+}
+.role-cell > * { position: relative; z-index: 1; }
+.role-cell:hover { background: var(--color-surface-1); box-shadow: var(--mat-edge-gold-hover); }
 .role-cell.is-active { background: var(--color-surface-1); }
-.role-cell.is-active.is-wolf { border-bottom-color: var(--color-blood-hover); }
-.role-cell.is-active.is-good { border-bottom-color: var(--color-text-2); }
-.role-cell.is-active.is-mid  { border-bottom-color: var(--color-gold); }
+.role-cell.is-active.is-wolf { border-bottom-color: var(--color-blood-hover); box-shadow: var(--mat-edge-blood-hover); }
+.role-cell.is-active.is-good { border-bottom-color: var(--color-text-2); box-shadow: var(--mat-edge-gold-hover); }
+.role-cell.is-active.is-mid  { border-bottom-color: var(--color-gold); box-shadow: var(--mat-edge-gold-hover); }
 .cell-num {
   font-family: var(--font-mono);
   font-size: 9px;
@@ -1254,12 +1267,23 @@ const donut = computed(() => {
   align-items: stretch;
 }
 
-/* 左:名录 */
+/* 左:名录 —— 纸感底 + hover 金光,让性情列表像被翻阅过的旧卷 */
 .temper-list {
   display: flex;
   flex-direction: column;
   background: var(--color-surface-3);
+  position: relative;
+  overflow: hidden;
 }
+.temper-list::before {
+  content: '';
+  position: absolute; inset: 0;
+  pointer-events: none;
+  background-image: var(--mat-paper);
+  opacity: 0.4;
+  z-index: 0;
+}
+.temper-list > * { position: relative; z-index: 1; }
 .temper-row {
   display: grid;
   grid-template-columns: 44px 1fr auto;
@@ -1267,10 +1291,11 @@ const donut = computed(() => {
   gap: var(--space-4);
   padding: var(--space-3) var(--space-6);
   text-align: left;
-  transition: background var(--duration-fast) var(--ease-out);
+  transition: background var(--duration-fast) var(--ease-out),
+              box-shadow var(--duration-fast) var(--ease-out);
 }
-.temper-row:hover { background: var(--color-surface-2); }
-.temper-row.is-active { background: var(--color-surface-1); }
+.temper-row:hover { background: var(--color-surface-2); box-shadow: var(--mat-edge-gold-hover); }
+.temper-row.is-active { background: var(--color-surface-1); box-shadow: var(--mat-edge-gold-hover); }
 .temper-row.is-active .tr-name::after {
   content: ' ✦';
   color: var(--color-gold);

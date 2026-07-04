@@ -1162,7 +1162,26 @@ onMounted(checkAdminStatus)
   display: flex;
   flex-direction: column;
   gap: var(--space-6);
+  overflow: hidden;
 }
+.case-panel::before {
+  content: '';
+  position: absolute; inset: 0;
+  pointer-events: none;
+  background-image: var(--mat-paper);
+  opacity: 0.45;
+  z-index: 0;
+}
+.case-panel::after {
+  content: '';
+  position: absolute;
+  top: 2px; left: 0; right: 0;
+  height: 32%;
+  pointer-events: none;
+  background-image: var(--mat-glass-top);
+  z-index: 0;
+}
+.case-panel > * { position: relative; z-index: 1; }
 
 .cp-verdict {
   display: flex;
