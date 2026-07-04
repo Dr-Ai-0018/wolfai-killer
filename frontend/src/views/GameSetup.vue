@@ -270,6 +270,7 @@ function campLabel(kind) {
               class="role-card featured"
               :class="[`is-${campOf(r)}`, { 'is-picked': getRoleCount(config.roleConfig, r.code) > 0 }]"
             >
+              <img class="rc-bg" :src="`/roles/${r.code}.webp`" alt="" aria-hidden="true" loading="lazy" />
               <div class="rc-head">
                 <span class="rc-glyph">{{ glyphOf(r) }}</span>
                 <div class="rc-title">
@@ -695,7 +696,30 @@ function campLabel(kind) {
               border-color var(--duration-normal) var(--ease-out);
 }
 .role-card:hover { background: var(--color-surface-1); }
-.role-card.featured { padding: var(--space-5) var(--space-5); min-height: 132px; }
+.role-card.featured {
+  padding: var(--space-5) var(--space-5);
+  min-height: 132px;
+  position: relative;
+  overflow: hidden;
+}
+/* 立绘暗浮层:右侧渐隐圆章,选中/悬停时浮现 */
+.role-card.featured > :not(.rc-bg) { position: relative; }
+.rc-bg {
+  position: absolute;
+  right: -16%;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 76%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  opacity: 0.14;
+  pointer-events: none;
+  -webkit-mask-image: radial-gradient(circle at center, black 42%, transparent 78%);
+  mask-image: radial-gradient(circle at center, black 42%, transparent 78%);
+  transition: opacity var(--duration-normal) var(--ease-out);
+}
+.role-card.featured:hover .rc-bg,
+.role-card.featured.is-picked .rc-bg { opacity: 0.28; }
 .role-card.compact  { padding: var(--space-3) var(--space-3); gap: var(--space-3); }
 .role-card.is-picked {
   background: var(--color-surface-1);

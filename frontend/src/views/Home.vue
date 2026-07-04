@@ -5,26 +5,26 @@ import { statsApi, configApi } from '@/api'
 /* ============ 角色数据(与后端 catalog 对齐的首页展示子集) ============ */
 
 const wolves = [
-  { num: '01', char: '狼', name: '狼人',   note: '夜间与同伴共谋一次袭击' },
-  { num: '02', char: '王', name: '狼王',   note: '出局时可开枪带走一人' },
-  { num: '03', char: '美', name: '狼美人', note: '首夜可魅惑一人 · 共赴黄泉' },
+  { num: '01', code: 'WOLF',      char: '狼', name: '狼人',   note: '夜间与同伴共谋一次袭击' },
+  { num: '02', code: 'WOLF_KING', char: '王', name: '狼王',   note: '出局时可开枪带走一人' },
+  { num: '03', code: 'BEAUTY',    char: '美', name: '狼美人', note: '首夜可魅惑一人 · 共赴黄泉' },
 ]
 
 const goods = [
-  { num: '04', char: '民', name: '村民',   note: '仅有一票之权 · 无夜技' },
-  { num: '05', char: '预', name: '预言家', note: '每夜查验一人之阵营' },
-  { num: '06', char: '巫', name: '女巫',   note: '解药、毒药 · 各限一次' },
-  { num: '07', char: '猎', name: '猎人',   note: '出局时可开枪带走一人' },
-  { num: '08', char: '守', name: '守卫',   note: '每夜守护一人免于袭击' },
-  { num: '09', char: '狐', name: '狐狸',   note: '试查狼群 · 一错即失能' },
-  { num: '10', char: '老', name: '长老',   note: '一命尚可 · 赦免于袭' },
-  { num: '11', char: '圣', name: '圣徒',   note: '若遭放逐 · 民阵一败' },
-  { num: '12', char: '痴', name: '白痴',   note: '免于放逐 · 但从此哑票' },
-  { num: '13', char: '替', name: '替罪羊', note: '平票之日 · 代其受刑' },
+  { num: '04', code: 'VILLAGER',    char: '民', name: '村民',   note: '仅有一票之权 · 无夜技' },
+  { num: '05', code: 'SEER',        char: '预', name: '预言家', note: '每夜查验一人之阵营' },
+  { num: '06', code: 'WITCH',       char: '巫', name: '女巫',   note: '解药、毒药 · 各限一次' },
+  { num: '07', code: 'HUNTER',      char: '猎', name: '猎人',   note: '出局时可开枪带走一人' },
+  { num: '08', code: 'GUARD',       char: '守', name: '守卫',   note: '每夜守护一人免于袭击' },
+  { num: '09', code: 'FOX',         char: '狐', name: '狐狸',   note: '试查狼群 · 一错即失能' },
+  { num: '10', code: 'ELDER',       char: '老', name: '长老',   note: '一命尚可 · 赦免于袭' },
+  { num: '11', code: 'SUPER_SAINT', char: '圣', name: '圣徒',   note: '若遭放逐 · 民阵一败' },
+  { num: '12', code: 'IDIOT',       char: '痴', name: '白痴',   note: '免于放逐 · 但从此哑票' },
+  { num: '13', code: 'SCAPEGOAT',   char: '替', name: '替罪羊', note: '平票之日 · 代其受刑' },
 ]
 
 const neutrals = [
-  { num: '14', char: '丘', name: '丘比特', note: '首夜连情 · 共生共死' },
+  { num: '14', code: 'CUPID', char: '丘', name: '丘比特', note: '首夜连情 · 共生共死' },
 ]
 
 const allRoles = [...wolves, ...goods, ...neutrals]
@@ -380,8 +380,16 @@ const donut = computed(() => {
             <span class="rd-num">№ {{ activeRole.num }}</span>
             <span class="rd-camp">{{ campText[campOf(activeRole)] }}</span>
           </div>
-          <div class="rd-glyph">{{ activeRole.char }}</div>
-          <div class="rd-name">{{ activeRole.name }}</div>
+          <img
+            :key="activeRole.code"
+            class="rd-portrait"
+            :src="`/roles/${activeRole.code}.webp`"
+            :alt="activeRole.name"
+          />
+          <div class="rd-title-row">
+            <span class="rd-name">{{ activeRole.name }}</span>
+            <span class="rd-char" aria-hidden="true">{{ activeRole.char }}</span>
+          </div>
           <div class="rd-rule"></div>
           <div class="rd-note-label">夜 之 权 柄</div>
           <p class="rd-note">{{ activeRole.note }}</p>
@@ -1057,24 +1065,44 @@ const donut = computed(() => {
 .role-detail.is-wolf .rd-camp { color: var(--color-faction-wolf); }
 .role-detail.is-good .rd-camp { color: var(--color-text-2); }
 .role-detail.is-mid  .rd-camp { color: var(--color-faction-mid); }
-.rd-glyph {
-  font-family: var(--font-serif-cjk);
-  font-weight: 500;
-  font-size: 128px;
-  line-height: 1;
+/* 黑石浮雕立绘:边缘渐隐融入面板,换角色淡入 */
+@keyframes portraitIn {
+  from { opacity: 0; transform: scale(1.015); }
+  to   { opacity: 1; transform: none; }
+}
+.rd-portrait {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  display: block;
+  margin-bottom: var(--space-6);
+  -webkit-mask-image: radial-gradient(ellipse 88% 88% at center, black 62%, transparent 99%);
+  mask-image: radial-gradient(ellipse 88% 88% at center, black 62%, transparent 99%);
+  animation: portraitIn var(--duration-slow) var(--ease-out);
+}
+.rd-title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
   margin-bottom: var(--space-6);
 }
-.role-detail.is-wolf .rd-glyph { color: var(--color-faction-wolf); text-shadow: 0 0 48px rgba(165,50,42,0.4); }
-.role-detail.is-good .rd-glyph { color: var(--color-faction-good); text-shadow: 0 0 48px rgba(232,220,203,0.12); }
-.role-detail.is-mid  .rd-glyph { color: var(--color-faction-mid);  text-shadow: 0 0 48px rgba(201,162,74,0.35); }
 .rd-name {
   font-family: var(--font-serif-cjk);
   font-weight: 500;
   font-size: var(--text-3xl);
   color: var(--color-text);
   letter-spacing: var(--tracking-wider);
-  margin-bottom: var(--space-6);
 }
+.rd-char {
+  font-family: var(--font-serif-cjk);
+  font-weight: 500;
+  font-size: var(--text-2xl);
+  line-height: 1;
+  opacity: 0.9;
+}
+.role-detail.is-wolf .rd-char { color: var(--color-faction-wolf); text-shadow: 0 0 24px rgba(165,50,42,0.4); }
+.role-detail.is-good .rd-char { color: var(--color-text-muted); }
+.role-detail.is-mid  .rd-char { color: var(--color-faction-mid);  text-shadow: 0 0 24px rgba(201,162,74,0.35); }
 .rd-rule {
   width: 56px;
   height: 1px;
