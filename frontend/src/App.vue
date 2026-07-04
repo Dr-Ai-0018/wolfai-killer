@@ -13,6 +13,14 @@ const navItems = [
 
 const currentRoute = computed(() => route.name)
 
+/* 真实本地时区(此前写死 +08:00,在非中国时区机器上是假话) */
+const utcLabel = (() => {
+  const m = -new Date().getTimezoneOffset()
+  const sign = m >= 0 ? '+' : '−'
+  const abs = Math.abs(m)
+  return `UTC ${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`
+})()
+
 /* ---- 滑轨指示:金线 + 菱花标滑到当前项下方 ---- */
 const navWrap = ref(null)
 const glider = ref({ x: 0, w: 0, o: 0 })
@@ -63,7 +71,7 @@ watch(() => [route.name, route.fullPath], () => nextTick(updateGlider))
         ><span class="ng-gem">✦</span></span>
       </div>
 
-      <div class="nav-meta" aria-hidden="true">UTC +08:00</div>
+      <div class="nav-meta" aria-hidden="true">{{ utcLabel }}</div>
     </nav>
 
     <main class="app-main">
