@@ -1,0 +1,214 @@
+/* ==========================================================================
+ * global.css · 全站基础样式(滚动条 / 表单原生外观 / 选中 / focus / cursor)
+ * -------
+ * 单点权威,主题色继续走 tokens.css。所有暗黑铜金视觉调性从这里托底。
+ * ========================================================================== */
+
+/* ---------------------------------------------------------
+ * 1) Scrollbar · 全局暗黑金色
+ * ------------------------------------------------------- */
+
+/* Firefox */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(201, 162, 74, 0.28) transparent;
+}
+
+/* WebKit */
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background:
+    linear-gradient(180deg,
+      rgba(201, 162, 74, 0.35) 0%,
+      rgba(201, 162, 74, 0.18) 100%);
+  border-radius: 100px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  transition: background var(--duration-normal) var(--ease-out);
+}
+*::-webkit-scrollbar-thumb:hover {
+  background:
+    linear-gradient(180deg,
+      rgba(201, 162, 74, 0.55) 0%,
+      rgba(201, 162, 74, 0.32) 100%);
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-thumb:active {
+  background: rgba(201, 162, 74, 0.6);
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-corner { background: transparent; }
+
+/* 窄条版本(rail 里那种紧凑区域可以用 .thin-scroll 覆盖) */
+.thin-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+/* ---------------------------------------------------------
+ * 2) 表单原生外观清洗
+ * ------------------------------------------------------- */
+
+/* number input · 去掉 Chrome/Firefox 的 spinner arrows(用户反馈丑) */
+input[type='number'] {
+  -moz-appearance: textfield;
+}
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* search input · 去清空叉 */
+input[type='search']::-webkit-search-cancel-button,
+input[type='search']::-webkit-search-decoration {
+  -webkit-appearance: none;
+}
+
+/* autofill 蓝色背景清除(Chrome 密码管理器塞的) */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active {
+  -webkit-text-fill-color: var(--color-text) !important;
+  -webkit-box-shadow: 0 0 0 1000px var(--color-bg-deep) inset !important;
+  transition: background-color 5000s ease-in-out 0s;
+  caret-color: var(--color-gold);
+}
+
+/* placeholder 统一 */
+::placeholder {
+  color: var(--color-text-dim);
+  opacity: 1;
+}
+
+/* ---------------------------------------------------------
+ * 3) 文本选中 · 铜金调
+ * ------------------------------------------------------- */
+
+::selection {
+  background: rgba(201, 162, 74, 0.32);
+  color: var(--color-text);
+  text-shadow: none;
+}
+::-moz-selection {
+  background: rgba(201, 162, 74, 0.32);
+  color: var(--color-text);
+  text-shadow: none;
+}
+
+/* ---------------------------------------------------------
+ * 4) Focus outline · 键盘可达性
+ * -------
+ * 只对键盘 focus 显现(:focus-visible),鼠标点击不出。
+ * ------------------------------------------------------- */
+
+:focus { outline: none; }
+:focus-visible {
+  outline: 2px solid rgba(201, 162, 74, 0.65);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid rgba(201, 162, 74, 0.45);
+  outline-offset: 0;
+}
+
+/* ---------------------------------------------------------
+ * 5) Cursor 语义
+ * ------------------------------------------------------- */
+
+button:not(:disabled),
+a[href],
+[role='button']:not([aria-disabled='true']),
+input[type='button']:not(:disabled),
+input[type='submit']:not(:disabled),
+input[type='checkbox']:not(:disabled),
+input[type='radio']:not(:disabled),
+label:has(input[type='checkbox']),
+label:has(input[type='radio']),
+select:not(:disabled),
+summary {
+  cursor: pointer;
+}
+
+button:disabled,
+input:disabled,
+select:disabled,
+textarea:disabled,
+[aria-disabled='true'] {
+  cursor: not-allowed;
+}
+
+.is-loading,
+[data-loading='true'] {
+  cursor: progress;
+}
+
+/* ---------------------------------------------------------
+ * 6) 键盘按键提示(kbd)
+ * ------------------------------------------------------- */
+
+kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-sm);
+  color: var(--color-text-muted);
+  padding: 2px 6px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0.08));
+  box-shadow:
+    inset 0 -1px 0 rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+  border-radius: 4px;
+}
+
+/* ---------------------------------------------------------
+ * 7) 通用微动效 utilities
+ * ------------------------------------------------------- */
+
+@keyframes appFadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes appFadeInUp {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes appSlideInRight {
+  from { opacity: 0; transform: translateX(24px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+@keyframes appSlideOutRight {
+  from { opacity: 1; transform: translateX(0); }
+  to   { opacity: 0; transform: translateX(24px); }
+}
+@keyframes appScaleIn {
+  from { opacity: 0; transform: scale(0.96) translateY(-4px); }
+  to   { opacity: 1; transform: scale(1) translateY(0); }
+}
+@keyframes appScaleOut {
+  from { opacity: 1; transform: scale(1) translateY(0); }
+  to   { opacity: 0; transform: scale(0.96) translateY(-4px); }
+}
+
+/* ---------------------------------------------------------
+ * 8) prefers-reduced-motion 尊重
+ * ------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,6 +1,8 @@
 <script setup>
 import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
+import AppToastStack from '@/components/AppToastStack.vue'
+import AppConfirm from '@/components/AppConfirm.vue'
 
 const route = useRoute()
 
@@ -79,6 +81,10 @@ watch(() => [route.name, route.fullPath], () => nextTick(updateGlider))
     <main class="app-main">
       <router-view />
     </main>
+
+    <!-- 全局 UI 系统 · 挂 body 的 Teleport 组件 -->
+    <AppToastStack />
+    <AppConfirm />
 
     <footer v-if="!isConsole" class="app-footer">
       <span class="footer-rule"></span>

@@ -2,9 +2,11 @@
 import { ref, reactive, computed, onMounted, inject } from 'vue'
 import { adminApi } from '@/api'
 import { getErrorMessage, isUnauthorizedError } from '@/adminRequests'
+import { useConfirm } from '@/composables/useConfirm'
 
 const bus = inject('adminBus', null)
 const toast = (msg, type = 'info') => bus?.showToast?.(msg, type)
+const confirm = useConfirm()
 
 /* ============ 载入 ============ */
 const loading = ref(true)
@@ -175,7 +177,14 @@ async function deleteFb(fb) {
     toast('先停用再删除', 'info')
     return
   }
-  if (!window.confirm(`确认删除备渠道「${fb.label}」?此操作不可撤销。`)) return
+  const ok = await confirm({
+    title: '删除备渠道?',
+    body: `「${fb.label}」将从册中拆除。此操作不可撤销。`,
+    confirmText: '删除',
+    cancelText: '取消',
+    variant: 'danger',
+  })
+  if (!ok) return
   try {
     const res = await adminApi.gateway.deleteFallback(fb.id)
     gateway.value = res.data

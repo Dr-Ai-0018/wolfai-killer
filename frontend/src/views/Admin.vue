@@ -1,10 +1,10 @@
 <script setup>
-import { ref, reactive, computed, provide, onMounted } from 'vue'
+import { ref, computed, provide, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { adminApi } from '@/api'
+import { useToast } from '@/composables/useToast'
 import {
   formatTokenExpiry,
-  showTimedToast,
 } from '@/adminPanel'
 import {
   fetchAdminConfig,
@@ -37,7 +37,9 @@ const currentConfig = ref({
 })
 
 const health = ref(null)   // { api_reachable, db_writable, disk_free_mb, uptime_seconds, last_error, checked_at }
-const toast = reactive({ show: false, message: '', type: 'info' })
+
+/* Toast · 走全局 useToast 撑到 AppToastStack 渲染 */
+const _toast = useToast()
 
 /* 顶栏时区 */
 const utcLabel = (() => {
@@ -48,7 +50,10 @@ const utcLabel = (() => {
 })()
 
 /* ============ 工具 ============ */
-const showToast = (message, type = 'info') => showTimedToast(toast, message, type)
+const showToast = (message, type = 'info') => {
+  const fn = _toast[type] || _toast.info
+  fn(message)
+}
 
 const handleUnauthorized = () => {
   handleLogout(true)
@@ -388,13 +393,6 @@ onMounted(checkAdminStatus)
         </main>
       </div>
     </div>
-
-    <!-- ============ Toast ============ -->
-    <transition name="toast">
-      <div v-if="toast.show" class="toast" :class="`is-${toast.type}`">
-        <span class="toast-mark">✦</span>{{ toast.message }}
-      </div>
-    </transition>
 
   </div>
 </template>
@@ -945,37 +943,6 @@ onMounted(checkAdminStatus)
   flex-direction: column;
   gap: var(--space-6);
 }
-
-/* ============ Toast ============ */
-.toast {
-  position: fixed;
-  bottom: var(--space-8);
-  right: var(--space-8);
-  padding: var(--space-4) var(--space-6);
-  background: var(--color-surface-2);
-  border-bottom: 2px solid var(--color-gold);
-  z-index: var(--z-toast);
-  font-family: var(--font-serif-cjk);
-  font-size: var(--text-sm);
-  color: var(--color-text);
-  letter-spacing: var(--tracking-wider);
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  max-width: 380px;
-}
-.toast-mark { font-size: var(--text-sm); color: var(--color-gold); }
-.toast.is-success { border-bottom-color: var(--color-gold); }
-.toast.is-success .toast-mark { color: var(--color-gold); }
-.toast.is-error   { border-bottom-color: var(--color-blood-hover); }
-.toast.is-error   .toast-mark { color: var(--color-blood-hover); }
-.toast.is-info    { border-bottom-color: var(--color-text-muted); }
-.toast.is-info    .toast-mark { color: var(--color-text-muted); }
-
-.toast-enter-active,
-.toast-leave-active { transition: all var(--duration-normal) var(--ease-out); }
-.toast-enter-from,
-.toast-leave-to { opacity: 0; transform: translateY(12px); }
 
 /* ============ 响应式 ============ */
 @media (max-width: 1240px) {

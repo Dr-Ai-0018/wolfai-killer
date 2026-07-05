@@ -4,6 +4,7 @@ import App from './App.vue'
 import router from './router'
 import './design/tokens.css'
 import './design/reset.css'
+import './design/global.css'
 import './design/admin-arcs.css'
 
 const app = createApp(App)
