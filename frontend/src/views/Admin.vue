@@ -16,10 +16,12 @@ import {
 
 const route = useRoute()
 
-/* ============ 会话状态 ============ */
-const isAuthenticated = ref(false)
+/* ============ 会话状态 ============
+ * 初始按 localStorage token 有效性乐观判定,避免刷新时闪一下登录门。
+ * 后台仍会异步 verify · 失败会切回登录门。 */
+const isAuthenticated = ref(adminApi.isTokenValid())
 const adminConfigured = ref(true)
-const tokenExpiry = ref(null)
+const tokenExpiry = ref(isAuthenticated.value ? localStorage.getItem('werewolf_admin_token_expiry') : null)
 
 const loginPassword = ref('')
 const loginLoading = ref(false)
@@ -102,9 +104,15 @@ async function checkAdminStatus() {
       isAuthenticated.value = true
       tokenExpiry.value = session.tokenExpiry
       await Promise.all([loadConfig(), loadHealth()])
+    } else {
+      /* 本地 token 已过期(isTokenValid 已 false)· 回登录门 */
+      isAuthenticated.value = false
     }
   } catch {
+    /* verify 失败(如 token 被服务端撤销)· 清并切回登录门 */
     adminApi.clearToken()
+    isAuthenticated.value = false
+    tokenExpiry.value = null
   }
 }
 
