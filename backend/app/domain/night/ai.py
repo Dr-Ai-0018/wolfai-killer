@@ -7,6 +7,8 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Iterable, List, Optional
 
+from app.services.prompt_repo import render
+
 
 def describe_personality(player: Any) -> str:
     """安全描述玩家人格；测试或缺失人格时退回中性描述。"""
@@ -34,6 +36,11 @@ def build_night_llm_messages(system_prompt: str, user_prompt: str) -> List[Dict[
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
     ]
+
+
+def build_template_messages(template_id: str, variables: Dict[str, Any]) -> List[Dict[str, Any]]:
+    system_prompt, user_prompt, _ = render(template_id, variables)
+    return build_night_llm_messages(system_prompt, user_prompt)
 
 
 def parse_night_target_response(response: Optional[str], candidates: List[int]) -> Optional[int]:
@@ -94,14 +101,15 @@ def build_guard_messages(guard: Any, night_count: int, alive_seats: List[int], c
         ],
         logs,
     )
-    system_prompt = f"""你是狼人杀游戏中的守卫，座位号{guard.seat}。
-你的性格是：{guard.personality.name} - {guard.personality.description}
-
-现在是夜晚，你需要选择一个玩家守护。被守护的玩家今晚不会被狼人杀死。
-分析场上局势，选择你认为最可能被狼人袭击的重要玩家守护。
-
-请直接回复一个数字，表示你要守护的座位号。只回复数字。"""
-    return build_night_llm_messages(system_prompt, user_prompt)
+    return build_template_messages(
+        "night.guard.protect",
+        {
+            "seat": guard.seat,
+            "personality_name": guard.personality.name,
+            "personality_description": guard.personality.description,
+            "context": user_prompt,
+        },
+    )
 
 
 def build_wolf_messages(leader: Any, wolves: List[Any], night_count: int, candidates: List[int], logs: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -117,14 +125,15 @@ def build_wolf_messages(leader: Any, wolves: List[Any], night_count: int, candid
         ],
         logs,
     )
-    system_prompt = f"""你是狼人杀游戏中的狼人，座位号{leader.seat}。
-你的性格是：{leader.personality.name} - {leader.personality.description}
-
-现在是夜晚，狼人需要选择一个好人击杀。
-分析场上局势，优先击杀对狼人威胁最大的玩家（如预言家、女巫等神职）。
-
-请直接回复一个数字，表示你们要击杀的座位号。只回复数字。"""
-    return build_night_llm_messages(system_prompt, user_prompt)
+    return build_template_messages(
+        "night.wolf.discuss",
+        {
+            "seat": leader.seat,
+            "personality_name": leader.personality.name,
+            "personality_description": leader.personality.description,
+            "context": user_prompt,
+        },
+    )
 
 
 def build_seer_messages(seer: Any, night_count: int, candidates: List[int], logs: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -139,14 +148,15 @@ def build_seer_messages(seer: Any, night_count: int, candidates: List[int], logs
         ],
         logs,
     )
-    system_prompt = f"""你是狼人杀游戏中的预言家，座位号{seer.seat}。
-你的性格是：{seer.personality.name} - {seer.personality.description}
-
-现在是夜晚，你需要选择一个玩家查验其身份（狼人或好人）。
-分析场上局势，选择你最怀疑或最需要确认身份的玩家。
-
-请直接回复一个数字，表示你要查验的座位号。只回复数字。"""
-    return build_night_llm_messages(system_prompt, user_prompt)
+    return build_template_messages(
+        "night.seer.inspect",
+        {
+            "seat": seer.seat,
+            "personality_name": seer.personality.name,
+            "personality_description": seer.personality.description,
+            "context": user_prompt,
+        },
+    )
 
 
 def build_witch_heal_messages(witch: Any, night_count: int, victim: int, sole_seer_claim: List[int], logs: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -163,25 +173,16 @@ def build_witch_heal_messages(witch: Any, night_count: int, victim: int, sole_se
         ],
         logs,
     )
-    system_prompt = f"""你是狼人杀游戏中的女巫，座位号{witch.seat}。
-你的性格是：{witch.personality.name} - {witch.personality.description}
-
-今晚{victim}号被狼人袭击。你需要决定是否使用解药救人。
-解药只有一瓶，用完就没有了。
-
-考虑因素：
-- 被刀的人是否是重要角色（如预言家）
-- 是否是第一晚
-- 场上局势如何
-- 如果是5人单狼小局，不要机械地“第一晚必救”。
-- 在5人单狼小局里，更适合救的情况是：
-  1. 刀口落在你自己
-  2. 刀口落在场上唯一可信的预言家
-  3. 刀口落在你强认的关键好人，且不救会让狼直接滚起节奏
-- 如果只是普通民牌且信息还没明朗，保留解药往往比首夜直接交掉更稳。
-
-请回复"是"或"否"，表示是否使用解药。只回复一个字。"""
-    return build_night_llm_messages(system_prompt, user_prompt)
+    return build_template_messages(
+        "night.witch.heal",
+        {
+            "seat": witch.seat,
+            "personality_name": witch.personality.name,
+            "personality_description": witch.personality.description,
+            "victim": victim,
+            "context": user_prompt,
+        },
+    )
 
 
 def build_beauty_messages(
@@ -204,21 +205,10 @@ def build_beauty_messages(
         ],
         logs,
     )
-    system_prompt = f"""你是狼人杀里的狼美人，座位号{beauty.seat}。
-你的性格：{describe_personality(beauty)}
-
-机制：
-- 每晚可魅惑一名玩家（不能与上一夜相同）。
-- 若你白天被【投票出局】或【被猎人开枪带走】，被魅惑的玩家会随你陪葬，且对方无技能、无遗言。
-- 被毒/被殉情链/作为最后一只狼出局时不触发陪葬。
-
-策略：
-- 优先魅惑威胁最大的好人神职（明牌或自跳的预言家/女巫/守卫/猎人），陪葬价值最高。
-- 在小局/狼队劣势时倾向魅惑被怀疑的好人神职。
-- 避免魅惑队友（你能识别狼队），队友被你陪葬属于自损。
-
-请直接回复一个整数，表示你今晚要魅惑的座位号。只回复数字。"""
-    return build_night_llm_messages(system_prompt, user_prompt)
+    return build_template_messages(
+        "night.beauty.charm",
+        {"seat": beauty.seat, "personality_description": describe_personality(beauty), "context": user_prompt},
+    )
 
 
 def build_wolf_king_shoot_messages(
@@ -236,19 +226,10 @@ def build_wolf_king_shoot_messages(
         ],
         logs,
     )
-    system_prompt = f"""你是狼人杀里的狼王，座位号{wolf_king.seat}。
-你的性格：{describe_personality(wolf_king)}
-
-机制：你已死亡，可以开枪带走一名存活玩家（不能带走自己）。
-
-策略：
-- 优先带走明牌预言家、女巫、守卫、猎人等关键好人。
-- 其次带走压力位最大的好人或与你对刚的玩家。
-- 绝不能带走存活的狼队队友。
-- 即使没有把握，也应至少给一个高威胁好人，而不是放弃。
-
-请直接回复一个整数，表示你要带走的座位号。只回复数字。"""
-    return build_night_llm_messages(system_prompt, user_prompt)
+    return build_template_messages(
+        "night.wolf_king.shoot",
+        {"seat": wolf_king.seat, "personality_description": describe_personality(wolf_king), "context": user_prompt},
+    )
 
 
 def build_hunter_shoot_messages(
@@ -265,18 +246,10 @@ def build_hunter_shoot_messages(
         ],
         logs,
     )
-    system_prompt = f"""你是狼人杀里的猎人，座位号{hunter.seat}。
-你的性格：{describe_personality(hunter)}
-
-机制：你已死亡，可以开枪带走一名存活玩家。被女巫毒死时不能开枪（这里已确认你能开枪）。
-
-策略：
-- 优先带走你最怀疑的狼人：发言空、立场飘、刀过你/队友的玩家。
-- 如果场上有自跳预言家被悍跳，结合查验和发言判断真假再开。
-- 不要乱开伤好人；但若实在没把握，也至少给一个最可疑的目标，而不是放弃。
-
-请直接回复一个整数，表示你要带走的座位号。只回复数字。"""
-    return build_night_llm_messages(system_prompt, user_prompt)
+    return build_template_messages(
+        "night.hunter.shoot",
+        {"seat": hunter.seat, "personality_description": describe_personality(hunter), "context": user_prompt},
+    )
 
 
 def build_fox_target_messages(
@@ -297,21 +270,10 @@ def build_fox_target_messages(
         ],
         logs,
     )
-    system_prompt = f"""你是狼人杀里的狐狸，座位号{fox.seat}。
-你的性格：{describe_personality(fox)}
-
-机制：
-- 每晚选择一名玩家，嗅探该玩家及其左右邻座三人中是否存在狼人。
-- 若某次结果为"没有狼人"，你将永久失去后续嗅探能力。
-- 因此选择目标时要尽量挑你认为大概率有狼的三连，避免空嗅。
-
-策略：
-- 优先嗅探发言可疑或票型可疑的玩家三连。
-- 避开你已经嗅过且为"没有狼人"的三连及其邻居（信息冗余）。
-- 不要嗅自己。
-
-请直接回复一个整数，表示你要嗅探的中心座位号。只回复数字。"""
-    return build_night_llm_messages(system_prompt, user_prompt)
+    return build_template_messages(
+        "night.fox.inspect",
+        {"seat": fox.seat, "personality_description": describe_personality(fox), "context": user_prompt},
+    )
 
 
 def build_white_wolf_explode_messages(
@@ -331,23 +293,10 @@ def build_white_wolf_explode_messages(
         ],
         logs,
     )
-    system_prompt = f"""你是狼人杀里的白狼王，座位号{white_wolf.seat}。
-你的性格：{describe_personality(white_wolf)}
-
-机制：
-- 你只能在白天发言阶段自爆，自爆必须带走一名玩家，自爆后立刻进入黑夜，跳过当日剩余发言和投票。
-- 其他出局方式（被票/被毒/被刀）均不触发任何技能，因此白狼王的核心价值就是关键时刻自爆换血。
-
-策略：
-- 自爆是高代价行为：要么换掉关键神职（明牌/自跳预言家、女巫、守卫、猎人），要么打断好人即将形成的高质量投票，要么救场（自己马上要被票出且狼队劣势）。
-- 狼队仍有人数优势、且场上没有强威胁好人时，不要自爆，留到关键时刻。
-- 如果你不打算自爆，请回复"不自爆"。
-- 如果要自爆，请回复要带走的玩家座位号数字。
-
-请按如下格式回复：
-- 不自爆：回复"不自爆"。
-- 自爆：直接回复要带走的座位号整数。"""
-    return build_night_llm_messages(system_prompt, user_prompt)
+    return build_template_messages(
+        "night.white_wolf.explode",
+        {"seat": white_wolf.seat, "personality_description": describe_personality(white_wolf), "context": user_prompt},
+    )
 
 
 def parse_white_wolf_explode_response(response: Optional[str], candidates: List[int]) -> Optional[int]:
@@ -370,17 +319,12 @@ def build_witch_poison_messages(witch: Any, night_count: int, candidates: List[i
         ],
         logs,
     )
-    system_prompt = f"""你是狼人杀游戏中的女巫，座位号{witch.seat}。
-你的性格是：{witch.personality.name} - {witch.personality.description}
-
-你可以选择使用毒药毒死一个玩家，或者不使用。
-毒药只有一瓶，用完就没有了。
-
-考虑因素：
-- 是否有明确的狼人目标
-- 毒错好人的风险
-- 通常建议在有把握时再用毒
-
-如果要使用毒药，请回复要毒的座位号数字。
-如果不使用毒药，请回复"不用"或"跳过"。"""
-    return build_night_llm_messages(system_prompt, user_prompt)
+    return build_template_messages(
+        "night.witch.poison",
+        {
+            "seat": witch.seat,
+            "personality_name": witch.personality.name,
+            "personality_description": witch.personality.description,
+            "context": user_prompt,
+        },
+    )

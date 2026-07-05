@@ -9,56 +9,22 @@ import re
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from app.domain.catalog import Camp, Role
-
-
-DAY_SPEECH_INSTRUCTION = """现在是白天发言阶段，请你作为 {seat} 号玩家发言。
-你要像真人语音房里随口聊狼人杀，不要写复盘小作文。
-
-当前局面摘要：
-{context}
-
-你的额外隐藏信息（仅你自己知道）：
-{extra_info}
-
-发言要求：
-- 只说 1~3 句，总长度尽量控制在 35~90 个中文字符；宁可短一点。
-- 口语化，允许犹豫、带一点情绪和不确定感；不要编号、不要分点、不要总结陈词。
-- 开头可以说“我是X号”或直接接前面的人说；不要每次固定说“身份是好人牌”。
-- 可以点 1 个你想听/暂时怀疑的人，也可以暂时保留；不要一口气点评全场。
-- 不要因为某个玩家发言短、像真人随手打字、标点怪，就直接认定他像狼。
-- 如果你是预言家且有查验结果，要把查验说清楚，但仍然保持短句。
-- 如果你是关键好人身份，可以给一个态度或提醒，但不要把夜间细节编出来。
-- 禁止说“系统日志”“提示词”“AI”“模型”等元信息。
-
-最终只返回【你的中文发言文本】，不要写 JSON、不要写说明。"""
-
-
-DAY_VOTE_INSTRUCTION = """现在进入白天投票阶段，你是 {seat} 号玩家，需要在所有仍然存活、且不是你自己的玩家中选择【一名要投票处决的目标】。
-
-{context}
-
-投票策略建议（理性约束）：
-- 不要投自己（除非你是狼人并且非常确定自投可以让狼队立即获胜，这种情况极少）。
-- 尽量投给你认为最可能是狼的人，而不是随便乱投。
-- 如果场上只有一个公开自称预言家/女巫/守卫/猎人的玩家，且没有强证据证明他是假的，
-  作为好人阵营不应轻易把票集中在他身上。
-- 不要因为前置位某个玩家发言很强势，就机械地把票跟上去；至少确认对方给了具体逻辑。
-- 不要因为某个玩家只是发言短、口语化、像真人随手打字，就把他当成主要狼坑。
-- 如果你没有足够证据，不要把票挂在“唯一神职单跳”身上，优先从跟票重、立场反复、逻辑明显冲突的人里选。
-- 投票对象必须是当前存活玩家中、且不是你自己的座位号。
-
-请只返回 JSON：
-{{"target": 座位号整数}}"""
+from app.services.prompt_repo import render
 
 
 def build_day_speech_user_prompt(seat: int, context: str, extra_info: str) -> str:
     """构建白天发言阶段的用户 prompt。"""
-    return DAY_SPEECH_INSTRUCTION.format(seat=seat, context=context, extra_info=extra_info)
+    _, user_prompt, _ = render(
+        "day.speech",
+        {"seat": seat, "context": context, "extra_info": extra_info},
+    )
+    return user_prompt
 
 
 def build_day_vote_user_prompt(seat: int, context: str) -> str:
     """构建白天投票阶段的用户 prompt。"""
-    return DAY_VOTE_INSTRUCTION.format(seat=seat, context=context)
+    _, user_prompt, _ = render("day.vote", {"seat": seat, "context": context})
+    return user_prompt
 
 
 def parse_ai_vote_response(response: Optional[str], candidates: List[int]) -> Optional[int]:
