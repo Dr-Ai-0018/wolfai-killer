@@ -96,6 +96,25 @@ class EngineLLMFailureLogTests(unittest.TestCase):
         self.assertEqual(meta["cached_tokens"], 10)
         self.assertEqual(meta["prompt_cache_key"], "wolf-deadbeef")
 
+    def test_call_llm_passes_template_override_params(self):
+        engine = _build_engine()
+        engine.llm_client.complete_with_retry = AsyncMock(return_value=LLMResult(text="ok"))
+
+        result = asyncio.run(engine.call_llm(
+            engine.players[1],
+            [
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": "user"},
+                {"role": "_meta", "llm_params": {"temperature": 0.5, "max_output_tokens": 64}},
+            ],
+            cache_namespace="override",
+        ))
+
+        self.assertEqual(result, "ok")
+        kwargs = engine.llm_client.complete_with_retry.await_args.kwargs
+        self.assertEqual(kwargs["temperature"], 0.5)
+        self.assertEqual(kwargs["max_output_tokens"], 64)
+
     def test_no_api_key_returns_none_without_log(self):
         engine = GameEngine("no-key", {"api": {"api_key": ""}})
         engine.players[1] = Player(

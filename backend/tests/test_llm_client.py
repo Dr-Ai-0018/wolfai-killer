@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 import unittest
@@ -88,6 +89,9 @@ class LLMClientSuccessTests(unittest.TestCase):
             instructions="sys1\n\nsys2",
             input_messages=[{"role": "user", "content": "u1"}],
             prompt_cache_key="ck",
+            temperature=0.5,
+            max_output_tokens=120,
+            response_format="json",
         ))
 
         self.assertEqual(len(captured), 1)
@@ -97,6 +101,10 @@ class LLMClientSuccessTests(unittest.TestCase):
         self.assertIn(b"sys1", body)
         self.assertIn(b"\"prompt_cache_key\": \"ck\"", body)
         self.assertIn(b"\"stream\": true", body)
+        parsed = json.loads(body)
+        self.assertEqual(parsed["temperature"], 0.5)
+        self.assertEqual(parsed["max_output_tokens"], 120)
+        self.assertEqual(parsed["text"], {"format": {"type": "json_object"}})
 
 
 class LLMClientRetryTests(unittest.TestCase):

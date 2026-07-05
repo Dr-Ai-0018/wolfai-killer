@@ -190,7 +190,10 @@ class LLMClient:
         instructions: str,
         input_messages: List[Dict[str, Any]],
         prompt_cache_key: str,
-        temperature: float = 0.8,
+        temperature: Optional[float] = None,
+        max_output_tokens: Optional[int] = None,
+        response_format: Optional[str] = None,
+        json_schema_name: Optional[str] = None,
         endpoint: Optional[Endpoint] = None,
     ) -> LLMResult:
         """单次调用；失败抛 LLMError 子类。"""
@@ -200,13 +203,23 @@ class LLMClient:
         payload: Dict[str, Any] = {
             "model": model,
             "input": input_messages,
-            "temperature": temperature,
+            "temperature": 0.8 if temperature is None else temperature,
             "stream": True,
             "store": False,
             "prompt_cache_key": prompt_cache_key,
         }
         if instructions:
             payload["instructions"] = instructions
+        if max_output_tokens is not None:
+            payload["max_output_tokens"] = int(max_output_tokens)
+        if response_format:
+            if response_format == "json":
+                payload["text"] = {"format": {"type": "json_object"}}
+            elif response_format == "json_schema":
+                schema_name = json_schema_name or "response_schema"
+                payload["text"] = {"format": {"type": "json_schema", "name": schema_name}}
+            elif response_format != "text":
+                raise ValueError("response_format must be one of: text, json, json_schema")
 
         timeout = self.timeout_for(model)
         try:
@@ -263,7 +276,10 @@ class LLMClient:
         instructions: str,
         input_messages: List[Dict[str, Any]],
         prompt_cache_key: str,
-        temperature: float = 0.8,
+        temperature: Optional[float] = None,
+        max_output_tokens: Optional[int] = None,
+        response_format: Optional[str] = None,
+        json_schema_name: Optional[str] = None,
     ) -> LLMResult:
         """带端点级退避重试；当前端点耗尽后降级到下一端点。"""
         last_exc: Optional[LLMError] = None
@@ -281,6 +297,9 @@ class LLMClient:
                         input_messages=input_messages,
                         prompt_cache_key=prompt_cache_key,
                         temperature=temperature,
+                        max_output_tokens=max_output_tokens,
+                        response_format=response_format,
+                        json_schema_name=json_schema_name,
                         endpoint=endpoint,
                     )
                 except LLMHttpError as e:

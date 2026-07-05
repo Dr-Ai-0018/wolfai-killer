@@ -27,6 +27,19 @@ def build_day_vote_user_prompt(seat: int, context: str) -> str:
     return user_prompt
 
 
+def build_day_speech_prompt_with_params(seat: int, context: str, extra_info: str) -> tuple[str, Dict[str, Any]]:
+    _, user_prompt, llm_params = render(
+        "day.speech",
+        {"seat": seat, "context": context, "extra_info": extra_info},
+    )
+    return user_prompt, llm_params
+
+
+def build_day_vote_prompt_with_params(seat: int, context: str) -> tuple[str, Dict[str, Any]]:
+    _, user_prompt, llm_params = render("day.vote", {"seat": seat, "context": context})
+    return user_prompt, llm_params
+
+
 def parse_ai_vote_response(response: Optional[str], candidates: List[int]) -> Optional[int]:
     """从模型返回中提取合法投票目标。"""
     if not response:
@@ -96,6 +109,13 @@ def build_llm_messages(system_prompt: str, user_prompt: str) -> List[Dict[str, A
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
     ]
+
+
+def build_llm_messages_with_params(system_prompt: str, user_prompt: str, llm_params: Dict[str, Any]) -> List[Dict[str, Any]]:
+    messages = build_llm_messages(system_prompt, user_prompt)
+    if llm_params:
+        messages.append({"role": "_meta", "llm_params": dict(llm_params)})
+    return messages
 
 
 def build_day_vote_scores(

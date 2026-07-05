@@ -9,9 +9,12 @@ from app.services.llm_client import LLMError, LLMResult, split_instructions
 from app.domain.ai_context import build_extra_role_info, build_vote_context
 from app.domain.catalog import Camp, Role
 from app.domain.day_ai import (
+    build_day_speech_prompt_with_params,
     build_day_speech_user_prompt,
+    build_day_vote_prompt_with_params,
     build_day_vote_user_prompt,
     build_llm_messages,
+    build_llm_messages_with_params,
     choose_speech_fallback,
     choose_vote_fallback,
     normalize_ai_speech,
@@ -43,12 +46,23 @@ class _LLMMixin:
         raw_key = f"{self.game_id}|seat:{player.seat}|model:{player.model_name}|ns:{cache_namespace}"
         return "wolf-" + hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:32]
 
+    def split_message_payload(self, messages: List[Dict]) -> tuple[List[Dict], Dict]:
+        llm_params: Dict = {}
+        filtered: List[Dict] = []
+        for message in messages:
+            if message.get("role") == "_meta":
+                llm_params.update(message.get("llm_params") or {})
+                continue
+            filtered.append(message)
+        return filtered, llm_params
+
     async def call_llm(self, player: Player, messages: List[Dict], cache_namespace: str = "generic") -> Optional[str]:
         """走 LLMClient 调真模型；失败时记 llm_failure 日志，返回 None 让上层自行决定降级。"""
         if not self.llm_client.is_configured:
             return None
 
-        instructions, input_messages = split_instructions(messages)
+        filtered_messages, llm_params = self.split_message_payload(messages)
+        instructions, input_messages = split_instructions(filtered_messages)
         prompt_cache_key = self.build_prompt_cache_key(player, cache_namespace)
 
         try:
@@ -57,6 +71,7 @@ class _LLMMixin:
                 instructions=instructions,
                 input_messages=input_messages,
                 prompt_cache_key=prompt_cache_key,
+                **llm_params,
             )
         except LLMError as e:
             error_type = type(e).__name__
@@ -241,8 +256,8 @@ class _AIGeneratorsMixin:
         sys_prompt = self.build_system_prompt(player)
         
         extra_info = build_extra_role_info(player)
-        user_prompt = build_day_speech_user_prompt(player.seat, context, extra_info)
-        messages = build_llm_messages(sys_prompt, user_prompt)
+        user_prompt, llm_params = build_day_speech_prompt_with_params(player.seat, context, extra_info)
+        messages = build_llm_messages_with_params(sys_prompt, user_prompt, llm_params)
         
         response = await self.call_llm(player, messages, cache_namespace="day-speech")
         speech = normalize_ai_speech(response)
@@ -265,8 +280,8 @@ class _AIGeneratorsMixin:
         )
         
         sys_prompt = self.build_system_prompt(player)
-        user_prompt = build_day_vote_user_prompt(player.seat, context)
-        messages = build_llm_messages(sys_prompt, user_prompt)
+        user_prompt, llm_params = build_day_vote_prompt_with_params(player.seat, context)
+        messages = build_llm_messages_with_params(sys_prompt, user_prompt, llm_params)
         
         response = await self.call_llm(player, messages, cache_namespace="day-vote")
         target = parse_ai_vote_response(response, candidates)

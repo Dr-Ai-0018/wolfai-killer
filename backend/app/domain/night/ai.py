@@ -30,17 +30,20 @@ def build_recent_public_night_context(prefix_lines: List[str], logs: Iterable[Di
     return "\n".join(context_lines)
 
 
-def build_night_llm_messages(system_prompt: str, user_prompt: str) -> List[Dict[str, Any]]:
+def build_night_llm_messages(system_prompt: str, user_prompt: str, llm_params: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     """统一构建夜间 AI 调用消息。"""
-    return [
+    messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
     ]
+    if llm_params:
+        messages.append({"role": "_meta", "llm_params": dict(llm_params)})
+    return messages
 
 
 def build_template_messages(template_id: str, variables: Dict[str, Any]) -> List[Dict[str, Any]]:
-    system_prompt, user_prompt, _ = render(template_id, variables)
-    return build_night_llm_messages(system_prompt, user_prompt)
+    system_prompt, user_prompt, llm_params = render(template_id, variables)
+    return build_night_llm_messages(system_prompt, user_prompt, llm_params)
 
 
 def parse_night_target_response(response: Optional[str], candidates: List[int]) -> Optional[int]:
