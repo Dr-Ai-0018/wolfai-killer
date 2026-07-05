@@ -26,7 +26,7 @@ const loginLoading = ref(false)
 const loginError = ref('')
 const showPassword = ref(false)
 
-/* ============ 摘要状态(rail 底部就位摘要) ============ */
+/* ============ 摘要 · 系统健康 ============ */
 const currentConfig = ref({
   api_url: '',
   api_key_masked: '',
@@ -36,6 +36,7 @@ const currentConfig = ref({
   model_timeout_map: {},
 })
 
+const health = ref(null)   // { api_reachable, db_writable, disk_free_mb, uptime_seconds, last_error, checked_at }
 const toast = reactive({ show: false, message: '', type: 'info' })
 
 /* 顶栏时区 */
@@ -54,19 +55,33 @@ const handleUnauthorized = () => {
   showToast('凭证已失效 · 请重新验印', 'error')
 }
 
-const modelCount = computed(() => currentConfig.value.model_ids?.length || 0)
-const timeoutMapCount = computed(() => Object.keys(currentConfig.value.model_timeout_map || {}).length)
 const expiryText = computed(() => formatTokenExpiry(tokenExpiry.value))
+const userMenuOpen = ref(false)
 
-/* ============ Rail · 七司 ============ */
-const railItems = [
-  { name: 'AdminGateway',   num: '01', cjk: '接 口 司',   latin: 'GATEWAY'   },
-  { name: 'AdminRoles',     num: '02', cjk: '角 色 司',   latin: 'ROLES'     },
-  { name: 'AdminTempers',   num: '03', cjk: '性 格 司',   latin: 'TEMPERS'   },
-  { name: 'AdminTactics',   num: '04', cjk: '策 略 司',   latin: 'TACTICS'   },
-  { name: 'AdminRules',     num: '05', cjk: '规 则 司',   latin: 'RULES'     },
-  { name: 'AdminArchives',  num: '06', cjk: '档 案 司',   latin: 'ARCHIVES'  },
-  { name: 'AdminTelemetry', num: '07', cjk: '观 测 司',   latin: 'TELEMETRY' },
+/* ============ Rail · 分组 + icon(内联 SVG line-style) ============ */
+const railGroups = [
+  {
+    label: '网关',
+    items: [
+      { name: 'AdminGateway', cjk: '接口', icon: 'gateway' },
+    ],
+  },
+  {
+    label: '内容',
+    items: [
+      { name: 'AdminRoles',   cjk: '角色', icon: 'roles' },
+      { name: 'AdminTempers', cjk: '性格', icon: 'tempers' },
+      { name: 'AdminTactics', cjk: '策略', icon: 'tactics' },
+      { name: 'AdminRules',   cjk: '规则', icon: 'rules' },
+    ],
+  },
+  {
+    label: '数据',
+    items: [
+      { name: 'AdminArchives',  cjk: '档案', icon: 'archives' },
+      { name: 'AdminTelemetry', cjk: '观测', icon: 'telemetry' },
+    ],
+  },
 ]
 
 /* ============ 会话入口 ============ */
@@ -74,16 +89,14 @@ async function checkAdminStatus() {
   try {
     const res = await adminApi.checkStatus()
     adminConfigured.value = res.data.configured
-  } catch {
-    /* 后端不通不影响登录门渲染,只是无法验印 */
-  }
+  } catch {}
 
   try {
     const session = await verifyAdminSession(adminApi)
     if (session.authenticated) {
       isAuthenticated.value = true
       tokenExpiry.value = session.tokenExpiry
-      await loadConfig()
+      await Promise.all([loadConfig(), loadHealth()])
     }
   } catch {
     adminApi.clearToken()
@@ -100,7 +113,7 @@ async function handleLogin() {
       isAuthenticated.value = true
       tokenExpiry.value = result.tokenExpiry
       loginPassword.value = ''
-      await loadConfig()
+      await Promise.all([loadConfig(), loadHealth()])
       showToast('验印成功 · 已入控制堂', 'success')
     }
   } catch (error) {
@@ -115,10 +128,10 @@ async function handleLogout(silent = false) {
   isAuthenticated.value = false
   tokenExpiry.value = null
   loginPassword.value = ''
+  userMenuOpen.value = false
   if (!silent) showToast('已退印离堂', 'info')
 }
 
-/* ============ 配置载入(仅供 rail 摘要) ============ */
 async function loadConfig() {
   try {
     const snapshot = await fetchAdminConfig(adminApi)
@@ -129,7 +142,17 @@ async function loadConfig() {
   }
 }
 
-/* ============ 掩码展示 ============ */
+async function loadHealth() {
+  try {
+    const res = await adminApi.telemetry.health()
+    health.value = res.data
+  } catch {
+    /* health 不通不影响主流程 · 只让底部指示灯灭 */
+    health.value = { api_reachable: false, db_writable: false, disk_free_mb: 0, uptime_seconds: 0, last_error: null }
+  }
+}
+
+/* ============ 掩码 ============ */
 function maskUrl(url) {
   if (!url) return '未 设 定'
   try {
@@ -138,12 +161,26 @@ function maskUrl(url) {
   } catch { return url }
 }
 
+function formatUptime(sec) {
+  if (!sec) return '—'
+  const d = Math.floor(sec / 86400)
+  const h = Math.floor((sec % 86400) / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  if (d) return `${d}d ${h}h`
+  if (h) return `${h}h ${m}m`
+  return `${m}m`
+}
+
+const healthOk = computed(() => !!(health.value?.api_reachable && health.value?.db_writable))
+
 /* ============ 向下 provide · 子画布可复用 ============ */
 provide('adminBus', {
   showToast,
   handleUnauthorized,
   refetchConfig: loadConfig,
+  refetchHealth: loadHealth,
   currentConfig,
+  health,
   isAuthenticated,
 })
 
@@ -153,7 +190,7 @@ onMounted(checkAdminStatus)
 <template>
   <div class="admin-scope">
 
-    <!-- ============ 未登录:验印堂 ============ -->
+    <!-- ============ 未登录:验印堂(保留仪式感) ============ -->
     <div v-if="!isAuthenticated" class="login-gate">
       <div class="lg-frame">
         <div class="lg-mark">
@@ -186,20 +223,14 @@ onMounted(checkAdminStatus)
               autocomplete="current-password"
               @keyup.enter="handleLogin"
             />
-            <button
-              type="button"
-              class="lg-toggle"
-              :aria-label="showPassword ? '隐藏密语' : '显示密语'"
-              @click="showPassword = !showPassword"
-            >{{ showPassword ? '隐' : '显' }}</button>
+            <button type="button" class="lg-toggle"
+                    :aria-label="showPassword ? '隐藏密语' : '显示密语'"
+                    @click="showPassword = !showPassword">{{ showPassword ? '隐' : '显' }}</button>
           </div>
 
-          <button
-            type="button"
-            class="lg-cta"
-            :disabled="!loginPassword || loginLoading"
-            @click="handleLogin"
-          >
+          <button type="button" class="lg-cta"
+                  :disabled="!loginPassword || loginLoading"
+                  @click="handleLogin">
             <span v-if="loginLoading">验 印 中 …</span>
             <span v-else>验 印 入 堂</span>
           </button>
@@ -211,67 +242,148 @@ onMounted(checkAdminStatus)
       </div>
     </div>
 
-    <!-- ============ 已登录:控制堂 ============ -->
+    <!-- ============ 已登录:控制堂(dashboard 布局) ============ -->
     <div v-else class="console">
 
-      <!-- ==== 48px 顶栏 ==== -->
-      <header class="console-bar">
-        <router-link to="/" class="cb-brand">
-          <span class="cb-mark" aria-hidden="true"><img src="/mark.png" alt="" /></span>
-          <span class="cb-name">月夜狼人杀</span>
-          <span class="cb-slash" aria-hidden="true">·</span>
-          <span class="cb-tag">CONSOLE</span>
-        </router-link>
-
-        <div class="cb-status" aria-live="polite">
-          <span class="cb-dot" aria-hidden="true"></span>
-          <span class="cb-label">验 印</span>
-          <span class="cb-value">{{ expiryText || '会 话 生 效' }}</span>
+      <!-- ==== 顶栏 · 简洁 ==== -->
+      <header class="topbar">
+        <div class="tb-brand">
+          <router-link to="/" class="tb-mark" aria-label="归首页">
+            <img src="/mark.png" alt="" />
+          </router-link>
+          <span class="tb-name">月夜狼人杀</span>
+          <span class="tb-slash">·</span>
+          <span class="tb-tag">控制堂</span>
         </div>
 
-        <div class="cb-actions">
-          <span class="cb-meta">{{ utcLabel }}</span>
-          <button class="cb-logout" @click="handleLogout(false)">退 印 离 堂</button>
+        <div class="tb-mid">
+          <div class="tb-search" role="search">
+            <span class="tb-search-icon" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="9" r="6"/><path d="m14 14 3 3"/></svg>
+            </span>
+            <input class="tb-search-in" placeholder="搜索 · 模型编号 / 角色 code / game_id" disabled />
+            <kbd class="tb-kbd">⌘K</kbd>
+          </div>
+        </div>
+
+        <div class="tb-actions">
+          <span class="tb-utc">{{ utcLabel }}</span>
+
+          <button class="tb-btn" title="通知" aria-label="通知">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 15h12l-1.5-2.5V8a4.5 4.5 0 0 0-9 0v4.5L4 15Z"/><path d="M8 17a2 2 0 0 0 4 0"/></svg>
+          </button>
+
+          <div class="tb-user" :class="{ 'is-open': userMenuOpen }">
+            <button class="tb-avatar" @click="userMenuOpen = !userMenuOpen">
+              <span class="tb-av-glyph">管</span>
+            </button>
+            <div v-if="userMenuOpen" class="tb-menu">
+              <div class="tb-menu-head">
+                <span class="tb-menu-avatar">管</span>
+                <div>
+                  <div class="tb-menu-name">管事人</div>
+                  <div class="tb-menu-sub">{{ expiryText || '会话生效' }}</div>
+                </div>
+              </div>
+              <router-link to="/" class="tb-menu-item">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 9 10 3l7 6v8H3V9Z"/><path d="M8 17v-5h4v5"/></svg>
+                归 首 页
+              </router-link>
+              <button class="tb-menu-item is-danger" @click="handleLogout(false)">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 4H4v12h4"/><path d="M13 7l3 3-3 3"/><path d="M9 10h7"/></svg>
+                退 印 离 堂
+              </button>
+            </div>
+          </div>
         </div>
       </header>
 
-      <!-- ==== 主体:左栏 rail + 主区 ==== -->
-      <div class="console-body">
+      <!-- ==== Body:sidebar + main ==== -->
+      <div class="body">
 
-        <!-- ---- Rail · 7 司真 nav ---- -->
-        <nav class="console-rail" aria-label="控制堂 目录">
-          <div class="rail-head">
-            <span class="rh-num">§ 005</span>
-            <span class="rh-title">控 制 堂</span>
+        <!-- ---- Sidebar ---- -->
+        <nav class="sidebar" aria-label="控制堂 目录">
+          <div v-for="grp in railGroups" :key="grp.label" class="sb-group">
+            <div class="sb-group-label">{{ grp.label }}</div>
+            <router-link
+              v-for="item in grp.items"
+              :key="item.name"
+              :to="{ name: item.name }"
+              class="sb-item"
+              active-class="is-active">
+              <span class="sb-icon" aria-hidden="true">
+                <!-- gateway · 二端 + 电缆 -->
+                <svg v-if="item.icon === 'gateway'" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                  <rect x="2" y="7" width="5" height="6" rx="1"/>
+                  <rect x="13" y="7" width="5" height="6" rx="1"/>
+                  <path d="M7 10h6"/>
+                </svg>
+                <!-- roles · 用户组 -->
+                <svg v-else-if="item.icon === 'roles'" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                  <circle cx="7" cy="7" r="2.5"/>
+                  <path d="M2.5 16c0-2.5 2-4.5 4.5-4.5s4.5 2 4.5 4.5"/>
+                  <circle cx="13.5" cy="8" r="2"/>
+                  <path d="M13 12.5c2 0 4 1.4 4 3.5"/>
+                </svg>
+                <!-- tempers · 火花 -->
+                <svg v-else-if="item.icon === 'tempers'" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                  <path d="M10 3l1.6 3.9L15.5 8l-3.9 1.6L10 13l-1.6-3.4L4.5 8l3.9-1.1L10 3Z"/>
+                  <path d="M15.5 13l.6 1.4L17.5 15l-1.4.6L15.5 17l-.6-1.4L13.5 15l1.4-.6L15.5 13Z"/>
+                </svg>
+                <!-- tactics · 分岔树/策略 -->
+                <svg v-else-if="item.icon === 'tactics'" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                  <circle cx="10" cy="4" r="1.5"/>
+                  <circle cx="4" cy="14" r="1.5"/>
+                  <circle cx="16" cy="14" r="1.5"/>
+                  <path d="M10 5.5v3M8.5 10l-3 2.5M11.5 10l3 2.5"/>
+                  <path d="M8.5 10h3v0" stroke-linecap="round"/>
+                  <circle cx="10" cy="10" r="1.2"/>
+                </svg>
+                <!-- rules · 盾 -->
+                <svg v-else-if="item.icon === 'rules'" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                  <path d="M10 2.5 4 5v5c0 3.6 2.5 6.6 6 7.5 3.5-.9 6-3.9 6-7.5V5l-6-2.5Z"/>
+                  <path d="m7.5 10 2 2 3.5-4"/>
+                </svg>
+                <!-- archives · 档案箱 -->
+                <svg v-else-if="item.icon === 'archives'" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                  <rect x="2.5" y="4" width="15" height="3.5" rx="0.5"/>
+                  <path d="M4 7.5v9h12v-9"/>
+                  <path d="M8 11h4"/>
+                </svg>
+                <!-- telemetry · 波形 -->
+                <svg v-else-if="item.icon === 'telemetry'" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                  <path d="M2 12h3l2-6 3 12 2-9 2 4h4"/>
+                </svg>
+              </span>
+              <span class="sb-label">{{ item.cjk }}</span>
+            </router-link>
           </div>
 
-          <router-link
-            v-for="item in railItems"
-            :key="item.name"
-            :to="{ name: item.name }"
-            class="rail-item"
-            active-class="is-active"
-          >
-            <span class="ri-num">{{ item.num }}</span>
-            <span class="ri-cjk">{{ item.cjk }}</span>
-            <span class="ri-latin">{{ item.latin }}</span>
-          </router-link>
+          <div class="sb-spacer"></div>
 
-          <div class="rail-spacer"></div>
-
-          <div class="rail-summary" aria-label="当前状态摘要">
-            <div class="rs-caption">当 前 就 位</div>
-            <div class="rs-row"><span class="rs-k">API</span><span class="rs-v">{{ maskUrl(currentConfig.api_url) }}</span></div>
-            <div class="rs-row"><span class="rs-k">KEY</span><span class="rs-v">{{ currentConfig.api_key_masked || '未 设 定' }}</span></div>
-            <div class="rs-row"><span class="rs-k">MDL</span><span class="rs-v">{{ modelCount }} 个 · 特定 {{ timeoutMapCount }}</span></div>
-            <div class="rs-row"><span class="rs-k">TTL</span><span class="rs-v">{{ currentConfig.default_timeout }}s 默认</span></div>
+          <!-- 系统状态迷你卡 -->
+          <div class="sb-health">
+            <div class="sh-row">
+              <span class="sh-dot" :class="{ 'is-ok': healthOk, 'is-off': !healthOk }" aria-hidden="true"></span>
+              <span class="sh-label">系统状态</span>
+              <span class="sh-value">{{ healthOk ? '正常' : '离线' }}</span>
+            </div>
+            <div class="sh-row sh-sub">
+              <span class="sh-k">DB</span>
+              <span class="sh-v">{{ health?.db_writable ? '可写' : '不通' }}</span>
+              <span class="sh-sep">·</span>
+              <span class="sh-k">存储</span>
+              <span class="sh-v">{{ health?.disk_free_mb ? (health.disk_free_mb / 1024).toFixed(1) + 'G' : '—' }}</span>
+            </div>
+            <div class="sh-row sh-sub">
+              <span class="sh-k">UPTIME</span>
+              <span class="sh-v">{{ formatUptime(health?.uptime_seconds) }}</span>
+            </div>
           </div>
-
-          <router-link to="/" class="rail-back">← 归 首 页</router-link>
         </nav>
 
-        <!-- ---- 主区:各司独立右画布 ---- -->
-        <main class="console-main">
+        <!-- ---- Main ---- -->
+        <main class="main">
           <router-view />
         </main>
       </div>
@@ -290,8 +402,7 @@ onMounted(checkAdminStatus)
 <style scoped>
 .admin-scope { color: var(--color-text); }
 
-/* ============ 验印堂 · 登录门 ============
- * App.vue 已给 /admin* 撤掉外壳 nav/footer,gate 自撑满全屏。 */
+/* ============ 验印堂 · 登录门(不动) ============ */
 .login-gate {
   min-height: 100vh;
   display: flex;
@@ -375,7 +486,6 @@ onMounted(checkAdminStatus)
   letter-spacing: var(--tracking-mono-lg);
   color: var(--color-text-muted);
 }
-
 .lg-title {
   font-family: var(--font-serif-cjk);
   font-weight: 500;
@@ -392,7 +502,6 @@ onMounted(checkAdminStatus)
   letter-spacing: var(--tracking-wider);
   margin-bottom: var(--space-8);
 }
-
 .lg-warn {
   padding: var(--space-4) var(--space-5);
   margin-bottom: var(--space-8);
@@ -410,7 +519,6 @@ onMounted(checkAdminStatus)
   color: var(--color-gold);
   letter-spacing: var(--tracking-mono-sm);
 }
-
 .lg-form {
   display: flex;
   flex-direction: column;
@@ -457,7 +565,6 @@ onMounted(checkAdminStatus)
   border: none;
 }
 .lg-toggle:hover { color: var(--color-gold); }
-
 .lg-cta {
   padding: var(--space-4) var(--space-5);
   background: var(--color-blood);
@@ -477,7 +584,6 @@ onMounted(checkAdminStatus)
   color: var(--color-text-dim);
   cursor: not-allowed;
 }
-
 .lg-err {
   font-family: var(--font-serif-cjk);
   font-size: var(--text-sm);
@@ -485,7 +591,6 @@ onMounted(checkAdminStatus)
   letter-spacing: var(--tracking-wide);
   margin-top: var(--space-2);
 }
-
 .lg-back {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
@@ -504,12 +609,12 @@ onMounted(checkAdminStatus)
   background: var(--color-bg);
 }
 
-/* ---- 48px 顶栏(极简、sticky) ---- */
-.console-bar {
+/* ---- 顶栏 ---- */
+.topbar {
   position: sticky;
   top: 0;
   z-index: var(--z-nav);
-  height: 48px;
+  height: 56px;
   padding: 0 var(--space-6);
   background: var(--color-surface-1);
   border-bottom: var(--border-hair) solid var(--color-border);
@@ -517,109 +622,210 @@ onMounted(checkAdminStatus)
   align-items: center;
   gap: var(--space-6);
 }
-.cb-brand {
+.tb-brand {
   display: inline-flex;
   align-items: center;
   gap: var(--space-3);
-  text-decoration: none;
-  color: var(--color-text);
+  flex-shrink: 0;
 }
-.cb-mark {
-  width: 22px;
-  height: 22px;
+.tb-mark {
+  width: 26px;
+  height: 26px;
   border: 1px solid var(--color-gold);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 1px;
+  padding: 2px;
+  text-decoration: none;
 }
-.cb-mark img { width: 100%; height: 100%; object-fit: contain; }
-.cb-name {
+.tb-mark img { width: 100%; height: 100%; object-fit: contain; }
+.tb-name {
   font-family: var(--font-serif-cjk);
   font-weight: 500;
   font-size: var(--text-md);
   letter-spacing: var(--tracking-wider);
   color: var(--color-text);
 }
-.cb-slash { color: var(--color-border-strong); font-family: var(--font-mono); }
-.cb-tag {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  letter-spacing: var(--tracking-mono-xl);
+.tb-slash { color: var(--color-border-strong); font-family: var(--font-mono); }
+.tb-tag {
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-wide);
   color: var(--color-gold);
 }
 
-.cb-status {
-  display: inline-flex;
+.tb-mid {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+.tb-search {
+  display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: 0 var(--space-4);
-  border-left: 1px solid var(--color-border);
-  border-right: 1px solid var(--color-border);
-  height: 28px;
-  align-self: center;
+  width: 100%;
+  max-width: 420px;
+  padding: 6px var(--space-4);
+  background: var(--color-surface-3);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  transition: border-color var(--duration-fast) var(--ease-out);
 }
-.cb-dot {
-  width: 6px;
-  height: 6px;
-  background: var(--color-gold);
-  box-shadow: 0 0 8px rgba(201,162,74,0.6);
+.tb-search:focus-within { border-color: var(--color-gold-dim); }
+.tb-search-icon { color: var(--color-text-muted); display: flex; }
+.tb-search-icon svg { width: 16px; height: 16px; }
+.tb-search-in {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+  letter-spacing: var(--tracking-wide);
 }
-.cb-label {
+.tb-search-in::placeholder { color: var(--color-text-dim); }
+.tb-kbd {
   font-family: var(--font-mono);
   font-size: 10px;
-  letter-spacing: var(--tracking-mono-md);
-  color: var(--color-text-muted);
-}
-.cb-value {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
   letter-spacing: var(--tracking-mono-sm);
-  color: var(--color-text-2);
+  color: var(--color-text-muted);
+  padding: 2px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  background: var(--color-bg);
 }
 
-.cb-actions {
-  margin-left: auto;
+.tb-actions {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-5);
+  gap: var(--space-4);
+  flex-shrink: 0;
 }
-.cb-meta {
+.tb-utc {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   letter-spacing: var(--tracking-mono-sm);
   color: var(--color-text-muted);
 }
-.cb-logout {
-  padding: 6px var(--space-4);
+.tb-btn {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: transparent;
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  border-radius: 4px;
+  transition: all var(--duration-fast) var(--ease-out);
+}
+.tb-btn svg { width: 18px; height: 18px; }
+.tb-btn:hover { color: var(--color-gold); border-color: var(--color-border); background: var(--color-surface-3); }
+
+.tb-user { position: relative; }
+.tb-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--color-surface-3);
+  border: 1px solid var(--color-gold-dim);
+  color: var(--color-gold);
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-sm);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all var(--duration-fast) var(--ease-out);
+}
+.tb-avatar:hover { border-color: var(--color-gold); }
+.tb-user.is-open .tb-avatar { border-color: var(--color-gold); }
+.tb-av-glyph { line-height: 1; }
+.tb-menu {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  min-width: 220px;
+  background: var(--color-surface-2);
+  border-top: 2px solid var(--color-gold);
+  border-bottom: var(--border-hair) solid var(--color-border-strong);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+  z-index: var(--z-nav);
+  padding: var(--space-2) 0;
+}
+.tb-menu-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: var(--border-hair) solid var(--color-border);
+  margin-bottom: var(--space-2);
+}
+.tb-menu-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--color-bg-deep);
+  border: 1px solid var(--color-gold-dim);
+  color: var(--color-gold);
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.tb-menu-name {
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-wider);
+  color: var(--color-text);
+}
+.tb-menu-sub {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-sm);
+  color: var(--color-text-muted);
+}
+.tb-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  background: transparent;
+  border: none;
   color: var(--color-text-2);
   font-family: var(--font-serif-cjk);
   font-size: var(--text-sm);
   letter-spacing: var(--tracking-wider);
   cursor: pointer;
-  transition: all var(--duration-fast) var(--ease-out);
+  text-decoration: none;
+  text-align: left;
+  width: 100%;
+  transition: background var(--duration-fast) var(--ease-out);
 }
-.cb-logout:hover {
-  border-color: var(--color-blood);
-  color: var(--color-blood-hover);
-}
+.tb-menu-item svg { width: 14px; height: 14px; color: var(--color-text-muted); }
+.tb-menu-item:hover { background: var(--color-surface-3); color: var(--color-gold); }
+.tb-menu-item:hover svg { color: var(--color-gold); }
+.tb-menu-item.is-danger:hover { color: var(--color-blood-hover); }
+.tb-menu-item.is-danger:hover svg { color: var(--color-blood-hover); }
 
 /* ---- Body 双栏 ---- */
-.console-body {
+.body {
   flex: 1;
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-columns: 232px minmax(0, 1fr);
   min-height: 0;
 }
 
-/* ---- Rail ---- */
-.console-rail {
+/* ---- Sidebar ---- */
+.sidebar {
   position: sticky;
-  top: 48px;
+  top: 56px;
   align-self: start;
-  height: calc(100vh - 48px);
+  height: calc(100vh - 56px);
   overflow-y: auto;
   background: var(--color-bg-deep);
   border-right: var(--border-hair) solid var(--color-border);
@@ -627,133 +833,117 @@ onMounted(checkAdminStatus)
   display: flex;
   flex-direction: column;
 }
-.console-rail::-webkit-scrollbar { width: 4px; }
-.console-rail::-webkit-scrollbar-track { background: transparent; }
-.console-rail::-webkit-scrollbar-thumb { background: var(--color-border); }
+.sidebar::-webkit-scrollbar { width: 4px; }
+.sidebar::-webkit-scrollbar-track { background: transparent; }
+.sidebar::-webkit-scrollbar-thumb { background: var(--color-border); }
 
-.rail-head {
-  padding: 0 var(--space-5) var(--space-5);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  border-bottom: var(--border-hair) solid var(--color-border);
-  margin-bottom: var(--space-3);
-}
-.rh-num {
+.sb-group + .sb-group { margin-top: var(--space-4); }
+.sb-group-label {
+  padding: 0 var(--space-5) var(--space-2);
   font-family: var(--font-mono);
   font-size: 10px;
   letter-spacing: var(--tracking-mono-xl);
-  color: var(--color-gold);
-}
-.rh-title {
-  font-family: var(--font-serif-cjk);
-  font-size: var(--text-lg);
-  letter-spacing: var(--tracking-widest);
-  color: var(--color-text);
+  color: var(--color-text-dim);
+  text-transform: uppercase;
 }
 
-.rail-item {
-  padding: var(--space-3) var(--space-4);
-  display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: var(--space-2);
+.sb-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 8px var(--space-5);
   text-decoration: none;
   color: var(--color-text-muted);
   transition: all var(--duration-fast) var(--ease-out);
-  border-bottom: 1px solid transparent;
+  border-left: 2px solid transparent;
 }
-.rail-item:hover {
-  color: var(--color-text-2);
+.sb-item:hover {
+  color: var(--color-text);
   background: rgba(20, 16, 16, 0.6);
 }
-.rail-item.is-active {
+.sb-item.is-active {
   color: var(--color-gold);
   background: var(--color-surface-1);
-  border-bottom-color: var(--color-gold);
+  /* NOT 左侧竖条 · 用底边 hairline 高亮 · 见 memory feedback_no_left_border_accent */
+  border-left-color: transparent;
+  box-shadow: inset 0 -1px 0 var(--color-gold);
 }
-
-.ri-num {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: var(--tracking-mono-md);
-  color: var(--color-gold);
+.sb-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  color: currentColor;
 }
-.ri-cjk {
+.sb-icon svg { width: 100%; height: 100%; }
+.sb-label {
   font-family: var(--font-serif-cjk);
   font-size: var(--text-sm);
-  letter-spacing: var(--tracking-wide);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ri-latin {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: 0.12em;
-  color: var(--color-text-muted);
+  letter-spacing: var(--tracking-wider);
   white-space: nowrap;
 }
-.rail-item.is-active .ri-latin { color: var(--color-gold-dim); }
 
-.rail-spacer { flex: 1; min-height: var(--space-6); }
+.sb-spacer { flex: 1; min-height: var(--space-6); }
 
-.rail-summary {
-  padding: var(--space-4) var(--space-5) var(--space-3);
-  border-top: var(--border-hair) solid var(--color-border);
+.sb-health {
+  margin: var(--space-4) var(--space-4) 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface-1);
+  border-top: 1px solid var(--color-gold-dim);
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
 }
-.rs-caption {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: var(--tracking-mono-xl);
-  color: var(--color-text-muted);
-  margin-bottom: var(--space-2);
-}
-.rs-row {
-  display: grid;
-  grid-template-columns: 32px 1fr;
-  gap: var(--space-3);
-  align-items: baseline;
-}
-.rs-k {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: var(--tracking-mono-md);
-  color: var(--color-gold);
-}
-.rs-v {
+.sh-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   font-family: var(--font-mono);
   font-size: 10px;
-  color: var(--color-text-2);
   letter-spacing: var(--tracking-mono-sm);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.rail-back {
-  padding: var(--space-3) var(--space-5) 0;
-  margin-top: var(--space-3);
-  border-top: var(--border-hair) solid var(--color-border);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  letter-spacing: var(--tracking-mono-lg);
   color: var(--color-text-muted);
-  text-decoration: none;
-  padding-bottom: var(--space-1);
 }
-.rail-back:hover { color: var(--color-gold); }
+.sh-row.sh-sub { font-size: 10px; }
+.sh-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-border-strong);
+  flex-shrink: 0;
+}
+.sh-dot.is-ok {
+  background: var(--color-gold);
+  box-shadow: 0 0 6px rgba(201, 162, 74, 0.5);
+}
+.sh-dot.is-off {
+  background: var(--color-blood);
+  box-shadow: 0 0 6px rgba(139, 30, 26, 0.4);
+}
+.sh-label {
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-wide);
+  color: var(--color-text-2);
+}
+.sh-value {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--color-gold);
+}
+.sh-k { color: var(--color-text-dim); }
+.sh-v { color: var(--color-text-2); }
+.sh-sep { color: var(--color-border-strong); }
 
 /* ---- Main ---- */
-.console-main {
-  padding: var(--space-8) var(--space-10);
+.main {
+  padding: var(--space-6) var(--space-8);
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-12);
+  gap: var(--space-6);
 }
 
 /* ============ Toast ============ */
@@ -787,21 +977,22 @@ onMounted(checkAdminStatus)
 .toast-enter-from,
 .toast-leave-to { opacity: 0; transform: translateY(12px); }
 
-/* ============ 响应式 ============
- * 用户主力宽度 ~975px（分屏），rail 220 必须撑到 900 才让位；
- * 中间宽度只压缩主区 padding 与 arc gap,rail 完整保留。 */
+/* ============ 响应式 ============ */
 @media (max-width: 1240px) {
-  .console-main { padding: var(--space-6) var(--space-8); gap: var(--space-10); }
+  .main { padding: var(--space-5) var(--space-6); }
+  .tb-utc { display: none; }
 }
 @media (max-width: 900px) {
-  .console-body { grid-template-columns: 1fr; }
-  .console-rail {
+  .body { grid-template-columns: 1fr; }
+  .sidebar {
     position: static;
     height: auto;
     border-right: none;
     border-bottom: var(--border-hair) solid var(--color-border);
+    padding: var(--space-3) 0;
   }
-  .console-main { padding: var(--space-6) var(--space-5); }
-  .cb-status { display: none; }
+  .sb-group + .sb-group { margin-top: var(--space-3); }
+  .main { padding: var(--space-5); }
+  .tb-mid { display: none; }
 }
 </style>
