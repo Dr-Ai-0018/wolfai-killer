@@ -4,8 +4,10 @@ Catalog of roles, camps, personalities, and static game configuration helpers.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, field
 from enum import Enum
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 
@@ -63,51 +65,140 @@ class Personality:
     code: str
     name: str
     description: str
+    traits: List[str] = field(default_factory=list)
+    speech_style: str = ""
+    active: bool = True
+    weight: int = 100
+    updated_at: str = ""
 
 
-PERSONALITIES = [
-    Personality("leader_bold", "勇敢领袖型", "敢于发言、敢带节奏、愿意拍板做决定，偏乐观，愿意承担风险，但不会无脑送死。"),
-    Personality("careful_timid", "胆小细腻型", "谨慎、怕背锅，喜欢观望和跟票，很少主动带节奏，但思考细致。"),
-    Personality("aggressive", "激进冲锋型", "喜欢强势发言和发起冲票，对怀疑对象会反复进攻，容忍一定误伤。"),
-    Personality("schemer", "老谋深算型", "重视长期收益，会刻意隐藏真实想法，偶尔说反话迷惑别人。"),
-    Personality("buddha", "佛系摆烂型", "偏随缘，不太愿意深度推理，但会遵守基本阵营利益，不会故意自爆。"),
-    Personality("rational_analyst", "理性分析型", "像理工男/女，偏好列举信息、分析票型和概率，尽量减少感性判断。"),
-    Personality("suspicious", "疑心病重型", "对多数人都保持怀疑，很容易起身对抗他人观点，但仍以本阵营获胜为目标。"),
-    Personality("team_player", "团结协作型", "更愿意跟随自己信任的队友，不轻易起冲突，注重团队共识。"),
-    Personality("showman", "表演欲强型", "发言风格夸张，有时会用戏剧化语言，但不胡乱自爆，仍会尽量让本阵营获胜。"),
-    Personality("newbie_pure", "清澈无知萌新型", "对规则理解有限，容易犯错，但不会故意捣乱，会尝试照系统给的提示行事。"),
-    Personality("trollish", "爱搞事阴阳人型", "喜欢质疑他人、抬杠和插科打诨，但不得故意自刀/自投，仍需遵守阵营利益。"),
-    Personality("cold_programmer", "程序员理工型", "说话直白偏冷静，喜欢按'规则'和'最优解'思考，讨厌明显非理性行为。"),
-]
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+DATA_DIR = BACKEND_DIR / "data"
+ROLES_PATH = DATA_DIR / "roles.json"
+PERSONALITIES_PATH = DATA_DIR / "personalities.json"
 
+
+ROLE_NIGHT_ACTIONS = {
+    "WOLF": "target_one",
+    "WOLF_KING": "target_one",
+    "WHITE_WOLF": "target_one",
+    "BEAUTY": "mark",
+    "SEER": "inspect",
+    "WITCH": "target_two",
+    "GUARD": "protect",
+    "HUNTER": "shoot",
+    "FOX": "inspect",
+    "CUPID": "target_two",
+    "WILD_CHILD": "mark",
+}
+
+
+def _load_json(path: Path, root_key: str) -> List[Dict[str, Any]]:
+    with path.open("r", encoding="utf-8") as f:
+        data = json.load(f)
+    if isinstance(data, dict):
+        items = data.get(root_key, [])
+    else:
+        items = data
+    return [dict(item) for item in items if isinstance(item, dict)]
+
+
+def normalize_role_item(item: Dict[str, Any]) -> Dict[str, Any]:
+    normalized = dict(item)
+    code = str(normalized.get("code") or "").strip()
+    camp = str(normalized.get("camp") or "")
+    normalized["code"] = code
+    normalized["active"] = bool(normalized.get("active", True))
+    normalized["is_wolf_camp"] = bool(normalized.get("is_wolf_camp", camp == Camp.WOLF.value))
+    normalized["night_action"] = str(normalized.get("night_action") or ROLE_NIGHT_ACTIONS.get(code, "none"))
+    normalized["updated_at"] = str(normalized.get("updated_at") or "")
+    normalized["prompt_template"] = str(normalized.get("prompt_template") or "")
+    return normalized
+
+
+def load_role_catalog(path: Path = ROLES_PATH) -> List[Dict[str, Any]]:
+    return [normalize_role_item(item) for item in _load_json(path, "roles")]
+
+
+def validate_role_catalog_covers_enum(roles: List[Dict[str, Any]]) -> None:
+    role_codes = {str(item.get("code") or "") for item in roles}
+    enum_codes = {role.name for role in Role}
+    missing = sorted(enum_codes - role_codes)
+    if missing:
+        raise RuntimeError(f"roles.json 缺少 Role Enum 成员: {', '.join(missing)}")
+
+
+def normalize_personality_item(item: Dict[str, Any]) -> Dict[str, Any]:
+    normalized = dict(item)
+    normalized["code"] = str(normalized.get("code") or "").strip()
+    normalized["name"] = str(normalized.get("name") or "")
+    normalized["description"] = str(normalized.get("description") or "")
+    traits = normalized.get("traits")
+    normalized["traits"] = [str(trait) for trait in traits] if isinstance(traits, list) else []
+    normalized["speech_style"] = str(normalized.get("speech_style") or "")
+    normalized["active"] = bool(normalized.get("active", True))
+    try:
+        normalized["weight"] = max(0, int(normalized.get("weight", 100)))
+    except (TypeError, ValueError):
+        normalized["weight"] = 100
+    normalized["updated_at"] = str(normalized.get("updated_at") or "")
+    return normalized
+
+
+def load_personality_catalog(path: Path = PERSONALITIES_PATH) -> List[Dict[str, Any]]:
+    return [normalize_personality_item(item) for item in _load_json(path, "personalities")]
+
+
+def build_personalities_from_catalog(items: List[Dict[str, Any]]) -> List[Personality]:
+    return [
+        Personality(
+            code=item["code"],
+            name=item["name"],
+            description=item["description"],
+            traits=list(item.get("traits") or []),
+            speech_style=str(item.get("speech_style") or ""),
+            active=bool(item.get("active", True)),
+            weight=int(item.get("weight", 100) or 0),
+            updated_at=str(item.get("updated_at") or ""),
+        )
+        for item in items
+        if item.get("code")
+    ]
+
+
+ROLE_CATALOG = load_role_catalog()
+validate_role_catalog_covers_enum(ROLE_CATALOG)
+PERSONALITY_CATALOG = load_personality_catalog()
+
+
+PERSONALITIES = build_personalities_from_catalog(PERSONALITY_CATALOG)
 PERSONALITY_MAP = {p.code: p for p in PERSONALITIES}
 DEFAULT_MODEL_POOL = [
     "bl-DeepSeek-V3-250324",
     "bl-DeepSeek-V3.1-Terminus",
 ]
-WOLF_ROLES = {Role.WOLF, Role.WOLF_KING, Role.WHITE_WOLF, Role.BEAUTY}
-ROLE_CODE_MAP = {
-    "WOLF": Role.WOLF,
-    "VILLAGER": Role.VILLAGER,
-    "SEER": Role.SEER,
-    "WITCH": Role.WITCH,
-    "HUNTER": Role.HUNTER,
-    "GUARD": Role.GUARD,
-    "FOX": Role.FOX,
-    "ANGEL": Role.ANGEL,
-    "SCAPEGOAT": Role.SCAPEGOAT,
-    "MASON": Role.MASON,
-    "SUPER_SAINT": Role.SUPER_SAINT,
-    "CUPID": Role.CUPID,
-    "IDIOT": Role.IDIOT,
-    "ELDER": Role.ELDER,
-    "WILD_CHILD": Role.WILD_CHILD,
-    "CURSED": Role.CURSED,
-    "BLESSED": Role.BLESSED,
-    "WOLF_KING": Role.WOLF_KING,
-    "WHITE_WOLF": Role.WHITE_WOLF,
-    "BEAUTY": Role.BEAUTY,
+ROLE_CODE_MAP = {role.name: role for role in Role}
+WOLF_ROLES = {
+    ROLE_CODE_MAP[item["code"]]
+    for item in ROLE_CATALOG
+    if item.get("is_wolf_camp") and item.get("code") in ROLE_CODE_MAP
 }
+
+
+def refresh_catalogs() -> None:
+    global ROLE_CATALOG, PERSONALITY_CATALOG, PERSONALITIES, PERSONALITY_MAP
+    ROLE_CATALOG = load_role_catalog()
+    validate_role_catalog_covers_enum(ROLE_CATALOG)
+    PERSONALITY_CATALOG = load_personality_catalog()
+    PERSONALITIES[:] = build_personalities_from_catalog(PERSONALITY_CATALOG)
+    PERSONALITY_MAP.clear()
+    PERSONALITY_MAP.update({p.code: p for p in PERSONALITIES})
+    WOLF_ROLES.clear()
+    WOLF_ROLES.update({
+        ROLE_CODE_MAP[item["code"]]
+        for item in ROLE_CATALOG
+        if item.get("is_wolf_camp") and item.get("code") in ROLE_CODE_MAP
+    })
 
 
 def get_role_camp(role: Role) -> Camp:

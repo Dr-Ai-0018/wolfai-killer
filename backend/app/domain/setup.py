@@ -5,7 +5,15 @@
 import random
 from typing import Any, Dict, List, Optional
 
-from app.domain.catalog import Camp, PERSONALITIES, Role, build_roles_from_config, get_role_camp
+from app.domain.catalog import (
+    Camp,
+    Personality,
+    Role,
+    build_personalities_from_catalog,
+    build_roles_from_config,
+    get_role_camp,
+    load_personality_catalog,
+)
 
 
 def build_shuffled_roles(
@@ -49,6 +57,19 @@ def resolve_ai_model_name(
     return None
 
 
+def draw_personality() -> Optional[Personality]:
+    """按 active + weight 从 personalities.json 抽一张性格卡。"""
+    personalities = [
+        personality
+        for personality in build_personalities_from_catalog(load_personality_catalog())
+        if personality.active and personality.weight > 0
+    ]
+    if not personalities:
+        return None
+    weights = [personality.weight for personality in personalities]
+    return random.choices(personalities, weights=weights, k=1)[0]
+
+
 def build_player_specs(
     total_players: int,
     human_seats: List[int],
@@ -71,7 +92,7 @@ def build_player_specs(
     for index, role in enumerate(roles):
         seat = index + 1
         is_human = seat in human_seats
-        personality = None if is_human else random.choice(PERSONALITIES)
+        personality = None if is_human else draw_personality()
         specs.append(
             {
                 "seat": seat,

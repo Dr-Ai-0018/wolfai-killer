@@ -5,171 +5,328 @@
       "name": "狼人",
       "camp": "狼人阵营",
       "description": "狼人是狼人阵营的核心角色。每晚狼人们会一起讨论并选择一名玩家进行袭击。狼人需要隐藏自己的身份，在白天的讨论中误导好人阵营。",
-      "abilities": ["夜晚与其他狼人一起选择袭击目标"],
+      "abilities": [
+        "夜晚与其他狼人一起选择袭击目标"
+      ],
       "win_condition": "当狼人数量大于等于好人数量时，狼人阵营获胜",
-      "icon": "🐺"
+      "icon": "🐺",
+      "active": true,
+      "is_wolf_camp": true,
+      "night_action": "target_one",
+      "updated_at": "",
+      "prompt_template": ""
     },
     {
       "code": "VILLAGER",
       "name": "村民",
       "camp": "好人阵营",
       "description": "村民是好人阵营的普通角色，没有特殊技能。村民需要通过白天的讨论和投票来找出狼人，保护村庄的安全。",
-      "abilities": ["白天投票处决可疑玩家"],
+      "abilities": [
+        "白天投票处决可疑玩家"
+      ],
       "win_condition": "当所有狼人被消灭时，好人阵营获胜",
-      "icon": "👨‍🌾"
+      "icon": "👨‍🌾",
+      "active": true,
+      "is_wolf_camp": false,
+      "night_action": "none",
+      "updated_at": "",
+      "prompt_template": ""
     },
     {
       "code": "SEER",
       "name": "预言家",
       "camp": "好人阵营",
       "description": "预言家是好人阵营最重要的神职角色。每晚可以查验一名玩家的阵营身份（狼人或好人）。预言家需要合理利用查验信息，带领好人找出狼人。",
-      "abilities": ["每晚查验一名玩家的阵营"],
+      "abilities": [
+        "每晚查验一名玩家的阵营"
+      ],
       "win_condition": "当所有狼人被消灭时，好人阵营获胜",
-      "icon": "🔮"
+      "icon": "🔮",
+      "active": true,
+      "is_wolf_camp": false,
+      "night_action": "inspect",
+      "updated_at": "",
+      "prompt_template": ""
     },
     {
       "code": "WITCH",
       "name": "女巫",
       "camp": "好人阵营",
       "description": "女巫拥有两瓶药水：一瓶解药可以救活当晚被狼人袭击的玩家，一瓶毒药可以毒死任意一名玩家。每种药水只能使用一次。",
-      "abilities": ["解药：救活被狼人袭击的玩家", "毒药：毒死任意一名玩家"],
+      "abilities": [
+        "解药：救活被狼人袭击的玩家",
+        "毒药：毒死任意一名玩家"
+      ],
       "win_condition": "当所有狼人被消灭时，好人阵营获胜",
-      "icon": "🧙‍♀️"
+      "icon": "🧙‍♀️",
+      "active": true,
+      "is_wolf_camp": false,
+      "night_action": "target_two",
+      "updated_at": "",
+      "prompt_template": ""
     },
     {
       "code": "HUNTER",
       "name": "猎人",
       "camp": "好人阵营",
       "description": "猎人在被投票处决或被狼人袭击死亡时，可以选择开枪带走一名玩家。但如果是被女巫毒死，则不能开枪。",
-      "abilities": ["死亡时可以开枪带走一名玩家（被毒死除外）"],
+      "abilities": [
+        "死亡时可以开枪带走一名玩家（被毒死除外）"
+      ],
       "win_condition": "当所有狼人被消灭时，好人阵营获胜",
-      "icon": "🏹"
+      "icon": "🏹",
+      "active": true,
+      "is_wolf_camp": false,
+      "night_action": "shoot",
+      "updated_at": "",
+      "prompt_template": ""
     },
     {
       "code": "FOX",
       "name": "狐狸",
       "camp": "好人阵营",
       "description": "狐狸每晚可以选择一名玩家，并嗅探该玩家及其左右邻座这三个座位中是否存在狼人。若某次结果为没有狼人，狐狸将失去后续嗅探能力。",
-      "abilities": ["每晚嗅探一名玩家及其左右邻座是否存在狼人", "若一次嗅探结果为没有狼人，则永久失去能力"],
+      "abilities": [
+        "每晚嗅探一名玩家及其左右邻座是否存在狼人",
+        "若一次嗅探结果为没有狼人，则永久失去能力"
+      ],
       "win_condition": "当所有狼人被消灭时，好人阵营获胜",
-      "icon": "🦊"
+      "icon": "🦊",
+      "active": true,
+      "is_wolf_camp": false,
+      "night_action": "inspect",
+      "updated_at": "",
+      "prompt_template": ""
     },
     {
       "code": "ANGEL",
       "name": "天使",
       "camp": "第三方阵营",
       "description": "天使渴望在开局阶段死亡。若天使在首夜被狼人袭击，或在第1天白天被公投处决，则立即单独获胜；若错过这个窗口，则按普通好人继续求生。",
-      "abilities": ["首夜被狼人袭击或第1天被公投处决时立即单独获胜"],
+      "abilities": [
+        "首夜被狼人袭击或第1天被公投处决时立即单独获胜"
+      ],
       "win_condition": "在开局阶段通过死亡达成独立胜利；若未触发，则之后随好人阵营目标继续游戏",
-      "icon": "😇"
+      "icon": "😇",
+      "active": true,
+      "is_wolf_camp": false,
+      "night_action": "none",
+      "updated_at": "",
+      "prompt_template": ""
     },
     {
       "code": "SCAPEGOAT",
       "name": "替罪羊",
       "camp": "好人阵营",
       "description": "白天投票出现平票时，若替罪羊仍存活，则由替罪羊替死出局。替罪羊在死亡前可以指定下一天哪些存活玩家仍保有投票权。",
-      "abilities": ["平票时替死出局", "死亡前指定下一天保有投票权的玩家"],
+      "abilities": [
+        "平票时替死出局",
+        "死亡前指定下一天保有投票权的玩家"
+      ],
       "win_condition": "当所有狼人被消灭时，好人阵营获胜",
-      "icon": "🐐"
+      "icon": "🐐",
+      "active": true,
+      "is_wolf_camp": false,
+      "night_action": "none",
+      "updated_at": "",
+      "prompt_template": ""
     },
     {
       "code": "MASON",
       "name": "共济会",
       "camp": "好人阵营",
       "description": "共济会成员彼此确认身份，属于公开规则下的互认好人小团体。本实现中不额外获得夜间技能，只拥有私有同伴信息。",
-      "abilities": ["开局知道其他共济会成员是谁"],
+      "abilities": [
+        "开局知道其他共济会成员是谁"
+      ],
       "win_condition": "当所有狼人被消灭时，好人阵营获胜",
-      "icon": "🤝"
+      "icon": "🤝",
+      "active": true,
+      "is_wolf_camp": false,
+      "night_action": "none",
+      "updated_at": "",
+      "prompt_template": ""
     },
     {
       "code": "SUPER_SAINT",
       "name": "圣徒",
       "camp": "好人阵营",
       "description": "圣徒若被白天公投处决，会立即反噬带走最后一名投票给他的玩家；若夜晚死亡或被其他技能击杀，则不能发动该能力。",
-      "abilities": ["被公投处决时带走最后投票给自己的一名玩家"],
+      "abilities": [
+        "被公投处决时带走最后投票给自己的一名玩家"
+      ],
       "win_condition": "当所有狼人被消灭时，好人阵营获胜",
-      "icon": "⛪"
+      "icon": "⛪",
+      "active": true,
+      "is_wolf_camp": false,
+      "night_action": "none",
+      "updated_at": "",
+      "prompt_template": ""
     },
     {
       "code": "GUARD",
       "name": "守卫",
       "camp": "好人阵营",
       "description": "守卫每晚可以选择守护一名玩家（包括自己），被守护的玩家当晚不会被狼人袭击致死。守卫不能连续两晚守护同一名玩家。",
-      "abilities": ["每晚守护一名玩家免受狼人袭击"],
+      "abilities": [
+        "每晚守护一名玩家免受狼人袭击"
+      ],
       "win_condition": "当所有狼人被消灭时，好人阵营获胜",
-      "icon": "🛡️"
+      "icon": "🛡️",
+      "active": true,
+      "is_wolf_camp": false,
+      "night_action": "protect",
+      "updated_at": "",
+      "prompt_template": ""
     },
     {
       "code": "CUPID",
       "name": "丘比特",
       "camp": "好人阵营",
       "description": "丘比特在第一个夜晚可以选择两名玩家成为情侣。情侣之间会知道彼此的身份，如果其中一人死亡，另一人也会殉情而死。如果情侣分属不同阵营，则他们的胜利条件变为：只有情侣存活时获胜。",
-      "abilities": ["第一夜选择两名玩家成为情侣"],
+      "abilities": [
+        "第一夜选择两名玩家成为情侣"
+      ],
       "win_condition": "当所有狼人被消灭时获胜；若情侣跨阵营，则情侣存活时获胜",
-      "icon": "💘"
+      "icon": "💘",
+      "active": true,
+      "is_wolf_camp": false,
+      "night_action": "target_two",
+      "updated_at": "",
+      "prompt_template": ""
     },
     {
       "code": "IDIOT",
       "name": "白痴",
       "camp": "好人阵营",
       "description": "白痴被投票处决时会翻牌亮出身份，然后免死一次。但翻牌后白痴将失去投票权，只能发言不能投票。白痴被狼人袭击或女巫毒死时正常死亡。",
-      "abilities": ["被投票处决时免死一次，但失去投票权"],
+      "abilities": [
+        "被投票处决时免死一次，但失去投票权"
+      ],
       "win_condition": "当所有狼人被消灭时，好人阵营获胜",
-      "icon": "🤪"
+      "icon": "🤪",
+      "active": true,
+      "is_wolf_camp": false,
+      "night_action": "none",
+      "updated_at": "",
+      "prompt_template": ""
     },
     {
       "code": "ELDER",
       "name": "长老",
       "camp": "好人阵营",
       "description": "长老拥有两条命。第一次被狼人袭击时不会死亡，但如果被女巫毒死或被投票处决，则直接死亡。长老死亡时，如果是被好人阵营的技能或投票杀死，所有神职将失去技能。",
-      "abilities": ["抵挡一次狼人袭击"],
+      "abilities": [
+        "抵挡一次狼人袭击"
+      ],
       "win_condition": "当所有狼人被消灭时，好人阵营获胜",
-      "icon": "👴"
+      "icon": "👴",
+      "active": true,
+      "is_wolf_camp": false,
+      "night_action": "none",
+      "updated_at": "",
+      "prompt_template": ""
+    },
+    {
+      "code": "WILD_CHILD",
+      "name": "野孩子",
+      "camp": "好人阵营",
+      "description": "野孩子首夜选择一名玩家作为榜样。榜样存活时野孩子按好人阵营行动；若榜样死亡，野孩子会转入狼人阵营。",
+      "abilities": [
+        "首夜认定一名榜样",
+        "榜样死亡后转入狼人阵营"
+      ],
+      "win_condition": "榜样存活时随好人阵营获胜；转狼后按狼人阵营获胜",
+      "icon": "🧒",
+      "active": true,
+      "is_wolf_camp": false,
+      "night_action": "mark",
+      "updated_at": "",
+      "prompt_template": ""
     },
     {
       "code": "CURSED",
       "name": "被诅咒者",
       "camp": "好人阵营",
       "description": "被诅咒者初始属于好人阵营。第一次被狼人袭击时不会死亡，而会秘密转入狼人阵营；之后按狼人阵营胜利条件行动。",
-      "abilities": ["第一次被狼人袭击时不死并秘密转狼"],
+      "abilities": [
+        "第一次被狼人袭击时不死并秘密转狼"
+      ],
       "win_condition": "初始按好人阵营获胜；转狼后按狼人阵营获胜",
-      "icon": "🕯️"
+      "icon": "🕯️",
+      "active": true,
+      "is_wolf_camp": false,
+      "night_action": "none",
+      "updated_at": "",
+      "prompt_template": ""
     },
     {
       "code": "BLESSED",
       "name": "受祝福者",
       "camp": "好人阵营",
       "description": "受祝福者拥有一次性的神圣庇护。第一次被狼人袭击时不会死亡，但之后若再被袭击或被其他方式处决，仍会正常死亡。",
-      "abilities": ["抵挡一次狼人袭击"],
+      "abilities": [
+        "抵挡一次狼人袭击"
+      ],
       "win_condition": "当所有狼人被消灭时，好人阵营获胜",
-      "icon": "✨"
+      "icon": "✨",
+      "active": true,
+      "is_wolf_camp": false,
+      "night_action": "none",
+      "updated_at": "",
+      "prompt_template": ""
     },
     {
       "code": "WOLF_KING",
       "name": "狼王",
       "camp": "狼人阵营",
       "description": "狼王在被投票出局、被狼刀（含队友自爆带走）或被枪带走时，可以选择开枪带走一名玩家。被女巫毒杀、作为场上最后一只狼出局，或因情侣殉情/被狼美人陪葬等连锁死亡时不能开枪。",
-      "abilities": ["夜晚与狼人一起袭击", "出局时可开枪带走一人（毒/最后一狼/殉情链不触发）"],
+      "abilities": [
+        "夜晚与狼人一起袭击",
+        "出局时可开枪带走一人（毒/最后一狼/殉情链不触发）"
+      ],
       "win_condition": "当狼人数量大于等于好人数量时，狼人阵营获胜",
-      "icon": "👑"
+      "icon": "👑",
+      "active": true,
+      "is_wolf_camp": true,
+      "night_action": "target_one",
+      "updated_at": "",
+      "prompt_template": ""
     },
     {
       "code": "WHITE_WOLF",
       "name": "白狼王",
       "camp": "狼人阵营",
       "description": "白狼王只能在白天发言阶段选择自爆，自爆时必须带走一名玩家，并立即结束当日剩余发言与投票、直接进入夜晚。被投票、被毒、被刀等其他出局方式均不能触发任何技能。",
-      "abilities": ["夜晚与狼人一起袭击", "白天发言阶段可自爆带走一人，自爆后白天提前结束"],
+      "abilities": [
+        "夜晚与狼人一起袭击",
+        "白天发言阶段可自爆带走一人，自爆后白天提前结束"
+      ],
       "win_condition": "当狼人数量大于等于好人数量时，狼人阵营获胜",
-      "icon": "🐺"
+      "icon": "🐺",
+      "active": true,
+      "is_wolf_camp": true,
+      "night_action": "target_one",
+      "updated_at": "",
+      "prompt_template": ""
     },
     {
       "code": "BEAUTY",
       "name": "狼美人",
       "camp": "狼人阵营",
       "description": "狼美人每晚可以选择魅惑一名玩家，不能连续两晚选同一人。若狼美人被投票出局或被猎人开枪带走，则被魅惑的玩家随其陪葬死亡（无技能、无遗言）。被女巫毒死、作为最后一只狼出局或被殉情链带走时不触发陪葬。",
-      "abilities": ["夜晚与狼人一起袭击", "每晚魅惑一名玩家（不可连选同一人）", "被票出/被枪杀时被魅惑者陪葬"],
+      "abilities": [
+        "夜晚与狼人一起袭击",
+        "每晚魅惑一名玩家（不可连选同一人）",
+        "被票出/被枪杀时被魅惑者陪葬"
+      ],
       "win_condition": "当狼人数量大于等于好人数量时，狼人阵营获胜",
-      "icon": "💋"
+      "icon": "💋",
+      "active": true,
+      "is_wolf_camp": true,
+      "night_action": "mark",
+      "updated_at": "",
+      "prompt_template": ""
     }
   ]
 }

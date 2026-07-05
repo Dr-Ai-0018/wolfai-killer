@@ -8,6 +8,7 @@ import os
 from fastapi import APIRouter, Depends
 
 from app.core.runtime import get_game_manager, get_normalize_model_ids
+from app.domain.catalog import load_personality_catalog
 from app.services.lookups import build_model_catalog
 from app.domain.presets import build_game_preset_catalog
 
@@ -37,8 +38,7 @@ async def get_roles():
 @router.get("/api/config/personalities")
 async def get_personalities():
     """Get available personalities"""
-    from app.domain.engine import PERSONALITIES
-    return [{"code": p.code, "name": p.name, "description": p.description} for p in PERSONALITIES]
+    return load_personality_catalog()
 
 
 @router.get("/api/config/models")

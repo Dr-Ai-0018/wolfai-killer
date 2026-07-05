@@ -10,7 +10,8 @@ if str(ROOT) not in sys.path:
 
 from app.domain.catalog import Camp, Role
 from app.domain.engine import Player
-from app.domain.setup import assign_mason_peers, build_player_specs, resolve_ai_model_name
+import app.domain.setup as setup_catalog_module
+from app.domain.setup import assign_mason_peers, build_player_specs, draw_personality, resolve_ai_model_name
 
 
 class GameSetupTests(unittest.TestCase):
@@ -83,3 +84,29 @@ class GameSetupTests(unittest.TestCase):
         self.assertEqual(players[1].mason_peers, [2])
         self.assertEqual(players[2].mason_peers, [1])
         self.assertEqual(players[3].mason_peers, [])
+
+    def test_inactive_personality_is_never_drawn(self):
+        original_loader = setup_catalog_module.load_personality_catalog
+        setup_catalog_module.load_personality_catalog = lambda: [
+            {"code": "off", "name": "停用", "description": "", "active": False, "weight": 999},
+            {"code": "on", "name": "启用", "description": "", "active": True, "weight": 1},
+        ]
+        try:
+            drawn = [draw_personality().code for _ in range(100)]
+        finally:
+            setup_catalog_module.load_personality_catalog = original_loader
+
+        self.assertEqual(set(drawn), {"on"})
+
+    def test_zero_weight_personality_is_never_drawn(self):
+        original_loader = setup_catalog_module.load_personality_catalog
+        setup_catalog_module.load_personality_catalog = lambda: [
+            {"code": "zero", "name": "零权重", "description": "", "active": True, "weight": 0},
+            {"code": "normal", "name": "普通", "description": "", "active": True, "weight": 100},
+        ]
+        try:
+            drawn = [draw_personality().code for _ in range(100)]
+        finally:
+            setup_catalog_module.load_personality_catalog = original_loader
+
+        self.assertEqual(set(drawn), {"normal"})

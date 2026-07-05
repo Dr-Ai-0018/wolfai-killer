@@ -1,6 +1,7 @@
 import pathlib
 import sys
 import unittest
+import asyncio
 
 import httpx
 
@@ -14,8 +15,13 @@ from app.routers.admin import (
     build_fetch_models_error_response,
     build_fetch_models_success_response,
     build_god_mode_verify_response,
+    create_admin_role,
+    delete_admin_temper,
+    get_admin_roles,
     probe_gateway_endpoint,
+    update_admin_role_prompt,
 )
+from app.schemas.requests import RoleCreateRequest, RolePromptUpdateRequest
 
 
 class AdminRoutesTests(unittest.TestCase):
@@ -57,6 +63,70 @@ class AdminRoutesTests(unittest.TestCase):
             build_god_mode_verify_response("wrong", "pass"),
             {"success": False, "message": "密码错误"},
         )
+
+    def test_admin_roles_list_endpoint_uses_catalog_service(self):
+        admin_module = __import__("app.routers.admin", fromlist=["catalog_admin"])
+        original = admin_module.catalog_admin.list_roles_with_prompt_overview
+        admin_module.catalog_admin.list_roles_with_prompt_overview = lambda: [{"code": "WOLF"}]
+        try:
+            payload = asyncio.run(get_admin_roles({}))
+        finally:
+            admin_module.catalog_admin.list_roles_with_prompt_overview = original
+
+        self.assertEqual(payload, [{"code": "WOLF"}])
+
+    def test_admin_role_create_endpoint_uses_catalog_service(self):
+        admin_module = __import__("app.routers.admin", fromlist=["catalog_admin"])
+        original = admin_module.catalog_admin.create_role
+        captured = {}
+
+        def fake_create_role(data):
+            captured.update(data)
+            return {"code": data["code"], "active": True}
+
+        admin_module.catalog_admin.create_role = fake_create_role
+        try:
+            payload = asyncio.run(create_admin_role(RoleCreateRequest(code="CUSTOM", name="自定义"), {}))
+        finally:
+            admin_module.catalog_admin.create_role = original
+
+        self.assertEqual(captured["code"], "CUSTOM")
+        self.assertEqual(payload, {"code": "CUSTOM", "active": True})
+
+    def test_admin_role_prompt_endpoint_uses_catalog_service(self):
+        admin_module = __import__("app.routers.admin", fromlist=["catalog_admin"])
+        original = admin_module.catalog_admin.update_role_prompt
+        captured = {}
+
+        def fake_update_role_prompt(code, prompt_template, if_updated_at):
+            captured["code"] = code
+            captured["prompt_template"] = prompt_template
+            captured["if_updated_at"] = if_updated_at
+            return {"code": code, "prompt_template": prompt_template}
+
+        admin_module.catalog_admin.update_role_prompt = fake_update_role_prompt
+        try:
+            payload = asyncio.run(update_admin_role_prompt(
+                "WOLF",
+                RolePromptUpdateRequest(prompt_template="占位 prompt", if_updated_at="v1"),
+                {},
+            ))
+        finally:
+            admin_module.catalog_admin.update_role_prompt = original
+
+        self.assertEqual(captured, {"code": "WOLF", "prompt_template": "占位 prompt", "if_updated_at": "v1"})
+        self.assertEqual(payload, {"code": "WOLF", "prompt_template": "占位 prompt"})
+
+    def test_admin_temper_delete_endpoint_uses_soft_delete(self):
+        admin_module = __import__("app.routers.admin", fromlist=["catalog_admin"])
+        original = admin_module.catalog_admin.soft_delete_temper
+        admin_module.catalog_admin.soft_delete_temper = lambda code: {"code": code, "active": False}
+        try:
+            payload = asyncio.run(delete_admin_temper("calm", {}))
+        finally:
+            admin_module.catalog_admin.soft_delete_temper = original
+
+        self.assertEqual(payload, {"code": "calm", "active": False})
 
     def test_gateway_endpoint_primary_happy_path(self):
         class FakeResponse:

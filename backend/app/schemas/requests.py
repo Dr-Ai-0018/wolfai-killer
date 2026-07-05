@@ -69,6 +69,56 @@ class GatewayFallbackUpsert(BaseModel):
     if_updated_at: Optional[str] = None
 
 
+class RoleUpdateRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=(), extra="allow")
+    if_updated_at: Optional[str] = None
+
+
+class RoleCreateRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=(), extra="allow")
+    code: str
+    name: str
+    camp: str = "好人阵营"
+    description: str = ""
+    abilities: List[str] = []
+    win_condition: str = ""
+    icon: str = ""
+    active: bool = True
+    is_wolf_camp: bool = False
+    night_action: str = "none"
+    prompt_template: str = ""
+    if_updated_at: Optional[str] = None
+
+
+class RolePromptUpdateRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    prompt_template: str = ""
+    if_updated_at: Optional[str] = None
+
+
+class TemperUpdateRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=(), extra="allow")
+    if_updated_at: Optional[str] = None
+
+
+class TemperCreateRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=(), extra="allow")
+    code: str
+    name: str
+    description: str = ""
+    traits: List[str] = []
+    speech_style: str = ""
+    active: bool = True
+    weight: int = 100
+    if_updated_at: Optional[str] = None
+
+
+class TemperPreviewRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    role_code: str
+    scene: str = "白天发言"
+
+
 class ArchiveTagRequest(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
     tags: List[str] = []
@@ -95,7 +145,9 @@ class AdminLoginRequest(BaseModel):
 
 def validate_role_balance(total_players: int, role_config: Optional[Dict[str, int]], num_wolves: int) -> None:
     """校验角色总数与狼人阵营数量是否合理。"""
-    wolf_role_codes = {"WOLF", "WOLF_KING", "WHITE_WOLF", "BEAUTY"}
+    from app.domain.catalog import ROLE_CODE_MAP, WOLF_ROLES
+
+    wolf_role_codes = {code for code, role in ROLE_CODE_MAP.items() if role in WOLF_ROLES}
     configured_wolves = num_wolves
 
     if role_config:

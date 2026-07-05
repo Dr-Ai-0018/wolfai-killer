@@ -34,6 +34,12 @@ from app.schemas.requests import (
     FetchModelsRequest,
     GatewayFallbackUpsert,
     GatewayPrimaryUpdate,
+    RoleCreateRequest,
+    RolePromptUpdateRequest,
+    RoleUpdateRequest,
+    TemperCreateRequest,
+    TemperPreviewRequest,
+    TemperUpdateRequest,
 )
 from app.services.archives_service import (
     cleanup_archives,
@@ -42,6 +48,7 @@ from app.services.archives_service import (
     get_archive_dashboard,
     tag_archive,
 )
+from app.services import catalog_admin
 from app.services.lookups import build_stats_overview_payload, get_stats_game_detail_or_404
 from app.services.stats_facade import stats_manager
 from app.services.telemetry_service import (
@@ -158,6 +165,14 @@ def build_god_mode_verify_response(password: str, expected_password: Optional[st
 
 def get_set_key():
     return set_key
+
+
+def _admin_catalog_error(error: Exception) -> HTTPException:
+    if isinstance(error, KeyError):
+        return HTTPException(status_code=404, detail="资源不存在")
+    if isinstance(error, ValueError):
+        return HTTPException(status_code=409, detail=str(error))
+    return HTTPException(status_code=400, detail=str(error))
 
 
 async def get_current_admin(credentials: HTTPAuthorizationCredentials = Depends(security)):
@@ -363,6 +378,135 @@ async def test_gateway(
         return build_fetch_models_error_response(e)
     except Exception as e:
         return {"success": False, "message": str(e)}
+
+
+# ---------- 司二 · roles / 司三 · tempers ----------
+
+
+@router.get("/roles")
+async def get_admin_roles(_: dict = Depends(get_current_admin)):
+    return catalog_admin.list_roles_with_prompt_overview()
+
+
+@router.get("/roles/{code}")
+async def get_admin_role(code: str, _: dict = Depends(get_current_admin)):
+    try:
+        return catalog_admin.get_role(code)
+    except KeyError as e:
+        raise _admin_catalog_error(e) from e
+
+
+@router.put("/roles/{code}")
+async def update_admin_role(
+    code: str,
+    request: RoleUpdateRequest,
+    _: dict = Depends(get_current_admin),
+):
+    try:
+        return catalog_admin.update_role(
+            code,
+            request.model_dump(exclude_none=True),
+            request.if_updated_at,
+        )
+    except (KeyError, ValueError) as e:
+        raise _admin_catalog_error(e) from e
+
+
+@router.post("/roles")
+async def create_admin_role(
+    request: RoleCreateRequest,
+    _: dict = Depends(get_current_admin),
+):
+    try:
+        return catalog_admin.create_role(request.model_dump(exclude_none=True))
+    except ValueError as e:
+        raise _admin_catalog_error(e) from e
+
+
+@router.delete("/roles/{code}")
+async def delete_admin_role(code: str, _: dict = Depends(get_current_admin)):
+    try:
+        return catalog_admin.soft_delete_role(code)
+    except KeyError as e:
+        raise _admin_catalog_error(e) from e
+
+
+@router.get("/roles/{code}/prompt")
+async def get_admin_role_prompt(code: str, _: dict = Depends(get_current_admin)):
+    try:
+        return catalog_admin.get_role_prompt(code)
+    except KeyError as e:
+        raise _admin_catalog_error(e) from e
+
+
+@router.put("/roles/{code}/prompt")
+async def update_admin_role_prompt(
+    code: str,
+    request: RolePromptUpdateRequest,
+    _: dict = Depends(get_current_admin),
+):
+    try:
+        return catalog_admin.update_role_prompt(code, request.prompt_template, request.if_updated_at)
+    except (KeyError, ValueError) as e:
+        raise _admin_catalog_error(e) from e
+
+
+@router.get("/tempers")
+async def get_admin_tempers(_: dict = Depends(get_current_admin)):
+    return catalog_admin.list_tempers()
+
+
+@router.put("/tempers/{code}")
+async def update_admin_temper(
+    code: str,
+    request: TemperUpdateRequest,
+    _: dict = Depends(get_current_admin),
+):
+    try:
+        return catalog_admin.update_temper(
+            code,
+            request.model_dump(exclude_none=True),
+            request.if_updated_at,
+        )
+    except (KeyError, ValueError) as e:
+        raise _admin_catalog_error(e) from e
+
+
+@router.post("/tempers")
+async def create_admin_temper(
+    request: TemperCreateRequest,
+    _: dict = Depends(get_current_admin),
+):
+    try:
+        return catalog_admin.create_temper(request.model_dump(exclude_none=True))
+    except ValueError as e:
+        raise _admin_catalog_error(e) from e
+
+
+@router.delete("/tempers/{code}")
+async def delete_admin_temper(code: str, _: dict = Depends(get_current_admin)):
+    try:
+        return catalog_admin.soft_delete_temper(code)
+    except KeyError as e:
+        raise _admin_catalog_error(e) from e
+
+
+@router.post("/tempers/{code}/preview")
+async def preview_admin_temper(
+    code: str,
+    request: TemperPreviewRequest,
+    _: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+):
+    try:
+        return await catalog_admin.preview_temper_with_role(
+            game_manager.config,
+            code,
+            request.role_code,
+            request.scene,
+        )
+    except KeyError as e:
+        raise _admin_catalog_error(e) from e
 
 
 # ---------- 司七 · telemetry / admin stats ----------
