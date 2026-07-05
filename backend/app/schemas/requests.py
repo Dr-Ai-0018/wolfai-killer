@@ -142,6 +142,26 @@ class TacticPreviewRequest(BaseModel):
     model: Optional[str] = None
 
 
+class RulesUpdateRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=(), extra="allow")
+    if_updated_at: Optional[str] = None
+
+
+class PresetCreateRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    id: str
+    name: str
+    description: str = ""
+    total_players: int
+    num_wolves: int
+    role_config: Dict[str, int]
+    builtin: bool = False
+
+
+class PresetUpdateRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=(), extra="allow")
+
+
 class ArchiveTagRequest(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
     tags: List[str] = []

@@ -59,6 +59,8 @@ class _OrchestrationMixin:
 
     async def wait_for_human(self, seat: int, action_type: str, options: Dict[str, Any], timeout: int = 120) -> Any:
         """Wait for human player action"""
+        if timeout == 120:
+            timeout = int(self.get_rule("defaults.human_action_timeout", 120))
         return await wait_for_human_action(self, seat, action_type, options, timeout=timeout)
 
     def submit_human_action(self, seat: int, action_data: Any) -> bool:

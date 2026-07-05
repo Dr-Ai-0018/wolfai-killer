@@ -17,6 +17,7 @@ from app.domain.loop import run_game_round
 from app.services.stats_facade import stats_manager
 from app.services.task_runner import spawn_engine_task
 from app.services.admin_config import ensure_gateway_config
+from app.services.rules import ensure_rules_config
 
 
 def normalize_model_ids(raw_models: Any) -> List[str]:
@@ -75,6 +76,14 @@ def load_game_manager_config(base_dir: str) -> Dict[str, Any]:
     if "api" not in config:
         config["api"] = {}
     ensure_gateway_config(config)
+    rules = ensure_rules_config(config)
+    game_config = config.get("game") if isinstance(config.get("game"), dict) else {}
+    if "default_players" in game_config:
+        rules["defaults"]["total_players"] = int(game_config.get("default_players") or rules["defaults"]["total_players"])
+    if "default_wolves" in game_config:
+        rules["defaults"]["num_wolves"] = int(game_config.get("default_wolves") or rules["defaults"]["num_wolves"])
+    if "human_action_timeout" in game_config:
+        rules["defaults"]["human_action_timeout"] = int(game_config.get("human_action_timeout") or rules["defaults"]["human_action_timeout"])
 
     api_key = os.getenv("WEREWOLF_API_KEY")
     if api_key:
@@ -102,6 +111,7 @@ def load_game_manager_config(base_dir: str) -> Dict[str, Any]:
 
     config["models"] = normalize_model_ids(config.get("models", []))
     ensure_gateway_config(config)
+    ensure_rules_config(config)
     return config
 
 
@@ -123,6 +133,11 @@ class GameManager:
 
     def load_config(self):
         self.config = load_game_manager_config(self.base_dir)
+
+    def get_rule(self, path: str, default: Any = None) -> Any:
+        from app.services.rules import get_rule_from_config
+
+        return get_rule_from_config(self.config, path, default)
 
     def get_avatars(self) -> List[str]:
         return list_avatar_files(self.base_dir)

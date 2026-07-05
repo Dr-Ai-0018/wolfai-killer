@@ -311,6 +311,22 @@ class ExtensionRoleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(engine.check_winner(), "天使阵营")
         self.assertTrue(any(log["type"] == "angel_victory" for log in engine.logs))
 
+    async def test_rules_can_disable_angel_first_day_victory(self):
+        engine = make_engine("test-angel-rule-disabled")
+        engine.config["rules"]["first_night"]["angel_can_win"] = False
+        engine.players = {
+            1: Player(seat=1, role=Role.ANGEL, camp=Camp.GOOD, is_human=True),
+            2: Player(seat=2, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+            3: Player(seat=3, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+        }
+        engine.day_count = 1
+
+        eliminated = await engine.eliminate_player(1, "vote", allow_hunter=False)
+
+        self.assertEqual(eliminated, [1])
+        self.assertNotEqual(engine.check_winner(), "天使阵营")
+        self.assertFalse(any(log["type"] == "angel_victory" for log in engine.logs))
+
     async def test_angel_wins_if_killed_by_wolves_on_first_night(self):
         engine = make_engine("test-angel-wolf-win")
         engine.players = {
@@ -440,6 +456,29 @@ class ExtensionRoleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(engine.players[3].alive)
         self.assertTrue(engine.players[4].alive)
 
+    async def test_rules_can_allow_wolf_king_poison_shot(self):
+        engine = make_engine("test-wolf-king-poison-rule")
+        engine.config["rules"]["wolf_king_shoot_causes"].append("poison")
+        engine.players = {
+            1: Player(seat=1, role=Role.WOLF_KING, camp=Camp.WOLF, is_human=True),
+            2: Player(seat=2, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+            3: Player(seat=3, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+            4: Player(seat=4, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+        }
+
+        async def fake_wait_for_human(seat, action_type, options, timeout=120):
+            if action_type == "wolf_king":
+                return {"target": 3}
+            return None
+
+        engine.wait_for_human = fake_wait_for_human  # type: ignore[method-assign]
+
+        eliminated = await engine.eliminate_player(1, "poison", allow_hunter=False)
+
+        self.assertIn(1, eliminated)
+        self.assertFalse(engine.players[3].alive)
+        self.assertTrue(any(log["type"] == "wolf_king" and (log.get("meta") or {}).get("target") == 3 for log in engine.logs))
+
     async def test_beauty_vote_out_drags_charm_target_silently(self):
         engine = make_engine("test-beauty-charm-chain")
         engine.players = {
@@ -463,6 +502,22 @@ class ExtensionRoleTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(engine.players[3].alive)
         self.assertFalse(hunter_called["called"])
         self.assertTrue(any(log["type"] == "beauty_charm_chain" for log in engine.logs))
+
+    async def test_rules_can_disable_beauty_vote_chain(self):
+        engine = make_engine("test-beauty-vote-rule-disabled")
+        engine.config["rules"]["beauty_chain_causes"] = ["hunter_shot", "wolf_king_shot"]
+        engine.players = {
+            1: Player(seat=1, role=Role.BEAUTY, camp=Camp.WOLF, is_human=True, charm_target=3),
+            2: Player(seat=2, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+            3: Player(seat=3, role=Role.HUNTER, camp=Camp.GOOD, is_human=False),
+            4: Player(seat=4, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+        }
+
+        eliminated = await engine.eliminate_player(1, "vote", allow_hunter=False)
+
+        self.assertEqual(eliminated, [1])
+        self.assertTrue(engine.players[3].alive)
+        self.assertFalse(any(log["type"] == "beauty_charm_chain" for log in engine.logs))
 
     async def test_beauty_poisoned_does_not_drag_charm_target(self):
         engine = make_engine("test-beauty-poison")

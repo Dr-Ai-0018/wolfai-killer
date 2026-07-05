@@ -66,7 +66,12 @@ class _QueriesMixin:
         self.add_log("system", "长老以非狼人袭击的方式死亡，村庄神职能力失效。")
 
     def should_disable_powers_for_elder(self, cause: str) -> bool:
-        return should_disable_powers_for_elder(cause)
+        return should_disable_powers_for_elder(cause, self.config)
+
+    def get_rule(self, path: str, default: Any = None) -> Any:
+        from app.services.rules import get_rule_from_config
+
+        return get_rule_from_config(self.config, path, default)
 
     async def awaken_wild_children_for_idol(self, dead_seat: int) -> list[int]:
         awakened = awaken_wild_children(self.players, dead_seat)

@@ -13,11 +13,13 @@ from app.domain.resolution import (
     find_lover_chain_target,
     resolve_immediate_elimination_rule,
 )
+from app.services.rules import get_rule_from_config
 
 
 async def resolve_immediate_elimination(engine: Any, seat: int, cause: str) -> Optional[List[int]]:
     player = engine.players[seat]
-    immediate_effect = resolve_immediate_elimination_rule(player, cause, engine.day_count)
+    engine_config = getattr(engine, "config", {})
+    immediate_effect = resolve_immediate_elimination_rule(player, cause, engine.day_count, engine_config)
     if not immediate_effect:
         return None
 
@@ -90,7 +92,7 @@ def apply_primary_elimination(engine: Any, seat: int, cause: str) -> List[int]:
         if lover.role == Role.ELDER and engine.should_disable_powers_for_elder("lover_suicide"):
             engine.disable_good_powers()
 
-    charm_seat = find_beauty_charm_chain_target(engine.players, seat, cause)
+    charm_seat = find_beauty_charm_chain_target(engine.players, seat, cause, getattr(engine, "config", {}))
     if charm_seat and charm_seat not in eliminated:
         charm = engine.players[charm_seat]
         charm.alive = False
@@ -200,7 +202,8 @@ async def resolve_wolf_king_chain(
     """狼王在被票/被刀/被枪带走时开枪。仅对本次直接出局者触发，殉情/陪葬等链式死亡不触发。"""
     if not allow_wolf_king:
         return
-    if cause not in WOLF_KING_SHOOT_CAUSES:
+    causes = set(get_rule_from_config(getattr(engine, "config", {}), "wolf_king_shoot_causes", WOLF_KING_SHOOT_CAUSES))
+    if cause not in causes:
         return
     if primary_seat not in eliminated:
         return

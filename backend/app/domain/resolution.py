@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from app.domain.catalog import Camp, Role
+from app.services.rules import get_rule_from_config
 
 
 @dataclass(frozen=True)
@@ -39,14 +40,21 @@ def determine_winner(players: Dict[int, Any], angel_victory_seat: Optional[int])
     return None
 
 
-def should_disable_powers_for_elder(cause: str) -> bool:
+def should_disable_powers_for_elder(cause: str, config: Optional[Dict[str, Any]] = None) -> bool:
     """长老以何种死因触发神职失效。"""
-    return cause not in {"wolf_kill", "lover_suicide"}
+    causes = set(get_rule_from_config(config or {}, "elder_powers_lost_causes", []))
+    return cause in causes
 
 
-def resolve_immediate_elimination_rule(player: Any, cause: str, day_count: int) -> Optional[EliminationRuleEffect]:
+def resolve_immediate_elimination_rule(
+    player: Any,
+    cause: str,
+    day_count: int,
+    config: Optional[Dict[str, Any]] = None,
+) -> Optional[EliminationRuleEffect]:
     """处理淘汰前立即生效的特殊规则。"""
-    if player.role == Role.ANGEL and player.angel_active and cause in {"wolf_kill", "vote"} and day_count <= 1:
+    angel_can_win = bool(get_rule_from_config(config or {}, "first_night.angel_can_win", True))
+    if player.role == Role.ANGEL and player.angel_active and angel_can_win and cause in {"wolf_kill", "vote"} and day_count <= 1:
         player.alive = False
         player.angel_active = False
         return EliminationRuleEffect("angel_victory", player.seat, cause, player.role.value)
@@ -94,12 +102,18 @@ BEAUTY_CHAIN_CAUSES = {"vote", "hunter_shot", "wolf_king_shot"}
 WOLF_KING_SHOOT_CAUSES = {"vote", "wolf_kill", "hunter_shot", "wolf_king_shot", "white_wolf_explode"}
 
 
-def find_beauty_charm_chain_target(players: Dict[int, Any], seat: int, cause: str) -> Optional[int]:
+def find_beauty_charm_chain_target(
+    players: Dict[int, Any],
+    seat: int,
+    cause: str,
+    config: Optional[Dict[str, Any]] = None,
+) -> Optional[int]:
     """狼美人因可触发死因出局时，返回需陪葬的被魅惑者座位号。"""
     player = players[seat]
     if player.role != Role.BEAUTY:
         return None
-    if cause not in BEAUTY_CHAIN_CAUSES:
+    causes = set(get_rule_from_config(config or {}, "beauty_chain_causes", BEAUTY_CHAIN_CAUSES))
+    if cause not in causes:
         return None
 
     charm_seat = player.charm_target

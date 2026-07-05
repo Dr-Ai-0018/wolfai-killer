@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.domain.catalog import Role
 from app.domain.vote import (
@@ -23,8 +23,8 @@ from app.domain.vote import (
 )
 
 
-async def collect_vote_round(engine: Any) -> Tuple[Dict[int, int], Dict[int, int]]:
-    candidates = engine.get_alive_seats()
+async def collect_vote_round(engine: Any, candidates_override: Optional[List[int]] = None) -> Tuple[Dict[int, int], Dict[int, int]]:
+    candidates = candidates_override or engine.get_alive_seats()
     votes: Dict[int, int] = {}
     last_voter_by_target: Dict[int, int] = {}
 
@@ -79,6 +79,31 @@ async def resolve_vote_outcome(engine: Any, votes: Dict[int, int], last_voter_by
             payload = build_vote_eliminate_log(resolution, eliminated_chain)
         else:
             payload = build_vote_result_log(resolution)
+        engine.add_log(payload["type"], payload["content"], meta=payload["meta"])
+        return
+
+    tie_resolution = engine.get_rule("vote.tie_resolution", "scapegoat_or_skip") if hasattr(engine, "get_rule") else "scapegoat_or_skip"
+    if tie_resolution == "revote":
+        max_rounds = int(engine.get_rule("vote.revote_max_rounds", 2)) if hasattr(engine, "get_rule") else 2
+        current_resolution = resolution
+        for _ in range(max_rounds):
+            revote_votes, revote_last_voter = await collect_vote_round(engine, list(current_resolution.top_targets))
+            revote_resolution = resolve_vote_round(revote_votes)
+            if not revote_resolution:
+                break
+            if not revote_resolution.is_tie:
+                eliminated = revote_resolution.eliminated_seat
+                assert eliminated is not None
+                eliminated_chain = await engine.eliminate_player(
+                    eliminated,
+                    "vote",
+                    context={"last_voter": revote_last_voter.get(eliminated), "revote": True},
+                )
+                payload = build_vote_eliminate_log(revote_resolution, eliminated_chain) if eliminated_chain else build_vote_result_log(revote_resolution)
+                engine.add_log(payload["type"], payload["content"], meta=payload["meta"])
+                return
+            current_resolution = revote_resolution
+        payload = build_vote_tie_log(current_resolution)
         engine.add_log(payload["type"], payload["content"], meta=payload["meta"])
         return
 

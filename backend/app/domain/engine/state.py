@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 
 from app.services.admin_config import ensure_gateway_config, resolve_api_key
 from app.services.llm_client import Endpoint, LLMClient
+from app.services.rules import ensure_rules_config
 from app.domain.catalog import (
     Camp,
     DEFAULT_MODEL_POOL,
@@ -189,6 +190,7 @@ class GameEngineBase:
     def __init__(self, game_id: str, config: Dict[str, Any], god_mode_password: Optional[str] = None):
         self.game_id = game_id
         self.config = config
+        ensure_rules_config(self.config)
         self.players: Dict[int, Player] = {}
         self.total_players = 0
         self.num_wolves = 0
@@ -244,8 +246,13 @@ class GameEngineBase:
         self.api_base_url = str(primary.get("base_url") or api_config.get("base_url", "https://api.killerbest.com")).rstrip("/")
         self.api_v1_base_url = self.api_base_url if self.api_base_url.endswith("/v1") else f"{self.api_base_url}/v1"
         self.api_key = resolve_api_key(api_config, primary)
-        self.default_timeout = api_config.get("default_timeout", 60)
+        timeout_upper = int(self.config.get("rules", {}).get("defaults", {}).get("ai_action_timeout_upper", 90) or 90)
+        self.default_timeout = min(float(api_config.get("default_timeout", 60)), timeout_upper)
         self.model_timeout_map = api_config.get("model_timeout_map", {})
+        self.model_timeout_map = {
+            model: min(float(timeout), timeout_upper)
+            for model, timeout in self.model_timeout_map.items()
+        } if isinstance(self.model_timeout_map, dict) else {}
         self.models_pool = normalize_model_ids(config.get("models", DEFAULT_MODEL_POOL))
         retry_policy = api_config.get("retry_policy", {})
         endpoints = [

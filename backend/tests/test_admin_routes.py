@@ -2,6 +2,8 @@ import pathlib
 import sys
 import unittest
 import asyncio
+import tempfile
+import yaml
 
 import httpx
 from fastapi import HTTPException
@@ -18,14 +20,17 @@ from app.routers.admin import (
     build_god_mode_verify_response,
     create_admin_role,
     delete_admin_temper,
+    delete_admin_rule_preset,
     get_admin_tactic_variables,
     get_admin_tactics,
     get_admin_roles,
+    get_admin_rules,
     preview_admin_tactic,
     probe_gateway_endpoint,
+    update_admin_rules,
     update_admin_role_prompt,
 )
-from app.schemas.requests import RoleCreateRequest, RolePromptUpdateRequest, TacticPreviewRequest
+from app.schemas.requests import RoleCreateRequest, RolePromptUpdateRequest, RulesUpdateRequest, TacticPreviewRequest
 
 
 class AdminRoutesTests(unittest.TestCase):
@@ -177,6 +182,74 @@ class AdminRoutesTests(unittest.TestCase):
 
         self.assertEqual(cm.exception.status_code, 400)
         self.assertIn("context", cm.exception.detail)
+
+    def test_admin_rules_deep_merge_preserves_unmentioned_fields(self):
+        admin_module = __import__("app.routers.admin", fromlist=["get_gateway_paths"])
+
+        class FakeGameManager:
+            config = {
+                "rules": {
+                    "defaults": {"total_players": 12, "num_wolves": 3, "human_action_timeout": 120, "ai_action_timeout_upper": 90},
+                    "vote": {"tie_resolution": "scapegoat_or_skip", "allow_abstain": True, "revote_max_rounds": 2},
+                    "first_night": {"protect_all": True, "angel_can_win": True},
+                    "updated_at": "v1",
+                }
+            }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = pathlib.Path(tmp) / "config.yaml"
+            config_path.write_text("rules: {}\n", encoding="utf-8")
+            original_paths = admin_module.get_gateway_paths
+            admin_module.get_gateway_paths = lambda: (str(pathlib.Path(tmp) / ".env"), str(config_path))
+            try:
+                payload = asyncio.run(update_admin_rules(
+                    RulesUpdateRequest(if_updated_at="v1", vote={"tie_resolution": "revote"}),
+                    {},
+                    FakeGameManager(),
+                ))
+                written = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+            finally:
+                admin_module.get_gateway_paths = original_paths
+
+        self.assertEqual(payload["vote"]["tie_resolution"], "revote")
+        self.assertEqual(payload["vote"]["revote_max_rounds"], 2)
+        self.assertEqual(payload["defaults"]["total_players"], 12)
+        self.assertEqual(written["rules"]["vote"]["tie_resolution"], "revote")
+
+    def test_admin_rules_if_updated_at_conflict_returns_409(self):
+        class FakeGameManager:
+            config = {"rules": {"updated_at": "fresh"}}
+
+        with self.assertRaises(HTTPException) as cm:
+            asyncio.run(update_admin_rules(
+                RulesUpdateRequest(if_updated_at="stale", vote={"tie_resolution": "revote"}),
+                {},
+                FakeGameManager(),
+            ))
+
+        self.assertEqual(cm.exception.status_code, 409)
+
+    def test_admin_rules_get_returns_rules_tree(self):
+        class FakeGameManager:
+            config = {"rules": {"updated_at": "v1"}}
+
+        payload = asyncio.run(get_admin_rules({}, FakeGameManager()))
+
+        self.assertIn("defaults", payload)
+        self.assertEqual(payload["updated_at"], "v1")
+
+    def test_admin_builtin_preset_delete_returns_403(self):
+        admin_module = __import__("app.routers.admin", fromlist=["delete_game_preset"])
+        original = admin_module.delete_game_preset
+        admin_module.delete_game_preset = lambda preset_id: (_ for _ in ()).throw(PermissionError("builtin=true 的预设不能删除"))
+        try:
+            with self.assertRaises(HTTPException) as cm:
+                asyncio.run(delete_admin_rule_preset("standard_6p", {}))
+        finally:
+            admin_module.delete_game_preset = original
+
+        self.assertEqual(cm.exception.status_code, 403)
+        self.assertIn("builtin=true", cm.exception.detail)
 
     def test_gateway_endpoint_primary_happy_path(self):
         class FakeResponse:

@@ -37,3 +37,38 @@ game:
   default_players: 12
   default_wolves: 3
   human_action_timeout: 120  # seconds for human player to act
+
+rules:
+  defaults:
+    total_players: 12
+    num_wolves: 3
+    human_action_timeout: 120
+    ai_action_timeout_upper: 90
+  first_night:
+    protect_all: true
+    angel_can_win: true
+  vote:
+    tie_resolution: scapegoat_or_skip
+    allow_abstain: true
+    revote_max_rounds: 2
+  beauty_chain_causes:
+    - vote
+    - hunter_shot
+    - wolf_king_shot
+  wolf_king_shoot_causes:
+    - vote
+    - wolf_kill
+    - hunter_shot
+    - wolf_king_shot
+    - white_wolf_explode
+  elder_powers_lost_causes:
+    - vote
+    - poison
+    - hunter_shot
+    - wolf_king_shot
+    - white_wolf_explode
+    - scapegoat
+    - super_saint
+  wolf_explode: true
+  presets_editable: true
+  updated_at: ""

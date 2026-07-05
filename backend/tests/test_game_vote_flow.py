@@ -22,6 +22,17 @@ class VoteFlowEngineStub:
         self.eliminate_calls = []
         self.scapegoat_choices = []
         self.state_emits = 0
+        self.rules = {"vote": {"tie_resolution": "scapegoat_or_skip", "revote_max_rounds": 2}}
+        self.vote_rounds = []
+
+    def get_rule(self, path, default=None):
+        current = self.rules
+        for part in path.split("."):
+            if isinstance(current, dict) and part in current:
+                current = current[part]
+            else:
+                return default
+        return current
 
     def get_alive_seats(self):
         return [seat for seat, player in self.players.items() if player.alive]
@@ -33,9 +44,16 @@ class VoteFlowEngineStub:
         self.state_emits += 1
 
     async def wait_for_human(self, seat, action_type, options):
+        if self.vote_rounds and action_type == "vote":
+            return {"target": self.vote_rounds[0].get(seat)}
         return {"target": self.human_votes.get(seat)}
 
     async def generate_ai_vote(self, player, valid_targets, votes):
+        if self.vote_rounds:
+            value = self.vote_rounds[0].get(player.seat)
+            if player.seat == max(seat for seat in self.players):
+                self.vote_rounds.pop(0)
+            return value
         return self.ai_votes.get(player.seat)
 
     async def eliminate_player(self, seat, cause, allow_hunter=True, context=None):
@@ -115,6 +133,23 @@ class GameVoteFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(engine.scapegoat_choices, [1])
         self.assertTrue(any(log["type"] == "scapegoat_choice" for log in engine.logs))
         self.assertTrue(any("替罪羊替死出局" in log["content"] for log in engine.logs))
+
+    async def test_resolve_vote_outcome_revotes_on_tie_when_configured(self):
+        engine = VoteFlowEngineStub()
+        engine.rules["vote"]["tie_resolution"] = "revote"
+        engine.players = {
+            1: Player(seat=1, role=Role.VILLAGER, camp=Camp.GOOD, is_human=True),
+            2: Player(seat=2, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+            3: Player(seat=3, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+            4: Player(seat=4, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+        }
+        engine.vote_rounds = [{1: 2, 2: 3, 3: 2, 4: 2}]
+
+        await resolve_vote_outcome(engine, {1: 2, 2: 3, 3: 2, 4: 3}, {2: 3, 3: 4})
+
+        self.assertEqual(engine.eliminate_calls[0]["seat"], 2)
+        self.assertEqual(engine.eliminate_calls[0]["cause"], "vote")
+        self.assertEqual(engine.eliminate_calls[0]["context"], {"last_voter": 4, "revote": True})
 
 
 if __name__ == "__main__":

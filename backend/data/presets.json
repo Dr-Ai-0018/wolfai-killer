@@ -1,0 +1,55 @@
+{
+  "presets": [
+    {
+      "id": "standard_6p",
+      "name": "标准六人局",
+      "description": "2狼 + 预言家 + 女巫 + 守卫 + 村民，适合快速验证核心昼夜流程。",
+      "total_players": 6,
+      "num_wolves": 2,
+      "role_config": {
+        "WOLF": 2,
+        "SEER": 1,
+        "WITCH": 1,
+        "GUARD": 1,
+        "VILLAGER": 1
+      },
+      "builtin": true,
+      "updated_at": ""
+    },
+    {
+      "id": "lovers_7p",
+      "name": "情侣七人局",
+      "description": "在核心板子中加入丘比特，用于验证情侣链和第三方压力。",
+      "total_players": 7,
+      "num_wolves": 2,
+      "role_config": {
+        "WOLF": 2,
+        "CUPID": 1,
+        "SEER": 1,
+        "WITCH": 1,
+        "GUARD": 1,
+        "VILLAGER": 1
+      },
+      "builtin": true,
+      "updated_at": ""
+    },
+    {
+      "id": "advanced_8p",
+      "name": "进阶八人局",
+      "description": "加入白痴、长老、替罪羊与狐狸中的低耦合扩展角色，用于评估信息与投票平衡。",
+      "total_players": 8,
+      "num_wolves": 2,
+      "role_config": {
+        "WOLF": 2,
+        "SEER": 1,
+        "WITCH": 1,
+        "IDIOT": 1,
+        "ELDER": 1,
+        "FOX": 1,
+        "VILLAGER": 1
+      },
+      "builtin": true,
+      "updated_at": ""
+    }
+  ]
+}

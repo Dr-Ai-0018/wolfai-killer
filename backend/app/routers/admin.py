@@ -34,15 +34,24 @@ from app.schemas.requests import (
     FetchModelsRequest,
     GatewayFallbackUpsert,
     GatewayPrimaryUpdate,
+    PresetCreateRequest,
+    PresetUpdateRequest,
     RoleCreateRequest,
     RolePromptUpdateRequest,
     RoleUpdateRequest,
+    RulesUpdateRequest,
     TacticCreateRequest,
     TacticPreviewRequest,
     TacticUpdateRequest,
     TemperCreateRequest,
     TemperPreviewRequest,
     TemperUpdateRequest,
+)
+from app.domain.presets import (
+    build_game_preset_catalog,
+    create_game_preset,
+    delete_game_preset,
+    update_game_preset,
 )
 from app.services.archives_service import (
     cleanup_archives,
@@ -55,6 +64,7 @@ from app.services import catalog_admin, prompt_repo
 from app.services.lookups import build_stats_overview_payload, get_stats_game_detail_or_404
 from app.services.llm_client import LLMError
 from app.services.prompt_repo import PromptRenderError
+from app.services.rules import ensure_rules_config, update_rules_config
 from app.services.stats_facade import stats_manager
 from app.services.telemetry_service import (
     build_health_payload,
@@ -189,6 +199,16 @@ def _admin_tactic_error(error: Exception) -> HTTPException:
         return HTTPException(status_code=409, detail=str(error))
     if isinstance(error, LLMError):
         return HTTPException(status_code=502, detail=str(error))
+    return HTTPException(status_code=400, detail=str(error))
+
+
+def _admin_rules_error(error: Exception) -> HTTPException:
+    if isinstance(error, KeyError):
+        return HTTPException(status_code=404, detail="资源不存在")
+    if isinstance(error, PermissionError):
+        return HTTPException(status_code=403, detail=str(error))
+    if isinstance(error, ValueError):
+        return HTTPException(status_code=409, detail=str(error))
     return HTTPException(status_code=400, detail=str(error))
 
 
@@ -603,6 +623,69 @@ async def preview_admin_tactic(
         )
     except (KeyError, PromptRenderError, LLMError, ValueError) as e:
         raise _admin_tactic_error(e) from e
+
+
+@router.get("/rules")
+async def get_admin_rules(
+    _: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+):
+    return ensure_rules_config(game_manager.config)
+
+
+@router.put("/rules")
+async def update_admin_rules(
+    request: RulesUpdateRequest,
+    _: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+):
+    _, config_path = get_gateway_paths()
+    try:
+        return update_rules_config(
+            game_config=game_manager.config,
+            config_path=config_path,
+            patch=request.model_dump(exclude_none=True),
+            if_updated_at=request.if_updated_at,
+        )
+    except ValueError as e:
+        raise _admin_rules_error(e) from e
+
+
+@router.get("/rules/presets")
+async def get_admin_rule_presets(_: dict = Depends(get_current_admin)):
+    return build_game_preset_catalog()
+
+
+@router.post("/rules/presets")
+async def create_admin_rule_preset(
+    request: PresetCreateRequest,
+    _: dict = Depends(get_current_admin),
+):
+    try:
+        return create_game_preset(request.model_dump())
+    except ValueError as e:
+        raise _admin_rules_error(e) from e
+
+
+@router.put("/rules/presets/{preset_id}")
+async def update_admin_rule_preset(
+    preset_id: str,
+    request: PresetUpdateRequest,
+    _: dict = Depends(get_current_admin),
+):
+    try:
+        return update_game_preset(preset_id, request.model_dump(exclude_none=True))
+    except (KeyError, ValueError) as e:
+        raise _admin_rules_error(e) from e
+
+
+@router.delete("/rules/presets/{preset_id}")
+async def delete_admin_rule_preset(preset_id: str, _: dict = Depends(get_current_admin)):
+    try:
+        delete_game_preset(preset_id)
+        return {"success": True}
+    except (KeyError, PermissionError) as e:
+        raise _admin_rules_error(e) from e
 
 
 # ---------- 司七 · telemetry / admin stats ----------
