@@ -3,6 +3,23 @@
 api:
   base_url: "https://api.killerbest.com/v1"
   api_key: ""  # Set via environment variable WEREWOLF_API_KEY
+  primary:
+    base_url: "https://api.killerbest.com/v1"
+    api_key_ref: WEREWOLF_API_KEY
+  fallbacks: []
+  retry_policy:
+    max_attempts_per_endpoint: 3
+    backoff_seconds:
+      - 0.6
+      - 1.8
+    retryable_http:
+      - 408
+      - 425
+      - 429
+      - 500
+      - 502
+      - 503
+      - 504
   default_timeout: 60
   model_timeout_map:
     gpt-5.2: 90

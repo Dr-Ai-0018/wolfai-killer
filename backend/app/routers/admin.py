@@ -12,7 +12,16 @@ from dotenv import set_key
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from app.services.admin_config import fetch_remote_model_ids, update_admin_config_state
+from app.services.admin_config import (
+    build_gateway_payload,
+    delete_fallback_gateway,
+    ensure_gateway_config,
+    fetch_remote_model_ids,
+    resolve_api_key,
+    update_admin_config_state,
+    update_primary_gateway,
+    upsert_fallback_gateway,
+)
 from app.core.auth import create_admin_token, get_admin_password, verify_token
 from app.core.runtime import get_game_manager, get_normalize_model_ids
 from app.services.lookups import build_admin_config_payload
@@ -23,6 +32,8 @@ from app.schemas.requests import (
     ArchiveDeleteRequest,
     ArchiveTagRequest,
     FetchModelsRequest,
+    GatewayFallbackUpsert,
+    GatewayPrimaryUpdate,
 )
 from app.services.archives_service import (
     cleanup_archives,
@@ -108,6 +119,34 @@ def build_fetch_models_error_response(error: Exception) -> Dict[str, Any]:
     return {"success": False, "message": message}
 
 
+def get_gateway_paths() -> tuple[str, str]:
+    return os.path.join(BACKEND_DIR, ".env"), os.path.join(BACKEND_DIR, "config.yaml")
+
+
+async def probe_gateway_endpoint(api_config: Dict[str, Any], endpoint: Dict[str, Any]) -> Dict[str, Any]:
+    base_url = str(endpoint.get("base_url") or "").rstrip("/")
+    api_key = resolve_api_key(api_config, endpoint)
+    if not base_url:
+        raise ValueError("API 地址不能为空")
+    if not api_key:
+        raise ValueError("API Key 未配置")
+    url = base_url if base_url.endswith("/v1") else f"{base_url}/v1"
+    async with httpx.AsyncClient(timeout=10) as client:
+        resp = await client.get(
+            f"{url}/models",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+        )
+        resp.raise_for_status()
+        data = resp.json()
+    model_ids = []
+    if isinstance(data, dict) and isinstance(data.get("data"), list):
+        model_ids = [item.get("id") for item in data["data"] if isinstance(item, dict) and item.get("id")]
+    return {"success": True, "endpoint": endpoint.get("id", "primary"), "model_ids": model_ids, "total": len(model_ids)}
+
+
 def build_god_mode_verify_response(password: str, expected_password: Optional[str]) -> Dict[str, Any]:
     """构建上帝模式密码验证响应。"""
     if not expected_password:
@@ -171,6 +210,7 @@ async def get_admin_config(
     normalize_model_ids = Depends(get_normalize_model_ids),
 ):
     """获取当前配置（脱敏）"""
+    ensure_gateway_config(game_manager.config)
     return build_admin_config_payload(game_manager.config, normalize_model_ids)
 
 
@@ -208,6 +248,7 @@ async def fetch_remote_models(
 ):
     """从远程API获取模型列表"""
     try:
+        ensure_gateway_config(game_manager.config)
         model_ids = await fetch_remote_model_ids(
             api_config=game_manager.config.get("api", {}),
             api_url=request.api_url,
@@ -221,6 +262,107 @@ async def fetch_remote_models(
         return build_fetch_models_error_response(e)
     except Exception as e:
         return build_fetch_models_error_response(e)
+
+
+@router.get("/gateway")
+async def get_gateway_config(
+    _: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+    normalize_model_ids = Depends(get_normalize_model_ids),
+):
+    ensure_gateway_config(game_manager.config)
+    return build_gateway_payload(game_manager.config, normalize_model_ids(game_manager.config.get("models", [])))
+
+
+@router.post("/gateway/primary")
+async def update_gateway_primary(
+    request: GatewayPrimaryUpdate,
+    _: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+    normalize_model_ids = Depends(get_normalize_model_ids),
+    set_key_fn = Depends(get_set_key),
+):
+    env_path, config_path = get_gateway_paths()
+    try:
+        update_primary_gateway(
+            game_config=game_manager.config,
+            env_path=env_path,
+            config_path=config_path,
+            base_url=request.base_url,
+            api_key=request.api_key,
+            if_updated_at=request.if_updated_at,
+            set_key_fn=set_key_fn,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    return build_gateway_payload(game_manager.config, normalize_model_ids(game_manager.config.get("models", [])))
+
+
+@router.post("/gateway/fallback")
+async def upsert_gateway_fallback(
+    request: GatewayFallbackUpsert,
+    _: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+    normalize_model_ids = Depends(get_normalize_model_ids),
+    set_key_fn = Depends(get_set_key),
+):
+    env_path, config_path = get_gateway_paths()
+    try:
+        upsert_fallback_gateway(
+            game_config=game_manager.config,
+            env_path=env_path,
+            config_path=config_path,
+            fallback_id=request.id,
+            label=request.label,
+            base_url=request.base_url,
+            api_key=request.api_key,
+            priority=request.priority,
+            active=request.active,
+            if_updated_at=request.if_updated_at,
+            set_key_fn=set_key_fn,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    return build_gateway_payload(game_manager.config, normalize_model_ids(game_manager.config.get("models", [])))
+
+
+@router.delete("/gateway/fallback/{fallback_id}")
+async def delete_gateway_fallback(
+    fallback_id: str,
+    _: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+    normalize_model_ids = Depends(get_normalize_model_ids),
+):
+    _, config_path = get_gateway_paths()
+    if not delete_fallback_gateway(game_config=game_manager.config, config_path=config_path, fallback_id=fallback_id):
+        raise HTTPException(status_code=404, detail="备用渠道不存在")
+    return build_gateway_payload(game_manager.config, normalize_model_ids(game_manager.config.get("models", [])))
+
+
+@router.post("/gateway/test/{endpoint_id}")
+async def test_gateway(
+    endpoint_id: str,
+    _: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+):
+    api_config = ensure_gateway_config(game_manager.config)
+    if endpoint_id == "primary":
+        endpoint = dict(api_config["primary"])
+        endpoint["id"] = "primary"
+    else:
+        endpoint = next((item for item in api_config.get("fallbacks", []) if item.get("id") == endpoint_id), None)
+        if endpoint is None:
+            raise HTTPException(status_code=404, detail="渠道不存在")
+    try:
+        return await probe_gateway_endpoint(api_config, endpoint)
+    except ValueError as e:
+        return {"success": False, "message": str(e)}
+    except httpx.TimeoutException:
+        return {"success": False, "message": "请求超时"}
+    except httpx.HTTPStatusError as e:
+        return build_fetch_models_error_response(e)
+    except Exception as e:
+        return {"success": False, "message": str(e)}
 
 
 # ---------- 司七 · telemetry / admin stats ----------

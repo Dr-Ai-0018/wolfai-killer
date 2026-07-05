@@ -9,6 +9,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.services.admin_config import (
+    build_gateway_payload,
+    ensure_gateway_config,
     extract_model_ids_from_payload,
     fetch_remote_model_ids,
     normalize_openai_v1_base_url,
@@ -58,11 +60,27 @@ class AdminConfigTests(unittest.IsolatedAsyncioTestCase):
             )
 
             self.assertEqual(game_config["api"]["base_url"], "https://example.com/v1")
+            self.assertEqual(game_config["api"]["primary"]["base_url"], "https://example.com/v1")
+            self.assertEqual(game_config["api"]["primary"]["api_key_ref"], "WEREWOLF_API_KEY")
             self.assertEqual(game_config["api"]["api_key"], "sk-test")
             self.assertEqual(game_config["models"], ["m1", "m2"])
-            self.assertIn((env_path, "WEREWOLF_API_BASE_URL", "https://example.com/v1"), calls)
             self.assertIn((env_path, "WEREWOLF_API_KEY", "sk-test"), calls)
             self.assertIn("m1", config_path.read_text(encoding="utf-8"))
+
+    def test_ensure_gateway_config_migrates_legacy_api_defaults(self):
+        config = {"api": {"base_url": "https://legacy.example", "api_key": "sk-old"}, "models": ["m1"]}
+
+        api_config = ensure_gateway_config(config)
+
+        self.assertEqual(api_config["primary"], {
+            "base_url": "https://legacy.example/v1",
+            "api_key_ref": "WEREWOLF_API_KEY",
+        })
+        self.assertEqual(api_config["fallbacks"], [])
+        self.assertEqual(api_config["retry_policy"]["max_attempts_per_endpoint"], 3)
+        payload = build_gateway_payload(config, ["m1"])
+        self.assertEqual(payload["primary"]["api_key_masked"], "***-old")
+        self.assertEqual(payload["models"], ["m1"])
 
     async def test_fetch_remote_model_ids_uses_existing_key_and_parses_payload(self):
         class FakeResponse:

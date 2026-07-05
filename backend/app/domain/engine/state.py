@@ -6,7 +6,8 @@ from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 from datetime import UTC, datetime
 
-from app.services.llm_client import LLMClient
+from app.services.admin_config import ensure_gateway_config, resolve_api_key
+from app.services.llm_client import Endpoint, LLMClient
 from app.domain.catalog import (
     Camp,
     DEFAULT_MODEL_POOL,
@@ -238,18 +239,46 @@ class GameEngineBase:
         self.snapshot_repo = None
         
         # LLM config
-        api_config = config.get("api", {})
-        self.api_base_url = str(api_config.get("base_url", "https://api.killerbest.com")).rstrip("/")
+        api_config = ensure_gateway_config(config)
+        primary = api_config.get("primary", {})
+        self.api_base_url = str(primary.get("base_url") or api_config.get("base_url", "https://api.killerbest.com")).rstrip("/")
         self.api_v1_base_url = self.api_base_url if self.api_base_url.endswith("/v1") else f"{self.api_base_url}/v1"
-        self.api_key = api_config.get("api_key", "")
+        self.api_key = resolve_api_key(api_config, primary)
         self.default_timeout = api_config.get("default_timeout", 60)
         self.model_timeout_map = api_config.get("model_timeout_map", {})
         self.models_pool = normalize_model_ids(config.get("models", DEFAULT_MODEL_POOL))
+        retry_policy = api_config.get("retry_policy", {})
+        endpoints = [
+            Endpoint(
+                id="primary",
+                label="Primary",
+                base_url=primary.get("base_url", self.api_base_url),
+                api_key=self.api_key,
+                priority=0,
+                active=True,
+            )
+        ]
+        for item in api_config.get("fallbacks", []):
+            if not item.get("active", True):
+                continue
+            endpoints.append(
+                Endpoint(
+                    id=str(item.get("id", "")),
+                    label=str(item.get("label") or item.get("id") or "Fallback"),
+                    base_url=str(item.get("base_url") or ""),
+                    api_key=resolve_api_key(api_config, item),
+                    priority=int(item.get("priority", 0) or 0),
+                    active=bool(item.get("active", True)),
+                )
+            )
 
         # 真正负责 LLM 调用 + 重试的客户端，engine 只负责拼消息和写日志
         self.llm_client: LLMClient = LLMClient(
-            api_base_url=self.api_base_url,
-            api_key=self.api_key,
+            endpoints=endpoints,
             default_timeout=self.default_timeout,
             model_timeout_map=self.model_timeout_map,
+            max_attempts_per_endpoint=retry_policy.get("max_attempts_per_endpoint", 3),
+            backoff_schedule=retry_policy.get("backoff_seconds", (0.6, 1.8)),
+            retryable_http=retry_policy.get("retryable_http"),
+            add_log=self.add_log,
         )

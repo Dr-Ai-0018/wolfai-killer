@@ -15,6 +15,7 @@ if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
 from app.services.llm_client import (  # noqa: E402
+    Endpoint,
     LLMClient,
     LLMHttpError,
     LLMProtocolError,
@@ -166,6 +167,66 @@ class LLMClientRetryTests(unittest.TestCase):
                 model="m1", instructions="", input_messages=[{"role": "user", "content": "?"}],
                 prompt_cache_key="k",
             ))
+
+    def test_primary_three_failures_fails_over_to_fallback(self):
+        attempts = {"primary": 0, "fallback": 0}
+        logs = []
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.host == "primary.test":
+                attempts["primary"] += 1
+                raise httpx.ReadTimeout("primary slow", request=request)
+            attempts["fallback"] += 1
+            return httpx.Response(200, content=_sse_completed("fallback-ok"))
+
+        transport = httpx.MockTransport(handler)
+        client = LLMClient(
+            endpoints=[
+                Endpoint(id="primary", label="Primary", base_url="https://primary.test/v1", api_key="sk-primary", priority=0),
+                Endpoint(id="backup", label="Backup", base_url="https://fallback.test/v1", api_key="sk-fallback", priority=10),
+            ],
+            max_attempts_per_endpoint=3,
+            backoff_schedule=(0.0, 0.0),
+            add_log=lambda *args, **kwargs: logs.append((args, kwargs)),
+            http_client_factory=lambda: httpx.AsyncClient(transport=transport),
+        )
+
+        result = _run(client.complete_with_retry(
+            model="m1", instructions="", input_messages=[{"role": "user", "content": "?"}],
+            prompt_cache_key="k",
+        ))
+
+        self.assertEqual(result.text, "fallback-ok")
+        self.assertEqual(attempts, {"primary": 3, "fallback": 1})
+        self.assertEqual(logs[0][0][0], "llm_failure")
+        self.assertEqual(logs[0][1]["meta"]["from_endpoint"], "primary")
+        self.assertEqual(logs[0][1]["meta"]["to_endpoint"], "backup")
+
+    def test_all_endpoints_fail_raises_original_timeout_error(self):
+        attempts = {"n": 0}
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            attempts["n"] += 1
+            raise httpx.ReadTimeout("still slow", request=request)
+
+        transport = httpx.MockTransport(handler)
+        client = LLMClient(
+            endpoints=[
+                Endpoint(id="primary", label="Primary", base_url="https://primary.test/v1", api_key="sk-primary", priority=0),
+                Endpoint(id="backup", label="Backup", base_url="https://fallback.test/v1", api_key="sk-fallback", priority=10),
+            ],
+            max_attempts_per_endpoint=2,
+            backoff_schedule=(0.0,),
+            http_client_factory=lambda: httpx.AsyncClient(transport=transport),
+        )
+
+        with self.assertRaises(LLMTimeoutError) as cm:
+            _run(client.complete_with_retry(
+                model="m1", instructions="", input_messages=[{"role": "user", "content": "?"}],
+                prompt_cache_key="k",
+            ))
+        self.assertIn("still slow", str(cm.exception))
+        self.assertEqual(attempts["n"], 4)
 
 
 class LLMClientConfigTests(unittest.TestCase):

@@ -51,6 +51,24 @@ class FetchModelsRequest(BaseModel):
     api_key: str
 
 
+class GatewayPrimaryUpdate(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    base_url: Optional[str] = None
+    api_key: Optional[str] = None
+    if_updated_at: Optional[str] = None
+
+
+class GatewayFallbackUpsert(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    id: Optional[str] = None
+    label: str
+    base_url: str
+    api_key: Optional[str] = None
+    priority: int = 100
+    active: bool = True
+    if_updated_at: Optional[str] = None
+
+
 class ArchiveTagRequest(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
     tags: List[str] = []

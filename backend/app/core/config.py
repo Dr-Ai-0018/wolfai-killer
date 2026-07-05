@@ -65,10 +65,11 @@ class Settings(BaseSettings):
         
         # API settings from YAML (env takes precedence)
         api_config = yaml_config.get("api", {})
+        primary_config = api_config.get("primary", {}) if isinstance(api_config.get("primary"), dict) else {}
         if not self.API_KEY:
             self.API_KEY = api_config.get("api_key", "")
         if self.API_BASE_URL == "https://api.openai.com/v1":
-            self.API_BASE_URL = api_config.get("base_url", self.API_BASE_URL)
+            self.API_BASE_URL = primary_config.get("base_url") or api_config.get("base_url", self.API_BASE_URL)
         
         self.DEFAULT_TIMEOUT = api_config.get("default_timeout", 60)
         self.MODEL_TIMEOUT_MAP = api_config.get("model_timeout_map", {})
@@ -87,6 +88,14 @@ class Settings(BaseSettings):
                 if key == "models":
                     yaml_config["models"] = value
                 elif key in ["api_key", "base_url", "default_timeout", "model_timeout_map"]:
+                    if "api" not in yaml_config:
+                        yaml_config["api"] = {}
+                    yaml_config["api"][key] = value
+                    if key == "base_url":
+                        yaml_config["api"].setdefault("primary", {})
+                        yaml_config["api"]["primary"]["base_url"] = value
+                        yaml_config["api"]["primary"].setdefault("api_key_ref", "WEREWOLF_API_KEY")
+                elif key in ["primary", "fallbacks", "retry_policy"]:
                     if "api" not in yaml_config:
                         yaml_config["api"] = {}
                     yaml_config["api"][key] = value

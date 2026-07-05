@@ -16,6 +16,7 @@ from app.domain.engine import GameEngine, GamePhase
 from app.domain.loop import run_game_round
 from app.services.stats_facade import stats_manager
 from app.services.task_runner import spawn_engine_task
+from app.services.admin_config import ensure_gateway_config
 
 
 def normalize_model_ids(raw_models: Any) -> List[str]:
@@ -73,14 +74,17 @@ def load_game_manager_config(base_dir: str) -> Dict[str, Any]:
 
     if "api" not in config:
         config["api"] = {}
+    ensure_gateway_config(config)
 
     api_key = os.getenv("WEREWOLF_API_KEY")
     if api_key:
         config["api"]["api_key"] = api_key
+        config["api"]["primary"]["api_key_ref"] = "WEREWOLF_API_KEY"
 
     base_url = os.getenv("WEREWOLF_API_BASE_URL")
     if base_url:
         config["api"]["base_url"] = base_url
+        config["api"]["primary"]["base_url"] = base_url
 
     default_timeout = os.getenv("WEREWOLF_API_DEFAULT_TIMEOUT")
     if default_timeout:
@@ -97,6 +101,7 @@ def load_game_manager_config(base_dir: str) -> Dict[str, Any]:
         config["api"]["model_timeout_map"] = {**existing, **model_timeout_overrides}
 
     config["models"] = normalize_model_ids(config.get("models", []))
+    ensure_gateway_config(config)
     return config
 
 

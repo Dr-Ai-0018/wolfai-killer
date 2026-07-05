@@ -6,6 +6,8 @@ from typing import Any, Callable, Dict, Iterable, List
 
 from fastapi import HTTPException
 
+from app.services.admin_config import ensure_gateway_config, mask_api_key, resolve_api_key
+
 
 def build_model_catalog(raw_models: Any, normalize_model_ids: Callable[[Any], List[str]]) -> List[Dict[str, str]]:
     """将模型配置转换为前端可消费的列表结构。"""
@@ -34,13 +36,16 @@ def get_stats_game_detail_or_404(stats_manager: Any, game_id: str) -> Dict[str, 
 
 def build_admin_config_payload(game_config: Dict[str, Any], normalize_model_ids: Callable[[Any], List[str]]) -> Dict[str, Any]:
     """构建管理员只读配置响应。"""
-    api_config = game_config.get("api", {})
+    api_config = ensure_gateway_config(game_config)
+    primary = api_config.get("primary", {})
     model_ids = normalize_model_ids(game_config.get("models", []))
+    api_key = resolve_api_key(api_config, primary)
     return {
-        "api_url": api_config.get("base_url", ""),
-        "api_key_masked": "***" + api_config.get("api_key", "")[-4:] if api_config.get("api_key") else "",
+        "api_url": primary.get("base_url") or api_config.get("base_url", ""),
+        "api_key_masked": mask_api_key(api_key),
         "models": model_ids,
         "model_ids": model_ids,
         "default_timeout": api_config.get("default_timeout", 60),
         "model_timeout_map": api_config.get("model_timeout_map", {}),
+        "retry_policy": api_config.get("retry_policy", {}),
     }

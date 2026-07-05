@@ -15,7 +15,7 @@ import asyncio
 import json
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import httpx
 
@@ -60,6 +60,21 @@ class LLMResult:
     cached_tokens: int = 0
     prompt_cache_key: Optional[str] = None
     raw_response: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Endpoint:
+    id: str
+    label: str
+    base_url: str
+    api_key: str
+    priority: int = 0
+    active: bool = True
+
+    @property
+    def api_v1_base_url(self) -> str:
+        base = (self.base_url or "").rstrip("/")
+        return base if base.endswith("/v1") else f"{base}/v1"
 
 
 # ========== 工具：拆 system / 非 system ==========
@@ -113,22 +128,51 @@ class LLMClient:
 
     def __init__(
         self,
-        api_base_url: str,
-        api_key: str,
+        api_base_url: str = "",
+        api_key: str = "",
         *,
+        endpoints: Optional[List[Endpoint]] = None,
         default_timeout: float = 60.0,
         model_timeout_map: Optional[Dict[str, float]] = None,
         max_attempts: int = 3,
+        max_attempts_per_endpoint: Optional[int] = None,
         backoff_schedule: Sequence[float] = (0.6, 1.8),
+        retryable_http: Optional[Sequence[int]] = None,
+        add_log: Optional[Callable[..., Any]] = None,
         http_client_factory=None,
     ) -> None:
-        base = (api_base_url or "").rstrip("/")
-        self.api_v1_base_url = base if base.endswith("/v1") else f"{base}/v1"
-        self.api_key = api_key or ""
+        if endpoints is None:
+            endpoints = [
+                Endpoint(
+                    id="primary",
+                    label="Primary",
+                    base_url=api_base_url,
+                    api_key=api_key,
+                    priority=0,
+                    active=True,
+                )
+            ]
+        self.endpoints = sorted(
+            [endpoint for endpoint in endpoints if endpoint.active],
+            key=lambda endpoint: endpoint.priority,
+        )
+        first_endpoint = self.endpoints[0] if self.endpoints else Endpoint(
+            id="primary",
+            label="Primary",
+            base_url=api_base_url,
+            api_key=api_key,
+            priority=0,
+            active=True,
+        )
+        self.api_v1_base_url = first_endpoint.api_v1_base_url
+        self.api_key = first_endpoint.api_key or ""
         self.default_timeout = float(default_timeout)
         self.model_timeout_map = dict(model_timeout_map or {})
-        self.max_attempts = max(1, int(max_attempts))
+        configured_attempts = max_attempts_per_endpoint if max_attempts_per_endpoint is not None else max_attempts
+        self.max_attempts = max(1, int(configured_attempts))
         self.backoff_schedule = tuple(backoff_schedule)
+        self.retryable_http = set(int(status) for status in (retryable_http or _RETRYABLE_HTTP_STATUSES))
+        self._add_log = add_log
         # 测试用：注入 httpx.AsyncClient 工厂（通常返回 AsyncClient(transport=MockTransport(...))).
         self._http_client_factory = http_client_factory or (lambda: httpx.AsyncClient())
 
@@ -137,7 +181,7 @@ class LLMClient:
 
     @property
     def is_configured(self) -> bool:
-        return bool(self.api_key)
+        return any(endpoint.api_key for endpoint in self.endpoints)
 
     async def complete(
         self,
@@ -147,8 +191,12 @@ class LLMClient:
         input_messages: List[Dict[str, Any]],
         prompt_cache_key: str,
         temperature: float = 0.8,
+        endpoint: Optional[Endpoint] = None,
     ) -> LLMResult:
         """单次调用；失败抛 LLMError 子类。"""
+        selected_endpoint = endpoint or (self.endpoints[0] if self.endpoints else None)
+        if selected_endpoint is None:
+            raise LLMProtocolError("no active LLM endpoint configured")
         payload: Dict[str, Any] = {
             "model": model,
             "input": input_messages,
@@ -165,9 +213,9 @@ class LLMClient:
             async with self._http_client_factory() as client:
                 async with client.stream(
                     "POST",
-                    f"{self.api_v1_base_url}/responses",
+                    f"{selected_endpoint.api_v1_base_url}/responses",
                     headers={
-                        "Authorization": f"Bearer {self.api_key}",
+                        "Authorization": f"Bearer {selected_endpoint.api_key}",
                         "Content-Type": "application/json",
                         "Accept": "text/event-stream",
                     },
@@ -217,38 +265,74 @@ class LLMClient:
         prompt_cache_key: str,
         temperature: float = 0.8,
     ) -> LLMResult:
-        """带退避重试。最多 self.max_attempts 次；返回最后一次的 LLMResult 或抛最后一次的异常。"""
+        """带端点级退避重试；当前端点耗尽后降级到下一端点。"""
         last_exc: Optional[LLMError] = None
-        for attempt in range(self.max_attempts):
-            if attempt > 0:
-                # backoff_schedule 长度不足时取最后一个值兜底
-                delays = self.backoff_schedule or (0.6,)
-                delay = delays[min(attempt - 1, len(delays) - 1)]
-                await asyncio.sleep(delay)
-            try:
-                return await self.complete(
-                    model=model,
-                    instructions=instructions,
-                    input_messages=input_messages,
-                    prompt_cache_key=prompt_cache_key,
-                    temperature=temperature,
-                )
-            except LLMHttpError as e:
-                last_exc = e
-                if e.status_code not in _RETRYABLE_HTTP_STATUSES:
-                    raise
-                logger.warning(
-                    "llm http %s, retrying (%d/%d): %s",
-                    e.status_code, attempt + 1, self.max_attempts, e,
-                )
-            except (LLMTimeoutError, LLMNetworkError, LLMProtocolError) as e:
-                last_exc = e
-                logger.warning(
-                    "llm %s, retrying (%d/%d): %s",
-                    type(e).__name__, attempt + 1, self.max_attempts, e,
-                )
+        for endpoint_index, endpoint in enumerate(self.endpoints):
+            for attempt in range(self.max_attempts):
+                if attempt > 0:
+                    # backoff_schedule 长度不足时取最后一个值兜底
+                    delays = self.backoff_schedule or (0.6,)
+                    delay = delays[min(attempt - 1, len(delays) - 1)]
+                    await asyncio.sleep(delay)
+                try:
+                    return await self.complete(
+                        model=model,
+                        instructions=instructions,
+                        input_messages=input_messages,
+                        prompt_cache_key=prompt_cache_key,
+                        temperature=temperature,
+                        endpoint=endpoint,
+                    )
+                except LLMHttpError as e:
+                    last_exc = e
+                    if e.status_code not in self.retryable_http:
+                        raise
+                    logger.warning(
+                        "llm endpoint=%s http %s, retrying (%d/%d): %s",
+                        endpoint.id, e.status_code, attempt + 1, self.max_attempts, e,
+                    )
+                except (LLMTimeoutError, LLMNetworkError, LLMProtocolError) as e:
+                    last_exc = e
+                    logger.warning(
+                        "llm endpoint=%s %s, retrying (%d/%d): %s",
+                        endpoint.id, type(e).__name__, attempt + 1, self.max_attempts, e,
+                    )
+
+            next_endpoint = self.endpoints[endpoint_index + 1] if endpoint_index + 1 < len(self.endpoints) else None
+            if next_endpoint is not None:
+                self._log_endpoint_failure(endpoint, next_endpoint, model, last_exc)
         assert last_exc is not None  # 进了循环就不可能没有异常
         raise last_exc
+
+    def _log_endpoint_failure(
+        self,
+        from_endpoint: Endpoint,
+        to_endpoint: Endpoint,
+        model: str,
+        error: Optional[LLMError],
+    ) -> None:
+        if self._add_log is None:
+            return
+        error_type = type(error).__name__ if error else ""
+        status_code = getattr(error, "status_code", None)
+        meta = {
+            "event": "endpoint_failover",
+            "from_endpoint": from_endpoint.id,
+            "to_endpoint": to_endpoint.id,
+            "model": model,
+            "error_type": error_type,
+            "error": str(error) if error else "",
+            "status_code": status_code,
+        }
+        try:
+            self._add_log(
+                "llm_failure",
+                f"endpoint={from_endpoint.id} failed, failover to {to_endpoint.id}: {error_type}",
+                is_public=False,
+                meta=meta,
+            )
+        except TypeError:
+            self._add_log("llm_failure", meta["error"], meta=meta)
 
     # ---------- SSE 解析 ----------
 
