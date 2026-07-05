@@ -12,6 +12,8 @@ const navItems = [
 ]
 
 const currentRoute = computed(() => route.name)
+/* /admin 走独立控制台布局,不套外层叙事导航/页脚 —— 控制堂要密度,不要 hero */
+const isConsole = computed(() => route.name === 'Admin')
 
 /* 真实本地时区(此前写死 +08:00,在非中国时区机器上是假话) */
 const utcLabel = (() => {
@@ -45,8 +47,8 @@ watch(() => [route.name, route.fullPath], () => nextTick(updateGlider))
 </script>
 
 <template>
-  <div class="app-shell">
-    <nav class="app-nav">
+  <div class="app-shell" :class="{ 'is-console': isConsole }">
+    <nav v-if="!isConsole" class="app-nav">
       <router-link to="/" class="brand">
         <span class="brand-mark" aria-hidden="true">
           <img src="/mark.png" alt="" />
@@ -78,7 +80,7 @@ watch(() => [route.name, route.fullPath], () => nextTick(updateGlider))
       <router-view />
     </main>
 
-    <footer class="app-footer">
+    <footer v-if="!isConsole" class="app-footer">
       <span class="footer-rule"></span>
       <span class="footer-mark">✦</span>
       <span class="footer-text">MOONLIT · 月 夜 狼 人 杀 · MMXXVI</span>
@@ -109,6 +111,10 @@ watch(() => [route.name, route.fullPath], () => nextTick(updateGlider))
   opacity: 0.035;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
+
+/* 控制堂不要环境叙事色 —— 顶部余晖/噪点全隐,给密度让位 */
+.app-shell.is-console::before,
+.app-shell.is-console::after { display: none; }
 
 /* 顶部血月余晖:整页从上方渗入一点暖色,避免纯黑死板 */
 .app-shell::before {

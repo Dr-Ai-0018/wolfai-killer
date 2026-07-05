@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { adminApi } from '@/api'
 import {
   formatTokenExpiry,
@@ -48,6 +48,18 @@ const selectedFetchedModels = ref([])
 const newModel = ref('')
 
 const toast = reactive({ show: false, message: '', type: 'info' })
+
+/* 控制堂 rail 高亮的当前 section */
+const activeArc = ref('api')
+let sectionObserver = null
+
+/* 顶栏时区 */
+const utcLabel = (() => {
+  const m = -new Date().getTimezoneOffset()
+  const sign = m >= 0 ? '+' : '−'
+  const abs = Math.abs(m)
+  return `UTC ${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`
+})()
 
 /* ============ 工具 ============ */
 const showToast = (message, type = 'info') => showTimedToast(toast, message, type)
@@ -231,11 +243,55 @@ function maskUrl(url) {
   } catch { return url }
 }
 
+/* ============ Rail 高亮 · IntersectionObserver ============ */
+function setupSectionObserver() {
+  teardownSectionObserver()
+  const ids = ['arc-api', 'arc-pool', 'arc-roster', 'arc-timeout']
+  const els = ids.map(id => document.getElementById(id)).filter(Boolean)
+  if (!els.length) return
+  sectionObserver = new IntersectionObserver(
+    (entries) => {
+      // 取最靠上、且 isIntersecting 的那个;若全不 intersect 保留上次
+      const visible = entries
+        .filter(e => e.isIntersecting)
+        .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)
+      if (visible[0]) activeArc.value = visible[0].target.id.replace('arc-', '')
+    },
+    { rootMargin: '-72px 0px -55% 0px', threshold: 0 }
+  )
+  els.forEach(el => sectionObserver.observe(el))
+}
+
+function teardownSectionObserver() {
+  if (sectionObserver) {
+    sectionObserver.disconnect()
+    sectionObserver = null
+  }
+}
+
+function scrollToArc(id, e) {
+  e?.preventDefault?.()
+  const el = document.getElementById(`arc-${id}`)
+  if (!el) return
+  el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  activeArc.value = id
+}
+
+watch(isAuthenticated, async (v) => {
+  if (v) {
+    await nextTick()
+    setupSectionObserver()
+  } else {
+    teardownSectionObserver()
+  }
+})
+
 onMounted(checkAdminStatus)
+onBeforeUnmount(teardownSectionObserver)
 </script>
 
 <template>
-  <div class="admin">
+  <div class="admin-scope">
 
     <!-- ============ 未登录:验印堂 ============ -->
     <div v-if="!isAuthenticated" class="login-gate">
@@ -295,201 +351,257 @@ onMounted(checkAdminStatus)
       </div>
     </div>
 
-    <!-- ============ 已登录:控制堂 ============ -->
-    <template v-else>
-      <header class="page-head">
-        <div class="ph-left">
-          <div class="chapter-marker">
-            <span>§ 005</span>
-            <span class="cm-sep">·</span>
-            <span>CONTROL</span>
-          </div>
-          <h1 class="page-title">控 制 堂</h1>
+    <!-- ============ 已登录:控制堂(独立控制台布局) ============ -->
+    <div v-else class="console">
+
+      <!-- ==== 48px 顶栏 ==== -->
+      <header class="console-bar">
+        <router-link to="/" class="cb-brand">
+          <span class="cb-mark" aria-hidden="true"><img src="/mark.png" alt="" /></span>
+          <span class="cb-name">月夜狼人杀</span>
+          <span class="cb-slash" aria-hidden="true">·</span>
+          <span class="cb-tag">CONSOLE</span>
+        </router-link>
+
+        <div class="cb-status" aria-live="polite">
+          <span class="cb-dot" aria-hidden="true"></span>
+          <span class="cb-label">验 印</span>
+          <span class="cb-value">{{ expiryText || '会 话 生 效' }}</span>
         </div>
-        <p class="page-lede">
-          系统配置 · 模型册 · 试通<br>
-          <span class="ph-expiry" v-if="expiryText">验印有效至 {{ expiryText }}</span>
-        </p>
+
+        <div class="cb-actions">
+          <span class="cb-meta">{{ utcLabel }}</span>
+          <button class="cb-logout" @click="handleLogout(false)">退 印 离 堂</button>
+        </div>
       </header>
 
-      <div class="admin-layout">
+      <!-- ==== 主体:左栏 rail + 主区 ==== -->
+      <div class="console-body">
 
-        <!-- ============ 主栏 ============ -->
-        <div class="admin-main">
+        <!-- ---- Rail ---- -->
+        <nav class="console-rail" aria-label="控制堂 目录">
+          <div class="rail-head">
+            <span class="rh-num">§ 005</span>
+            <span class="rh-title">控 制 堂</span>
+          </div>
 
-          <!-- § I 接口配置 -->
-          <section class="section">
-            <div class="section-head">
-              <span class="section-num">§ I</span>
-              <h2 class="section-title">接 口 配 置</h2>
-              <span class="section-rule"></span>
-              <span class="section-latin">API · KEY</span>
+          <a href="#arc-api"     class="rail-item" :class="{ 'is-active': activeArc === 'api' }"     @click="scrollToArc('api', $event)">
+            <span class="ri-num">01</span>
+            <span class="ri-cjk">接 口 配 置</span>
+            <span class="ri-latin">API</span>
+          </a>
+          <a href="#arc-pool"    class="rail-item" :class="{ 'is-active': activeArc === 'pool' }"    @click="scrollToArc('pool', $event)">
+            <span class="ri-num">02</span>
+            <span class="ri-cjk">远 程 模 型 池</span>
+            <span class="ri-latin">POOL</span>
+          </a>
+          <a href="#arc-roster"  class="rail-item" :class="{ 'is-active': activeArc === 'roster' }"  @click="scrollToArc('roster', $event)">
+            <span class="ri-num">03</span>
+            <span class="ri-cjk">当 前 模 型 册</span>
+            <span class="ri-latin">ROSTER {{ modelCount }}</span>
+          </a>
+          <a href="#arc-timeout" class="rail-item" :class="{ 'is-active': activeArc === 'timeout' }" @click="scrollToArc('timeout', $event)">
+            <span class="ri-num">04</span>
+            <span class="ri-cjk">超 时 策 略</span>
+            <span class="ri-latin">TIMEOUT</span>
+          </a>
+
+          <!-- 灰占位:提示后续要接的模块 -->
+          <div class="rail-item is-ghost" aria-disabled="true">
+            <span class="ri-num">05</span>
+            <span class="ri-cjk">日 志 追 踪</span>
+            <span class="ri-latin">SOON</span>
+          </div>
+          <div class="rail-item is-ghost" aria-disabled="true">
+            <span class="ri-num">06</span>
+            <span class="ri-cjk">用 量 统 计</span>
+            <span class="ri-latin">SOON</span>
+          </div>
+
+          <div class="rail-spacer"></div>
+
+          <div class="rail-summary" aria-label="当前状态摘要">
+            <div class="rs-caption">当 前 就 位</div>
+            <div class="rs-row"><span class="rs-k">API</span><span class="rs-v">{{ maskUrl(currentConfig.api_url) }}</span></div>
+            <div class="rs-row"><span class="rs-k">KEY</span><span class="rs-v">{{ currentConfig.api_key_masked || '未 设 定' }}</span></div>
+            <div class="rs-row"><span class="rs-k">MDL</span><span class="rs-v">{{ modelCount }} 个 · 特定 {{ timeoutMapCount }}</span></div>
+            <div class="rs-row"><span class="rs-k">TTL</span><span class="rs-v">{{ currentConfig.default_timeout }}s 默认</span></div>
+          </div>
+
+          <router-link to="/" class="rail-back">← 归 首 页</router-link>
+        </nav>
+
+        <!-- ---- 主区 ---- -->
+        <main class="console-main">
+
+          <!-- ===== 01 接口配置 ===== -->
+          <section id="arc-api" class="arc">
+            <div class="arc-head">
+              <span class="ah-num">#01</span>
+              <h2 class="ah-title">接 口 配 置</h2>
+              <span class="ah-rule" aria-hidden="true"></span>
+              <span class="ah-latin">API · KEY</span>
             </div>
 
-            <div class="form-grid">
-              <div class="form-field">
-                <label class="ff-label">接 口 地 址</label>
-                <input v-model="draft.apiUrl" type="url" class="ff-input"
+            <div class="arc-body">
+              <div class="arc-row">
+                <span class="ar-label">接 口 地 址</span>
+                <input v-model="draft.apiUrl" type="url" class="ar-input"
                        placeholder="https://api.openai.com/v1" />
-                <p class="ff-hint">当前 · <span class="ff-mono">{{ maskUrl(currentConfig.api_url) }}</span></p>
+                <span class="ar-current" :title="currentConfig.api_url">
+                  当 前 · <em>{{ maskUrl(currentConfig.api_url) }}</em>
+                </span>
               </div>
 
-              <div class="form-field">
-                <label class="ff-label">接 口 密 钥</label>
-                <div class="ff-input-wrap">
+              <div class="arc-row">
+                <span class="ar-label">接 口 密 钥</span>
+                <div class="ar-input-wrap">
                   <input v-model="draft.apiKey"
                          :type="showApiKey ? 'text' : 'password'"
-                         class="ff-input"
+                         class="ar-input"
                          placeholder="sk-••••••••••••" />
-                  <button type="button" class="ff-toggle"
+                  <button type="button" class="ar-toggle"
                           :aria-label="showApiKey ? '隐藏密钥' : '显示密钥'"
                           @click="showApiKey = !showApiKey">{{ showApiKey ? '隐' : '显' }}</button>
                 </div>
-                <p class="ff-hint">当前 · <span class="ff-mono">{{ currentConfig.api_key_masked || '未 设 定' }}</span></p>
+                <span class="ar-current">当 前 · <em>{{ currentConfig.api_key_masked || '未 设 定' }}</em></span>
               </div>
-            </div>
 
-            <div class="cta-row">
-              <button class="cta cta-gold" :disabled="saving" @click="saveApiConfig">
-                {{ saving ? '落 章 中 …' : '落 章 保 存' }}
-              </button>
-              <button class="cta cta-hair" :disabled="testing" @click="testConnection">
-                {{ testing ? '试 通 中 …' : '试 通 连 接' }}
-              </button>
-            </div>
-          </section>
-
-          <!-- § II 远程模型池 -->
-          <section class="section">
-            <div class="section-head">
-              <span class="section-num">§ II</span>
-              <h2 class="section-title">远 程 模 型 池</h2>
-              <span class="section-rule"></span>
-              <span class="section-latin">REMOTE · POOL</span>
-            </div>
-
-            <p class="section-lede">
-              向已配接口探询,取得远端可用编号,再拣选入册。
-            </p>
-
-            <div class="cta-row">
-              <button class="cta cta-blood" :disabled="fetching" @click="fetchRemoteModels">
-                {{ fetching ? '探 询 中 …' : '探 询 远 程' }}
-              </button>
-            </div>
-
-            <div v-if="fetchedModels.length > 0" class="pool">
-              <div class="pool-head">
-                <span class="pool-count">探得 <b>{{ fetchedModels.length }}</b> 个编号</span>
-                <span class="pool-sel">已 拣 <b>{{ selectedFetchedModels.length }}</b></span>
-                <span class="pool-rule"></span>
-                <button type="button" class="pool-op" @click="selectAllFetched">全 拣</button>
-                <button type="button" class="pool-op" @click="clearFetchedSelection">清 拣</button>
-              </div>
-              <div class="pool-list">
-                <label v-for="model in fetchedModels" :key="model" class="pool-row">
-                  <input type="checkbox" :value="model" v-model="selectedFetchedModels" class="pool-cb" />
-                  <span class="pool-name">{{ model }}</span>
-                </label>
-              </div>
-              <div class="cta-row">
-                <button class="cta cta-gold" :disabled="selectedFetchedModels.length === 0"
-                        @click="addSelectedModels">
-                  拣 {{ selectedFetchedModels.length }} 个入 册
+              <div class="arc-actions">
+                <button class="btn btn-hair" :disabled="testing" @click="testConnection">
+                  {{ testing ? '试 通 中 …' : '试 通 连 接' }}
+                </button>
+                <button class="btn btn-gold" :disabled="saving" @click="saveApiConfig">
+                  {{ saving ? '落 章 中 …' : '落 章 保 存' }}
                 </button>
               </div>
             </div>
           </section>
 
-          <!-- § III 当前模型册 -->
-          <section class="section">
-            <div class="section-head is-sub">
-              <span class="section-num">§ III</span>
-              <h2 class="section-title">当 前 模 型 册</h2>
-              <span class="section-rule"></span>
-              <span class="section-latin">ROSTER · {{ modelCount }}</span>
-            </div>
-
-            <div v-if="!modelCount" class="empty-plate">
-              册中空空 · 请由远程池拣选,或手工添录。
-            </div>
-            <div v-else class="chip-plate">
-              <span v-for="(model, index) in currentConfig.model_ids" :key="model + index" class="model-chip">
-                <span class="mc-name">{{ model }}</span>
-                <button type="button" class="mc-del" :aria-label="`除册 ${model}`" @click="removeModel(index)">✕</button>
+          <!-- ===== 02 远程模型池 ===== -->
+          <section id="arc-pool" class="arc">
+            <div class="arc-head">
+              <span class="ah-num">#02</span>
+              <h2 class="ah-title">远 程 模 型 池</h2>
+              <span class="ah-rule" aria-hidden="true"></span>
+              <span class="ah-tag" v-if="fetchedModels.length">
+                <em>{{ fetchedModels.length }}</em>&nbsp;个 编号 · 已 拣 <em>{{ selectedFetchedModels.length }}</em>
               </span>
+              <span class="ah-latin">REMOTE · POOL</span>
+              <div class="ah-actions">
+                <button class="btn btn-blood" :disabled="fetching" @click="fetchRemoteModels">
+                  {{ fetching ? '探 询 中 …' : (fetchedModels.length ? '再 次 探 询' : '探 询 远 程') }}
+                </button>
+              </div>
             </div>
 
-            <div class="add-row">
-              <input v-model="newModel" class="ff-input"
-                     placeholder="手工添录模型编号 …"
-                     @keyup.enter="addManualModel" />
-              <button class="cta cta-hair" :disabled="!newModel.trim()" @click="addManualModel">添 录</button>
-            </div>
+            <div class="arc-body">
+              <div v-if="!fetchedModels.length" class="pool-empty">
+                尚未探询 · 点击右上「探 询 远 程」向已配接口取得编号列表。
+              </div>
 
-            <div class="cta-row">
-              <button class="cta cta-gold" :disabled="saving" @click="saveModels">
-                {{ saving ? '落 章 中 …' : '落 章 保 存 模 型 册' }}
-              </button>
+              <div v-else class="pool">
+                <div class="pool-bar">
+                  <button type="button" class="pool-op" @click="selectAllFetched">全 拣</button>
+                  <button type="button" class="pool-op" @click="clearFetchedSelection">清 拣</button>
+                  <span class="pool-bar-rule" aria-hidden="true"></span>
+                  <button class="btn btn-gold btn-sm" :disabled="selectedFetchedModels.length === 0"
+                          @click="addSelectedModels">
+                    拣 {{ selectedFetchedModels.length }} 个 入 册
+                  </button>
+                </div>
+                <div class="pool-grid">
+                  <label v-for="model in fetchedModels" :key="model" class="pool-row"
+                         :class="{ 'is-picked': selectedFetchedModels.includes(model), 'is-in-roster': currentConfig.model_ids?.includes(model) }">
+                    <input type="checkbox" :value="model" v-model="selectedFetchedModels" class="pool-cb" />
+                    <span class="pool-name">{{ model }}</span>
+                    <span class="pool-tag" v-if="currentConfig.model_ids?.includes(model)">在 册</span>
+                  </label>
+                </div>
+              </div>
             </div>
           </section>
 
-          <!-- § IV 超时策略 -->
-          <section class="section">
-            <div class="section-head is-sub">
-              <span class="section-num">§ IV</span>
-              <h2 class="section-title">超 时 策 略</h2>
-              <span class="section-rule"></span>
-              <span class="section-latin">TIMEOUT · READONLY</span>
-            </div>
-            <p class="section-lede">默认与模型特定超时,均由后端 <code>config.yaml</code> 落定,此处只作查阅。</p>
-
-            <div class="timeout-grid">
-              <div class="tg-cell">
-                <span class="tg-label">默 认 超 时</span>
-                <span class="tg-value">{{ currentConfig.default_timeout }} <em>s</em></span>
+          <!-- ===== 03 当前模型册 ===== -->
+          <section id="arc-roster" class="arc">
+            <div class="arc-head">
+              <span class="ah-num">#03</span>
+              <h2 class="ah-title">当 前 模 型 册</h2>
+              <span class="ah-rule" aria-hidden="true"></span>
+              <span class="ah-tag"><em>{{ modelCount }}</em>&nbsp;个 在 册</span>
+              <span class="ah-latin">ROSTER</span>
+              <div class="ah-actions">
+                <button class="btn btn-gold btn-sm" :disabled="saving" @click="saveModels">
+                  {{ saving ? '落 章 中 …' : '落 章 保 存' }}
+                </button>
               </div>
-              <div class="tg-cell tg-map">
-                <span class="tg-label">模 型 特 定 · {{ timeoutMapCount }}</span>
-                <div v-if="timeoutMapCount === 0" class="tg-empty">无特定策略</div>
-                <div v-else class="tg-list">
-                  <div v-for="(t, m) in currentConfig.model_timeout_map" :key="m" class="tg-row">
-                    <span class="tg-model">{{ m }}</span>
-                    <span class="tg-sec">{{ t }}<em>s</em></span>
+            </div>
+
+            <div class="arc-body">
+              <div v-if="!modelCount" class="roster-empty">
+                册中空空 · 请由远程池拣选,或手工添录。
+              </div>
+              <div v-else class="roster-grid">
+                <span v-for="(model, index) in currentConfig.model_ids" :key="model + index" class="mchip">
+                  <span class="mchip-idx">{{ String(index + 1).padStart(2, '0') }}</span>
+                  <span class="mchip-name">{{ model }}</span>
+                  <button type="button" class="mchip-del" :aria-label="`除册 ${model}`" @click="removeModel(index)">✕</button>
+                </span>
+              </div>
+
+              <div class="add-row">
+                <span class="ar-label">手 工 添 录</span>
+                <input v-model="newModel" class="ar-input"
+                       placeholder="填入模型编号 · 回车即添"
+                       @keyup.enter="addManualModel" />
+                <button class="btn btn-hair btn-sm" :disabled="!newModel.trim()" @click="addManualModel">添 录</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- ===== 04 超时策略 ===== -->
+          <section id="arc-timeout" class="arc">
+            <div class="arc-head">
+              <span class="ah-num">#04</span>
+              <h2 class="ah-title">超 时 策 略</h2>
+              <span class="ah-rule" aria-hidden="true"></span>
+              <span class="ah-tag ah-tag-lock"><em>READONLY</em> · config.yaml</span>
+              <span class="ah-latin">TIMEOUT</span>
+            </div>
+
+            <div class="arc-body">
+              <div class="tt-grid">
+                <!-- 左:默认值大字 -->
+                <div class="tt-default">
+                  <span class="tt-cap">默 认 超 时</span>
+                  <div class="tt-big">
+                    <span class="tt-num">{{ currentConfig.default_timeout }}</span>
+                    <span class="tt-unit">s</span>
+                  </div>
+                  <span class="tt-hint">未在特定表内的模型,统一按此。</span>
+                </div>
+
+                <!-- 右:特定表 -->
+                <div class="tt-table">
+                  <div class="tt-th">
+                    <span>模 型 编 号</span>
+                    <span>特 定 超 时</span>
+                  </div>
+                  <div v-if="timeoutMapCount === 0" class="tt-empty">无 · 特定 策略</div>
+                  <div v-else class="tt-rows">
+                    <div v-for="(t, m) in currentConfig.model_timeout_map" :key="m" class="tt-row">
+                      <span class="tt-model">{{ m }}</span>
+                      <span class="tt-sec">{{ t }}<em>s</em></span>
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
           </section>
-        </div>
 
-        <!-- ============ 案卷侧栏 ============ -->
-        <aside class="admin-side">
-          <div class="case-panel">
-            <div class="cp-verdict is-good">
-              <div class="cv-seal" aria-hidden="true">
-                <span class="cv-seal-glyph">印</span>
-              </div>
-              <span class="cv-camp">已 就 位</span>
-              <span class="cv-latin">IN SEDES</span>
-            </div>
-
-            <dl class="cp-rows">
-              <div class="cp-row"><dt>验印</dt><dd>{{ expiryText || '会 话 生 效 中' }}</dd></div>
-              <div class="cp-row"><dt>接口</dt><dd class="dd-mono">{{ maskUrl(currentConfig.api_url) }}</dd></div>
-              <div class="cp-row"><dt>密钥</dt><dd class="dd-mono">{{ currentConfig.api_key_masked || '未 设 定' }}</dd></div>
-              <div class="cp-row"><dt>模型</dt><dd>{{ modelCount }} 个编号在册</dd></div>
-              <div class="cp-row"><dt>超时</dt><dd>默认 {{ currentConfig.default_timeout }}s · 特定 {{ timeoutMapCount }} 条</dd></div>
-            </dl>
-
-            <div class="cp-danger">
-              <span class="cp-danger-label">离 堂</span>
-              <button class="cta cta-danger" @click="handleLogout(false)">退 印 离 堂</button>
-            </div>
-          </div>
-        </aside>
+        </main>
       </div>
-    </template>
+    </div>
 
     <!-- ============ Toast ============ -->
     <transition name="toast">
@@ -502,19 +614,16 @@ onMounted(checkAdminStatus)
 </template>
 
 <style scoped>
-.admin {
-  max-width: var(--page-max);
-  margin: 0 auto;
-  padding: var(--space-12) var(--page-pad-x) var(--space-25);
-}
+.admin-scope { color: var(--color-text); }
 
-/* ============ 验印堂 · 登录门 ============ */
+/* ============ 验印堂 · 登录门 ============
+ * App.vue 已给 /admin 撤掉外壳 nav/footer,gate 自撑满全屏。 */
 .login-gate {
-  min-height: calc(100vh - 200px);
+  min-height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-16) 0;
+  padding: var(--space-16) var(--page-pad-x);
 }
 .lg-frame {
   width: 100%;
@@ -713,279 +822,499 @@ onMounted(checkAdminStatus)
 }
 .lg-back:hover { color: var(--color-gold); }
 
-/* ============ 页头 ============ */
-.page-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--space-10);
-  padding: var(--space-4) 0 var(--space-12);
-  border-bottom: var(--border-hair) solid var(--color-border);
-  margin-bottom: var(--space-12);
-}
-.chapter-marker {
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  letter-spacing: var(--tracking-mono-xl);
-  color: var(--color-gold);
-  margin-bottom: var(--space-5);
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-4);
-}
-.cm-sep { color: var(--color-border-strong); }
-.page-title {
-  font-family: var(--font-serif);
-  font-weight: 500;
-  font-size: var(--text-5xl);
-  letter-spacing: var(--tracking-widest);
-  color: var(--color-text);
-  line-height: 1;
-}
-.page-lede {
-  font-family: var(--font-serif-cjk);
-  font-size: var(--text-base);
-  color: var(--color-text-muted);
-  line-height: var(--leading-relaxed);
-  text-align: right;
-  flex-shrink: 0;
-}
-.ph-expiry {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: var(--tracking-mono-sm);
-  color: var(--color-gold-dim);
-}
-
-/* ============ 双栏 ============ */
-.admin-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 316px;
-  gap: var(--space-14);
-}
-.admin-main {
-  min-width: 0;
+/* ============ 控制台外壳 ============ */
+.console {
+  min-height: 100vh;
   display: flex;
   flex-direction: column;
-  gap: var(--space-16);
+  background: var(--color-bg);
 }
 
-/* ============ Section 通用 ============ */
-.section-head {
+/* ---- 48px 顶栏(极简、sticky) ---- */
+.console-bar {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-nav);
+  height: 48px;
+  padding: 0 var(--space-6);
+  background: var(--color-surface-1);
+  border-bottom: var(--border-hair) solid var(--color-border);
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-6);
-  margin-bottom: var(--space-6);
 }
-.section-num {
+.cb-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  text-decoration: none;
+  color: var(--color-text);
+}
+.cb-mark {
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--color-gold);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px;
+}
+.cb-mark img { width: 100%; height: 100%; object-fit: contain; }
+.cb-name {
+  font-family: var(--font-serif-cjk);
+  font-weight: 500;
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-wider);
+  color: var(--color-text);
+}
+.cb-slash { color: var(--color-border-strong); font-family: var(--font-mono); }
+.cb-tag {
   font-family: var(--font-mono);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   letter-spacing: var(--tracking-mono-xl);
   color: var(--color-gold);
 }
-.section-title {
-  font-family: var(--font-serif);
-  font-weight: 500;
-  font-size: var(--text-2xl);
-  color: var(--color-text);
-  letter-spacing: var(--tracking-wide);
+
+.cb-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-4);
+  border-left: 1px solid var(--color-border);
+  border-right: 1px solid var(--color-border);
+  height: 28px;
+  align-self: center;
 }
-.section-rule { flex: 1; height: 1px; background: var(--color-border-strong); }
-.section-latin {
+.cb-dot {
+  width: 6px;
+  height: 6px;
+  background: var(--color-gold);
+  box-shadow: 0 0 8px rgba(201,162,74,0.6);
+}
+.cb-label {
   font-family: var(--font-mono);
   font-size: 10px;
   letter-spacing: var(--tracking-mono-md);
   color: var(--color-text-muted);
 }
-.section-lede {
-  font-family: var(--font-serif-cjk);
-  font-size: var(--text-md);
-  color: var(--color-text-muted);
-  letter-spacing: var(--tracking-wide);
-  line-height: var(--leading-relaxed);
-  margin-bottom: var(--space-6);
-}
-.section-lede code {
+.cb-value {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  color: var(--color-gold);
   letter-spacing: var(--tracking-mono-sm);
+  color: var(--color-text-2);
 }
 
-/* ============ 表单 ============ */
-.form-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-8);
-  margin-bottom: var(--space-6);
+.cb-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-5);
 }
-.form-field { display: flex; flex-direction: column; gap: var(--space-2); }
-.ff-label {
+.cb-meta {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-mono-sm);
+  color: var(--color-text-muted);
+}
+.cb-logout {
+  padding: 6px var(--space-4);
+  background: transparent;
+  border: 1px solid var(--color-border-strong);
+  color: var(--color-text-2);
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-wider);
+  cursor: pointer;
+  transition: all var(--duration-fast) var(--ease-out);
+}
+.cb-logout:hover {
+  border-color: var(--color-blood);
+  color: var(--color-blood-hover);
+}
+
+/* ---- Body 双栏 ---- */
+.console-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  min-height: 0;
+}
+
+/* ---- Rail ---- */
+.console-rail {
+  position: sticky;
+  top: 48px;
+  align-self: start;
+  height: calc(100vh - 48px);
+  overflow-y: auto;
+  background: var(--color-bg-deep);
+  border-right: var(--border-hair) solid var(--color-border);
+  padding: var(--space-5) 0 var(--space-4);
+  display: flex;
+  flex-direction: column;
+}
+.console-rail::-webkit-scrollbar { width: 4px; }
+.console-rail::-webkit-scrollbar-track { background: transparent; }
+.console-rail::-webkit-scrollbar-thumb { background: var(--color-border); }
+
+.rail-head {
+  padding: 0 var(--space-5) var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  border-bottom: var(--border-hair) solid var(--color-border);
+  margin-bottom: var(--space-3);
+}
+.rh-num {
   font-family: var(--font-mono);
   font-size: 10px;
   letter-spacing: var(--tracking-mono-xl);
+  color: var(--color-gold);
+}
+.rh-title {
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-lg);
+  letter-spacing: var(--tracking-widest);
+  color: var(--color-text);
+}
+
+.rail-item {
+  padding: var(--space-3) var(--space-4);
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--space-2);
+  text-decoration: none;
+  color: var(--color-text-muted);
+  transition: all var(--duration-fast) var(--ease-out);
+  border-bottom: 1px solid transparent;
+}
+.rail-item:hover {
+  color: var(--color-text-2);
+  background: rgba(20, 16, 16, 0.6);
+}
+.rail-item.is-active {
+  color: var(--color-gold);
+  background: var(--color-surface-1);
+  border-bottom-color: var(--color-gold);
+}
+.rail-item.is-ghost {
+  color: var(--color-text-dim);
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.rail-item.is-ghost:hover { background: transparent; }
+
+.ri-num {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-md);
+  color: var(--color-gold);
+}
+.rail-item.is-ghost .ri-num { color: var(--color-text-dim); }
+.ri-cjk {
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-wide);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ri-latin {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+.rail-item.is-active .ri-latin { color: var(--color-gold-dim); }
+
+.rail-spacer { flex: 1; min-height: var(--space-6); }
+
+.rail-summary {
+  padding: var(--space-4) var(--space-5) var(--space-3);
+  border-top: var(--border-hair) solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.rs-caption {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--tracking-mono-xl);
+  color: var(--color-text-muted);
+  margin-bottom: var(--space-2);
+}
+.rs-row {
+  display: grid;
+  grid-template-columns: 32px 1fr;
+  gap: var(--space-3);
+  align-items: baseline;
+}
+.rs-k {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--tracking-mono-md);
+  color: var(--color-gold);
+}
+.rs-v {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--color-text-2);
+  letter-spacing: var(--tracking-mono-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rail-back {
+  padding: var(--space-3) var(--space-5) 0;
+  margin-top: var(--space-3);
+  border-top: var(--border-hair) solid var(--color-border);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-mono-lg);
+  color: var(--color-text-muted);
+  text-decoration: none;
+  padding-bottom: var(--space-1);
+}
+.rail-back:hover { color: var(--color-gold); }
+
+/* ---- Main ---- */
+.console-main {
+  padding: var(--space-8) var(--space-10);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+
+/* ============ Arc(section) 通用 ============ */
+.arc { scroll-margin-top: 64px; }
+
+.arc-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 0 0 var(--space-3);
+  border-bottom: var(--border-hair) solid var(--color-border-strong);
+  margin-bottom: var(--space-5);
+  min-height: 32px;
+}
+.ah-num {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-xl);
+  color: var(--color-gold);
+  flex-shrink: 0;
+}
+.ah-title {
+  font-family: var(--font-serif-cjk);
+  font-weight: 500;
+  font-size: var(--text-lg);
+  color: var(--color-text);
+  letter-spacing: var(--tracking-widest);
+  line-height: 1;
+  flex-shrink: 0;
+}
+.ah-rule {
+  flex: 1;
+  height: 1px;
+  background: var(--color-border);
+  min-width: 24px;
+}
+.ah-tag {
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-wide);
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+.ah-tag em {
+  font-style: normal;
+  font-family: var(--font-mono);
+  color: var(--color-gold);
+  letter-spacing: var(--tracking-mono-sm);
+}
+.ah-tag-lock em { color: var(--color-moonlight); }
+.ah-latin {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-md);
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+.ah-actions {
+  display: inline-flex;
+  gap: var(--space-2);
+  margin-left: var(--space-3);
+  flex-shrink: 0;
+}
+
+/* ============ 表单行(接口 section) ============ */
+.arc-body { display: flex; flex-direction: column; }
+.arc-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) 260px;
+  gap: var(--space-5);
+  align-items: center;
+  padding: var(--space-3) 0;
+  border-bottom: var(--border-hair) solid var(--color-border);
+}
+.arc-row + .arc-row { }
+.ar-label {
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-wider);
   color: var(--color-text-muted);
 }
-.ff-input-wrap {
-  display: flex;
-  align-items: stretch;
-  border-bottom: var(--border-hair) solid var(--color-border-strong);
-  background: var(--color-surface-3);
-  transition: border-color var(--duration-fast) var(--ease-out);
-}
-.ff-input-wrap:focus-within { border-bottom-color: var(--color-gold); }
-.ff-input {
-  flex: 1;
-  padding: var(--space-3) var(--space-4);
+.ar-input {
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
   background: var(--color-surface-3);
   border: none;
   border-bottom: var(--border-hair) solid var(--color-border-strong);
   outline: none;
   font-family: var(--font-mono);
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   color: var(--color-text);
   letter-spacing: var(--tracking-mono-sm);
   transition: border-color var(--duration-fast) var(--ease-out);
 }
-.ff-input-wrap .ff-input { border-bottom: none; }
-.ff-input:focus { border-bottom-color: var(--color-gold); }
-.ff-input::placeholder {
-  color: var(--color-text-dim);
-  letter-spacing: var(--tracking-mono-md);
+.ar-input:focus { border-bottom-color: var(--color-gold); }
+.ar-input::placeholder { color: var(--color-text-dim); letter-spacing: var(--tracking-mono-md); }
+
+.ar-input-wrap {
+  display: flex;
+  align-items: stretch;
+  background: var(--color-surface-3);
+  border-bottom: var(--border-hair) solid var(--color-border-strong);
+  transition: border-color var(--duration-fast) var(--ease-out);
 }
-.ff-toggle {
-  padding: 0 var(--space-4);
+.ar-input-wrap:focus-within { border-bottom-color: var(--color-gold); }
+.ar-input-wrap .ar-input { border-bottom: none; background: transparent; }
+.ar-toggle {
+  padding: 0 var(--space-3);
   background: transparent;
+  border: none;
   color: var(--color-text-muted);
   font-family: var(--font-serif-cjk);
   font-size: var(--text-sm);
+  cursor: pointer;
   letter-spacing: var(--tracking-wider);
-  border: none;
 }
-.ff-toggle:hover { color: var(--color-gold); }
-.ff-hint {
+.ar-toggle:hover { color: var(--color-gold); }
+
+.ar-current {
   font-family: var(--font-serif-cjk);
   font-size: var(--text-xs);
   color: var(--color-text-muted);
   letter-spacing: var(--tracking-wide);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.ff-mono {
+.ar-current em {
+  font-style: normal;
   font-family: var(--font-mono);
-  font-size: 10px;
   color: var(--color-text-2);
   letter-spacing: var(--tracking-mono-sm);
 }
 
-/* ============ CTA ============ */
-.cta-row {
+.arc-actions {
   display: flex;
-  gap: var(--space-4);
-  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  padding-top: var(--space-4);
 }
-.cta {
-  padding: var(--space-3) var(--space-8);
+
+/* ============ 按钮 ============ */
+.btn {
+  padding: 8px var(--space-5);
   font-family: var(--font-serif-cjk);
   font-weight: 500;
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   letter-spacing: var(--tracking-widest);
   border: none;
   cursor: pointer;
   transition: all var(--duration-fast) var(--ease-out);
+  white-space: nowrap;
 }
-.cta:disabled { opacity: 0.4; cursor: not-allowed; }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.btn-sm { padding: 6px var(--space-4); font-size: var(--text-xs); }
 
-.cta-gold {
+.btn-gold {
   background: var(--color-gold);
   color: var(--color-bg);
 }
-.cta-gold:hover:not(:disabled) {
-  background: var(--color-text);
-}
-.cta-blood {
+.btn-gold:hover:not(:disabled) { background: var(--color-text); }
+
+.btn-blood {
   background: var(--color-blood);
   color: var(--color-text);
 }
-.cta-blood:hover:not(:disabled) { background: var(--color-blood-hover); }
-.cta-hair {
+.btn-blood:hover:not(:disabled) { background: var(--color-blood-hover); }
+
+.btn-hair {
   background: transparent;
   color: var(--color-text-2);
-  border-bottom: 2px solid var(--color-border-strong);
-  padding-bottom: calc(var(--space-3) - 2px);
+  border-bottom: 1px solid var(--color-border-strong);
+  padding-bottom: 7px;
 }
-.cta-hair:hover:not(:disabled) {
-  color: var(--color-gold);
-  border-bottom-color: var(--color-gold);
-}
-.cta-danger {
-  width: 100%;
-  background: transparent;
-  color: var(--color-blood-hover);
-  border-bottom: 2px solid var(--color-blood);
-  padding-bottom: calc(var(--space-3) - 2px);
-}
-.cta-danger:hover {
-  background: var(--color-blood);
-  color: var(--color-text);
-  border-bottom-color: var(--color-blood-hover);
-}
+.btn-hair.btn-sm { padding-bottom: 5px; }
+.btn-hair:hover:not(:disabled) { color: var(--color-gold); border-bottom-color: var(--color-gold); }
 
-/* ============ 远程模型池 ============ */
-.pool { margin-top: var(--space-6); }
-.pool-head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-4);
-  padding: var(--space-3) 0;
-  border-bottom: var(--border-hair) solid var(--color-border);
-}
-.pool-count,
-.pool-sel {
+/* ============ 远程池 ============ */
+.pool-empty {
+  padding: var(--space-6);
+  text-align: center;
+  border: var(--border-hair) dashed var(--color-border-strong);
+  background: var(--color-surface-3);
   font-family: var(--font-serif-cjk);
   font-size: var(--text-sm);
   color: var(--color-text-muted);
   letter-spacing: var(--tracking-wide);
 }
-.pool-count b,
-.pool-sel b {
-  color: var(--color-gold);
-  font-family: var(--font-mono);
-  font-size: var(--text-base);
-  letter-spacing: var(--tracking-mono-sm);
-  margin: 0 4px;
+.pool-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0 var(--space-3);
+  border-bottom: var(--border-hair) solid var(--color-border);
+  margin-bottom: var(--space-3);
 }
-.pool-rule { flex: 1; height: 1px; background: var(--color-border); }
 .pool-op {
-  padding: 2px var(--space-3);
+  padding: 4px var(--space-3);
   background: transparent;
   color: var(--color-text-muted);
   font-family: var(--font-serif-cjk);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   letter-spacing: var(--tracking-wider);
-  border: none;
+  border: 1px solid var(--color-border);
+  cursor: pointer;
+  transition: all var(--duration-fast) var(--ease-out);
 }
-.pool-op:hover { color: var(--color-gold); }
+.pool-op:hover { color: var(--color-gold); border-color: var(--color-border-strong); }
+.pool-bar-rule { flex: 1; height: 1px; background: var(--color-border); }
 
-.pool-list {
-  max-height: 260px;
-  overflow-y: auto;
-  padding: var(--space-2) 0;
-  border-bottom: var(--border-hair) solid var(--color-border);
-  margin-bottom: var(--space-5);
+.pool-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 0;
+  border-top: var(--border-hair) solid var(--color-border);
 }
-.pool-list::-webkit-scrollbar { width: 6px; }
-.pool-list::-webkit-scrollbar-track { background: var(--color-surface-3); }
-.pool-list::-webkit-scrollbar-thumb { background: var(--color-border-strong); }
-
 .pool-row {
   display: grid;
-  grid-template-columns: 20px 1fr;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-3);
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-out);
+  border-bottom: var(--border-hair) solid var(--color-border);
 }
-.pool-row:hover { background: var(--color-surface-3); }
+.pool-row:hover { background: var(--color-surface-1); }
+.pool-row.is-picked { background: rgba(201, 162, 74, 0.06); }
 .pool-cb {
   appearance: none;
   width: 14px;
@@ -996,10 +1325,7 @@ onMounted(checkAdminStatus)
   position: relative;
   transition: all var(--duration-fast) var(--ease-out);
 }
-.pool-cb:checked {
-  background: var(--color-gold);
-  border-color: var(--color-gold);
-}
+.pool-cb:checked { background: var(--color-gold); border-color: var(--color-gold); }
 .pool-cb:checked::after {
   content: '';
   position: absolute;
@@ -1018,268 +1344,196 @@ onMounted(checkAdminStatus)
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.pool-tag {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--tracking-mono-md);
+  color: var(--color-gold);
+  padding: 2px var(--space-2);
+  border: 1px solid var(--color-gold-dim);
+  white-space: nowrap;
+}
 
-/* ============ 当前模型 chips ============ */
-.empty-plate {
-  padding: var(--space-8);
+/* ============ 模型册 ============ */
+.roster-empty {
+  padding: var(--space-6);
   text-align: center;
   border: var(--border-hair) dashed var(--color-border-strong);
+  background: var(--color-surface-3);
   font-family: var(--font-serif-cjk);
   font-size: var(--text-sm);
   color: var(--color-text-muted);
   letter-spacing: var(--tracking-wide);
-  margin-bottom: var(--space-5);
+  margin-bottom: var(--space-4);
 }
-.chip-plate {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: var(--space-5);
+.roster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0;
+  margin-bottom: var(--space-4);
+  border-top: var(--border-hair) solid var(--color-border);
+}
+.mchip {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 20px;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   background: var(--color-surface-3);
   border-bottom: var(--border-hair) solid var(--color-border);
-  margin-bottom: var(--space-5);
-  min-height: 80px;
-  align-content: flex-start;
-}
-.model-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 6px var(--space-3);
-  background: var(--color-surface-1);
-  border-bottom: 1px solid var(--color-border-strong);
   transition: all var(--duration-fast) var(--ease-out);
 }
-.model-chip:hover {
-  border-bottom-color: var(--color-gold-dim);
+.mchip:hover {
+  background: var(--color-surface-1);
+  box-shadow: var(--mat-edge-gold-hover);
 }
-.mc-name {
+.mchip-idx {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-md);
+  color: var(--color-gold);
+}
+.mchip-name {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   color: var(--color-text);
   letter-spacing: var(--tracking-mono-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.mc-del {
+.mchip-del {
   background: transparent;
   color: var(--color-text-dim);
-  font-size: 10px;
+  font-size: 11px;
   border: none;
   padding: 0;
   cursor: pointer;
   transition: color var(--duration-fast) var(--ease-out);
 }
-.model-chip:hover .mc-del { color: var(--color-blood-hover); }
+.mchip:hover .mchip-del { color: var(--color-blood-hover); }
 
 .add-row {
-  display: flex;
-  gap: var(--space-3);
-  margin-bottom: var(--space-5);
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) auto;
+  gap: var(--space-4);
+  align-items: center;
+  padding: var(--space-3) 0 0;
+  border-top: var(--border-hair) solid var(--color-border);
 }
-.add-row .ff-input { flex: 1; }
 
 /* ============ 超时策略 ============ */
-.timeout-grid {
+.tt-grid {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  gap: var(--space-8);
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: var(--space-10);
+  align-items: start;
 }
-.tg-cell {
+.tt-default {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  background: var(--color-surface-3);
+  border-bottom: 2px solid var(--color-gold);
+  position: relative;
+  overflow: hidden;
 }
-.tg-label {
+.tt-default::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: var(--mat-etched);
+  opacity: 0.9;
+}
+.tt-default > * { position: relative; }
+.tt-cap {
   font-family: var(--font-mono);
   font-size: 10px;
   letter-spacing: var(--tracking-mono-xl);
   color: var(--color-text-muted);
 }
-.tg-value {
-  font-family: var(--font-serif);
+.tt-big {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.tt-num {
+  font-family: var(--font-serif-latin);
   font-weight: 400;
-  font-size: var(--text-3xl);
+  font-size: var(--text-4xl);
   color: var(--color-gold);
   line-height: 1;
 }
-.tg-value em {
+.tt-unit {
   font-family: var(--font-mono);
-  font-style: normal;
   font-size: var(--text-md);
   color: var(--color-text-muted);
-  margin-left: 4px;
   letter-spacing: var(--tracking-mono-sm);
 }
-.tg-empty {
-  padding: var(--space-3) 0;
+.tt-hint {
   font-family: var(--font-serif-cjk);
-  font-size: var(--text-sm);
-  color: var(--color-text-dim);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
   letter-spacing: var(--tracking-wide);
+  line-height: var(--leading-relaxed);
 }
-.tg-list {
-  display: flex;
-  flex-direction: column;
-  max-height: 200px;
-  overflow-y: auto;
+
+.tt-table {
+  border-top: var(--border-hair) solid var(--color-border-strong);
 }
-.tg-row {
+.tt-th {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-4);
-  padding: var(--space-2) 0;
-  border-top: var(--border-hair) solid var(--color-border);
-}
-.tg-row:first-child { border-top: none; }
-.tg-model {
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  color: var(--color-text-2);
-  letter-spacing: var(--tracking-mono-sm);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.tg-sec {
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  color: var(--color-gold);
-  letter-spacing: var(--tracking-mono-sm);
-}
-.tg-sec em {
-  font-style: normal;
-  color: var(--color-text-muted);
-  margin-left: 2px;
-}
-
-/* ============ 案卷侧栏 ============ */
-.admin-side { min-width: 0; }
-.case-panel {
-  position: sticky;
-  top: 96px;
-  background: var(--color-surface-2);
-  border-top: 2px solid var(--color-gold);
-  padding: var(--space-6) var(--space-6) var(--space-7);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-6);
-  overflow: hidden;
-}
-.case-panel::before {
-  content: '';
-  position: absolute; inset: 0;
-  pointer-events: none;
-  background-image: var(--mat-paper);
-  opacity: 0.45;
-  z-index: 0;
-}
-.case-panel::after {
-  content: '';
-  position: absolute;
-  top: 2px; left: 0; right: 0;
-  height: 32%;
-  pointer-events: none;
-  background-image: var(--mat-glass-top);
-  z-index: 0;
-}
-.case-panel > * { position: relative; z-index: 1; }
-
-.cp-verdict {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-5) 0 var(--space-6);
-  border-bottom: var(--border-hair) solid var(--color-border);
-}
-/* 迷你验印章：呼应验印堂 SIGILLUM，让 Admin 案卷不再和其他页共用 ✦ 装饰 */
-.cv-seal {
-  width: 32px;
-  height: 32px;
-  border: 1.5px solid var(--color-gold);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  position: relative;
-  margin-bottom: var(--space-2);
-  background:
-    radial-gradient(circle at center, rgba(201, 162, 74, 0.08) 0%, transparent 70%),
-    var(--color-surface-1);
-}
-.cv-seal::before {
-  content: '';
-  position: absolute;
-  inset: 4px;
-  border: 1px solid var(--color-gold-dim);
-  pointer-events: none;
-}
-.cv-seal-glyph {
-  font-family: var(--font-serif-cjk);
-  font-weight: 500;
-  font-size: 15px;
-  color: var(--color-gold);
-  line-height: 1;
-  z-index: 1;
-}
-
-.cv-camp {
-  font-family: var(--font-serif-cjk);
-  font-weight: 500;
-  font-size: var(--text-2xl);
-  letter-spacing: var(--tracking-widest);
-  color: var(--color-text);
-}
-.cv-latin {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: var(--tracking-mono-lg);
-  color: var(--color-text-muted);
-}
-
-.cp-rows { display: flex; flex-direction: column; }
-.cp-row {
-  display: grid;
-  grid-template-columns: 48px 1fr;
-  gap: var(--space-4);
-  padding: var(--space-3) 0;
-  border-top: var(--border-hair) solid var(--color-border);
-}
-.cp-row:first-child { border-top: none; }
-.cp-row dt {
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface-3);
+  border-bottom: var(--border-hair) solid var(--color-border-strong);
   font-family: var(--font-mono);
   font-size: 10px;
   letter-spacing: var(--tracking-mono-md);
   color: var(--color-text-muted);
-  padding-top: 2px;
 }
-.cp-row dd {
+.tt-th > span:last-child { text-align: right; }
+.tt-empty {
+  padding: var(--space-4) var(--space-3);
   font-family: var(--font-serif-cjk);
   font-size: var(--text-sm);
-  color: var(--color-text-2);
+  color: var(--color-text-dim);
   letter-spacing: var(--tracking-wide);
-  min-width: 0;
+  text-align: center;
+}
+.tt-rows { display: flex; flex-direction: column; }
+.tt-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--border-hair) solid var(--color-border);
+  transition: background var(--duration-fast) var(--ease-out);
+}
+.tt-row:hover { background: var(--color-surface-1); }
+.tt-model {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--color-text-2);
+  letter-spacing: var(--tracking-mono-sm);
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
-.cp-row dd.dd-mono {
+.tt-sec {
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
+  color: var(--color-gold);
   letter-spacing: var(--tracking-mono-sm);
-  color: var(--color-text-2);
+  text-align: right;
 }
-
-.cp-danger {
-  padding-top: var(--space-4);
-  border-top: var(--border-hair) solid var(--color-border);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-.cp-danger-label {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: var(--tracking-mono-xl);
-  color: var(--color-blood-hover);
+.tt-sec em {
+  font-style: normal;
+  color: var(--color-text-muted);
+  margin-left: 2px;
 }
 
 /* ============ Toast ============ */
@@ -1300,10 +1554,7 @@ onMounted(checkAdminStatus)
   gap: var(--space-3);
   max-width: 380px;
 }
-.toast-mark {
-  font-size: var(--text-sm);
-  color: var(--color-gold);
-}
+.toast-mark { font-size: var(--text-sm); color: var(--color-gold); }
 .toast.is-success { border-bottom-color: var(--color-gold); }
 .toast.is-success .toast-mark { color: var(--color-gold); }
 .toast.is-error   { border-bottom-color: var(--color-blood-hover); }
@@ -1312,22 +1563,37 @@ onMounted(checkAdminStatus)
 .toast.is-info    .toast-mark { color: var(--color-text-muted); }
 
 .toast-enter-active,
-.toast-leave-active {
-  transition: all var(--duration-normal) var(--ease-out);
-}
+.toast-leave-active { transition: all var(--duration-normal) var(--ease-out); }
 .toast-enter-from,
-.toast-leave-to {
-  opacity: 0;
-  transform: translateY(12px);
-}
+.toast-leave-to { opacity: 0; transform: translateY(12px); }
 
-/* ============ 响应式 ============ */
-@media (max-width: 1160px) {
-  .admin-layout { grid-template-columns: 1fr; }
-  .case-panel { position: static; }
-  .page-head { flex-direction: column; align-items: flex-start; gap: var(--space-6); }
-  .page-lede { text-align: left; }
-  .form-grid { grid-template-columns: 1fr; gap: var(--space-6); }
-  .timeout-grid { grid-template-columns: 1fr; gap: var(--space-6); }
+/* ============ 响应式 ============
+ * 用户主力宽度 ~975px（分屏），rail 220 必须撑到 900 才让位；
+ * 中间宽度只压缩 arc-row 的第三列（当前值下沉一行），rail 完整保留。 */
+@media (max-width: 1240px) {
+  .arc-row { grid-template-columns: 88px minmax(0, 1fr); }
+  .arc-row .ar-current {
+    grid-column: 2 / -1;
+    padding-left: 0;
+  }
+  .tt-grid { grid-template-columns: 220px minmax(0, 1fr); gap: var(--space-6); }
+  .console-main { padding: var(--space-6) var(--space-8); gap: var(--space-10); }
+}
+@media (max-width: 1040px) {
+  .tt-grid { grid-template-columns: 1fr; }
+  .arc-head { flex-wrap: wrap; row-gap: var(--space-2); }
+  .ah-latin { order: 3; }
+  .ah-actions { margin-left: auto; }
+}
+@media (max-width: 900px) {
+  .console-body { grid-template-columns: 1fr; }
+  .console-rail {
+    position: static;
+    height: auto;
+    border-right: none;
+    border-bottom: var(--border-hair) solid var(--color-border);
+  }
+  .console-main { padding: var(--space-6) var(--space-5); }
+  .cb-status { display: none; }
 }
 </style>
