@@ -44,12 +44,11 @@ onMounted(() => {
   document.fonts?.ready?.then(updateGlider)
   window.addEventListener('resize', updateGlider)
 
-  /* 应用空闲时全量预取懒加载路由 chunk,消除切页时主区空白闪。
-   * requestIdleCallback 优先 · fallback 到 setTimeout 500ms。
+  /* 应用挂载即刻全量预取懒加载路由 chunk,消除切页时主区空白闪。
+   * 用微小 timeout(50ms)让首屏渲染完再吃网络,但不等 idle
+   *(某些浏览器 idleCallback 数秒才触发)。
    * 已 loaded 的 chunk 命中 module cache,重复调用无成本。 */
-  const warm = () => prefetchRoutes()
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(warm, { timeout: 2000 })
-  else setTimeout(warm, 500)
+  setTimeout(() => prefetchRoutes(), 50)
 })
 onBeforeUnmount(() => window.removeEventListener('resize', updateGlider))
 /* 首次加载时路由异步解析,fullPath 不会再变 —— 必须盯 name 才能等到首个激活项 */
@@ -87,11 +86,9 @@ watch(() => [route.name, route.fullPath], () => nextTick(updateGlider))
     </nav>
 
     <main class="app-main">
-      <router-view v-slot="{ Component }">
-        <transition name="page" mode="out-in">
-          <component :is="Component" />
-        </transition>
-      </router-view>
+      <!-- 无 transition · Vue Router 默认行为:等新组件 chunk ready 才卸载旧组件,
+           期间旧页仍显示,天然无空白 · 只依赖上面的 prefetchRoutes 让 chunk 提前 cached -->
+      <router-view />
     </main>
 
     <!-- 全局 UI 系统 · 挂 body 的 Teleport 组件 -->
@@ -283,16 +280,6 @@ watch(() => [route.name, route.fullPath], () => nextTick(updateGlider))
   flex: 1 0 auto;
   width: 100%;
 }
-
-/* Route transition · 短暂 fade 挡住极少数首次导航时 chunk 未命中的空隙 */
-.page-enter-active,
-.page-leave-active {
-  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.page-enter-from,
-.page-leave-to { opacity: 0; }
-.page-enter-to,
-.page-leave-from { opacity: 1; }
 
 /* ============ Footer ============ */
 .app-footer {
