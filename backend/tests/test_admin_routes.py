@@ -4,6 +4,7 @@ import unittest
 import asyncio
 
 import httpx
+from fastapi import HTTPException
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -17,11 +18,14 @@ from app.routers.admin import (
     build_god_mode_verify_response,
     create_admin_role,
     delete_admin_temper,
+    get_admin_tactic_variables,
+    get_admin_tactics,
     get_admin_roles,
+    preview_admin_tactic,
     probe_gateway_endpoint,
     update_admin_role_prompt,
 )
-from app.schemas.requests import RoleCreateRequest, RolePromptUpdateRequest
+from app.schemas.requests import RoleCreateRequest, RolePromptUpdateRequest, TacticPreviewRequest
 
 
 class AdminRoutesTests(unittest.TestCase):
@@ -127,6 +131,52 @@ class AdminRoutesTests(unittest.TestCase):
             admin_module.catalog_admin.soft_delete_temper = original
 
         self.assertEqual(payload, {"code": "calm", "active": False})
+
+    def test_admin_tactics_list_keeps_inactive_for_gray_state(self):
+        admin_module = __import__("app.routers.admin", fromlist=["prompt_repo"])
+        original = admin_module.prompt_repo.list_templates
+
+        class Template:
+            def __init__(self, template_id, active):
+                self.id = template_id
+                self.phase = "day"
+                self.role_code = ""
+                self.active = active
+                self.updated_at = "v1"
+                self.system_template = ""
+                self.user_template = ""
+                self.llm_params = {}
+
+        admin_module.prompt_repo.list_templates = lambda: [Template("active.one", True), Template("inactive.one", False)]
+        try:
+            payload = asyncio.run(get_admin_tactics({}))
+        finally:
+            admin_module.prompt_repo.list_templates = original
+
+        by_id = {item["id"]: item for item in payload}
+        self.assertTrue(by_id["active.one"]["active"])
+        self.assertFalse(by_id["inactive.one"]["active"])
+
+    def test_admin_tactic_variables_endpoint(self):
+        payload = asyncio.run(get_admin_tactic_variables("day.speech", {}))
+
+        self.assertEqual(payload["id"], "day.speech")
+        self.assertIn("context", {item["name"] for item in payload["variables"]})
+
+    def test_admin_tactic_preview_missing_variable_returns_400(self):
+        class FakeGameManager:
+            config = {"api": {"api_key": "sk-test"}, "models": ["gpt-test"]}
+
+        with self.assertRaises(HTTPException) as cm:
+            asyncio.run(preview_admin_tactic(
+                "day.vote",
+                TacticPreviewRequest(mock_context={"seat": 1}),
+                {},
+                FakeGameManager(),
+            ))
+
+        self.assertEqual(cm.exception.status_code, 400)
+        self.assertIn("context", cm.exception.detail)
 
     def test_gateway_endpoint_primary_happy_path(self):
         class FakeResponse:

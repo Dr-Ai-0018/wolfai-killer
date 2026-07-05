@@ -119,6 +119,29 @@ class TemperPreviewRequest(BaseModel):
     scene: str = "白天发言"
 
 
+class TacticUpdateRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=(), extra="allow")
+    if_updated_at: Optional[str] = None
+
+
+class TacticCreateRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=(), extra="allow")
+    id: str
+    phase: str
+    role_code: str = ""
+    active: bool = True
+    system_template: str = ""
+    user_template: str = ""
+    llm_params: Dict[str, Any] = {}
+    if_updated_at: Optional[str] = None
+
+
+class TacticPreviewRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    mock_context: Dict[str, Any] = {}
+    model: Optional[str] = None
+
+
 class ArchiveTagRequest(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
     tags: List[str] = []

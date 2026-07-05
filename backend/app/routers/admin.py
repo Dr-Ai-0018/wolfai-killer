@@ -37,6 +37,9 @@ from app.schemas.requests import (
     RoleCreateRequest,
     RolePromptUpdateRequest,
     RoleUpdateRequest,
+    TacticCreateRequest,
+    TacticPreviewRequest,
+    TacticUpdateRequest,
     TemperCreateRequest,
     TemperPreviewRequest,
     TemperUpdateRequest,
@@ -48,8 +51,10 @@ from app.services.archives_service import (
     get_archive_dashboard,
     tag_archive,
 )
-from app.services import catalog_admin
+from app.services import catalog_admin, prompt_repo
 from app.services.lookups import build_stats_overview_payload, get_stats_game_detail_or_404
+from app.services.llm_client import LLMError
+from app.services.prompt_repo import PromptRenderError
 from app.services.stats_facade import stats_manager
 from app.services.telemetry_service import (
     build_health_payload,
@@ -172,6 +177,18 @@ def _admin_catalog_error(error: Exception) -> HTTPException:
         return HTTPException(status_code=404, detail="资源不存在")
     if isinstance(error, ValueError):
         return HTTPException(status_code=409, detail=str(error))
+    return HTTPException(status_code=400, detail=str(error))
+
+
+def _admin_tactic_error(error: Exception) -> HTTPException:
+    if isinstance(error, KeyError):
+        return HTTPException(status_code=404, detail="模板不存在")
+    if isinstance(error, PromptRenderError):
+        return HTTPException(status_code=400, detail=str(error))
+    if isinstance(error, ValueError):
+        return HTTPException(status_code=409, detail=str(error))
+    if isinstance(error, LLMError):
+        return HTTPException(status_code=502, detail=str(error))
     return HTTPException(status_code=400, detail=str(error))
 
 
@@ -507,6 +524,85 @@ async def preview_admin_temper(
         )
     except KeyError as e:
         raise _admin_catalog_error(e) from e
+
+
+@router.get("/tactics")
+async def get_admin_tactics(_: dict = Depends(get_current_admin)):
+    return [prompt_repo.template_to_dict(template, detail=False) for template in prompt_repo.list_templates()]
+
+
+@router.get("/tactics/matrix")
+async def get_admin_tactics_matrix(_: dict = Depends(get_current_admin)):
+    return prompt_repo.matrix_payload()
+
+
+@router.get("/tactics/variables/{template_id}")
+async def get_admin_tactic_variables(template_id: str, _: dict = Depends(get_current_admin)):
+    try:
+        return prompt_repo.variables_payload(template_id)
+    except KeyError as e:
+        raise _admin_tactic_error(e) from e
+
+
+@router.post("/tactics")
+async def create_admin_tactic(
+    request: TacticCreateRequest,
+    _: dict = Depends(get_current_admin),
+):
+    try:
+        return prompt_repo.create_template(request.model_dump(exclude_none=True))
+    except ValueError as e:
+        raise _admin_tactic_error(e) from e
+
+
+@router.get("/tactics/{template_id}")
+async def get_admin_tactic(template_id: str, _: dict = Depends(get_current_admin)):
+    try:
+        return prompt_repo.template_to_dict(prompt_repo.get(template_id), detail=True)
+    except KeyError as e:
+        raise _admin_tactic_error(e) from e
+
+
+@router.put("/tactics/{template_id}")
+async def update_admin_tactic(
+    template_id: str,
+    request: TacticUpdateRequest,
+    _: dict = Depends(get_current_admin),
+):
+    try:
+        return prompt_repo.update_template(
+            template_id,
+            request.model_dump(exclude_none=True),
+            request.if_updated_at,
+        )
+    except (KeyError, ValueError) as e:
+        raise _admin_tactic_error(e) from e
+
+
+@router.delete("/tactics/{template_id}")
+async def delete_admin_tactic(template_id: str, _: dict = Depends(get_current_admin)):
+    try:
+        return prompt_repo.soft_delete_template(template_id)
+    except KeyError as e:
+        raise _admin_tactic_error(e) from e
+
+
+@router.post("/tactics/{template_id}/preview")
+async def preview_admin_tactic(
+    template_id: str,
+    request: TacticPreviewRequest,
+    _: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+):
+    try:
+        return await prompt_repo.preview_template(
+            game_config=game_manager.config,
+            template_id=template_id,
+            mock_context=request.mock_context,
+            model=request.model,
+        )
+    except (KeyError, PromptRenderError, LLMError, ValueError) as e:
+        raise _admin_tactic_error(e) from e
 
 
 # ---------- 司七 · telemetry / admin stats ----------
