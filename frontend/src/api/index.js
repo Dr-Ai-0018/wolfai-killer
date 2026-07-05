@@ -125,10 +125,114 @@ export const adminApi = {
   updateConfig: (config) => api.post('/admin/config', config, { headers: getAuthHeader() }),
   
   // Fetch remote models (requires auth)
-  fetchModels: (apiUrl, apiKey) => api.post('/admin/fetch-models', 
-    { api_url: apiUrl, api_key: apiKey }, 
+  fetchModels: (apiUrl, apiKey) => api.post('/admin/fetch-models',
+    { api_url: apiUrl, api_key: apiKey },
     { headers: getAuthHeader() }
   ),
+
+  // ---- 司一 · gateway ----
+  gateway: {
+    get: () => api.get('/admin/gateway', { headers: getAuthHeader() }),
+    updatePrimary: (payload) =>
+      api.post('/admin/gateway/primary', payload, { headers: getAuthHeader() }),
+    upsertFallback: (payload) =>
+      api.post('/admin/gateway/fallback', payload, { headers: getAuthHeader() }),
+    deleteFallback: (id) =>
+      api.delete(`/admin/gateway/fallback/${id}`, { headers: getAuthHeader() }),
+    test: (endpointId, payload = {}) =>
+      api.post(`/admin/gateway/test/${endpointId}`, payload, { headers: getAuthHeader() }),
+  },
+
+  // ---- 司二 · roles ----
+  roles: {
+    list: () => api.get('/admin/roles', { headers: getAuthHeader() }),
+    get: (code) => api.get(`/admin/roles/${code}`, { headers: getAuthHeader() }),
+    update: (code, payload) =>
+      api.put(`/admin/roles/${code}`, payload, { headers: getAuthHeader() }),
+    create: (payload) => api.post('/admin/roles', payload, { headers: getAuthHeader() }),
+    remove: (code) => api.delete(`/admin/roles/${code}`, { headers: getAuthHeader() }),
+    getPrompt: (code) =>
+      api.get(`/admin/roles/${code}/prompt`, { headers: getAuthHeader() }),
+    updatePrompt: (code, payload) =>
+      api.put(`/admin/roles/${code}/prompt`, payload, { headers: getAuthHeader() }),
+  },
+
+  // ---- 司三 · tempers ----
+  tempers: {
+    list: () => api.get('/admin/tempers', { headers: getAuthHeader() }),
+    update: (code, payload) =>
+      api.put(`/admin/tempers/${code}`, payload, { headers: getAuthHeader() }),
+    create: (payload) => api.post('/admin/tempers', payload, { headers: getAuthHeader() }),
+    remove: (code) => api.delete(`/admin/tempers/${code}`, { headers: getAuthHeader() }),
+    preview: (code, payload) =>
+      api.post(`/admin/tempers/${code}/preview`, payload, { headers: getAuthHeader() }),
+  },
+
+  // ---- 司四 · tactics ----
+  tactics: {
+    list: () => api.get('/admin/tactics', { headers: getAuthHeader() }),
+    matrix: () => api.get('/admin/tactics/matrix', { headers: getAuthHeader() }),
+    get: (id) => api.get(`/admin/tactics/${id}`, { headers: getAuthHeader() }),
+    variables: (id) =>
+      api.get(`/admin/tactics/variables/${id}`, { headers: getAuthHeader() }),
+    create: (payload) => api.post('/admin/tactics', payload, { headers: getAuthHeader() }),
+    update: (id, payload) =>
+      api.put(`/admin/tactics/${id}`, payload, { headers: getAuthHeader() }),
+    remove: (id) => api.delete(`/admin/tactics/${id}`, { headers: getAuthHeader() }),
+    preview: (id, payload) =>
+      api.post(`/admin/tactics/${id}/preview`, payload, { headers: getAuthHeader() }),
+  },
+
+  // ---- 司五 · rules ----
+  rules: {
+    get: () => api.get('/admin/rules', { headers: getAuthHeader() }),
+    update: (payload) => api.put('/admin/rules', payload, { headers: getAuthHeader() }),
+    listPresets: () => api.get('/admin/rules/presets', { headers: getAuthHeader() }),
+    createPreset: (payload) =>
+      api.post('/admin/rules/presets', payload, { headers: getAuthHeader() }),
+    updatePreset: (id, payload) =>
+      api.put(`/admin/rules/presets/${id}`, payload, { headers: getAuthHeader() }),
+    deletePreset: (id) =>
+      api.delete(`/admin/rules/presets/${id}`, { headers: getAuthHeader() }),
+  },
+
+  // ---- 司六 · archives ----
+  archives: {
+    dashboard: () => api.get('/admin/archives/dashboard', { headers: getAuthHeader() }),
+    remove: (gameId, payload = {}) =>
+      api.delete(`/admin/archives/${gameId}`, {
+        headers: getAuthHeader(),
+        data: payload,
+      }),
+    tag: (gameId, payload) =>
+      api.post(`/admin/archives/${gameId}/tag`, payload, { headers: getAuthHeader() }),
+    export: (gameId) =>
+      api.get(`/admin/archives/${gameId}/export`, { headers: getAuthHeader() }),
+    cleanup: (payload) =>
+      api.post('/admin/archives/cleanup', payload, { headers: getAuthHeader() }),
+  },
+
+  // ---- 司七 · telemetry ----
+  telemetry: {
+    health: () => api.get('/admin/telemetry/health', { headers: getAuthHeader() }),
+    logs: (params = {}) =>
+      api.get('/admin/telemetry/logs', { headers: getAuthHeader(), params }),
+    export: (params = {}) =>
+      api.get('/admin/telemetry/export', {
+        headers: getAuthHeader(),
+        params,
+        responseType: params.format === 'csv' ? 'blob' : 'json',
+      }),
+    stats: {
+      overview: () => api.get('/admin/stats/overview', { headers: getAuthHeader() }),
+      dashboard: () => api.get('/admin/stats/dashboard', { headers: getAuthHeader() }),
+      timeline: (params = {}) =>
+        api.get('/admin/stats/timeline', { headers: getAuthHeader(), params }),
+      models: () => api.get('/admin/stats/models', { headers: getAuthHeader() }),
+      llm: () => api.get('/admin/stats/llm', { headers: getAuthHeader() }),
+      distributions: () => api.get('/admin/stats/distributions', { headers: getAuthHeader() }),
+    },
+  },
 }
 
 // Stats API

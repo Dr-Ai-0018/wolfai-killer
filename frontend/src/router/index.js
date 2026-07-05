@@ -31,8 +31,17 @@ const routes = [
   },
   {
     path: '/admin',
-    name: 'Admin',
-    component: () => import('@/views/Admin.vue')
+    component: () => import('@/views/Admin.vue'),
+    children: [
+      { path: '', redirect: '/admin/gateway' },
+      { path: 'gateway',   name: 'AdminGateway',   component: () => import('@/views/admin/AdminGateway.vue') },
+      { path: 'roles',     name: 'AdminRoles',     component: () => import('@/views/admin/AdminRoles.vue') },
+      { path: 'tempers',   name: 'AdminTempers',   component: () => import('@/views/admin/AdminTempers.vue') },
+      { path: 'tactics',   name: 'AdminTactics',   component: () => import('@/views/admin/AdminTactics.vue') },
+      { path: 'rules',     name: 'AdminRules',     component: () => import('@/views/admin/AdminRules.vue') },
+      { path: 'archives',  name: 'AdminArchives',  component: () => import('@/views/admin/AdminArchives.vue') },
+      { path: 'telemetry', name: 'AdminTelemetry', component: () => import('@/views/admin/AdminTelemetry.vue') },
+    ],
   }
 ]
 

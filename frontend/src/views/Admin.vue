@@ -1,9 +1,9 @@
 <script setup>
-import { ref, reactive, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
+import { ref, reactive, computed, provide, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 import { adminApi } from '@/api'
 import {
   formatTokenExpiry,
-  mergeSelectedModels,
   showTimedToast,
 } from '@/adminPanel'
 import {
@@ -11,11 +11,10 @@ import {
   getErrorMessage,
   isUnauthorizedError,
   loginAdmin,
-  requestRemoteModels,
-  updateAdminApiConfig,
-  updateAdminModels,
   verifyAdminSession,
 } from '@/adminRequests'
+
+const route = useRoute()
 
 /* ============ 会话状态 ============ */
 const isAuthenticated = ref(false)
@@ -27,7 +26,7 @@ const loginLoading = ref(false)
 const loginError = ref('')
 const showPassword = ref(false)
 
-/* ============ 配置状态 ============ */
+/* ============ 摘要状态(rail 底部就位摘要) ============ */
 const currentConfig = ref({
   api_url: '',
   api_key_masked: '',
@@ -37,21 +36,7 @@ const currentConfig = ref({
   model_timeout_map: {},
 })
 
-const draft = reactive({ apiUrl: '', apiKey: '' })
-const showApiKey = ref(false)
-const saving = ref(false)
-const testing = ref(false)
-
-const fetching = ref(false)
-const fetchedModels = ref([])
-const selectedFetchedModels = ref([])
-const newModel = ref('')
-
 const toast = reactive({ show: false, message: '', type: 'info' })
-
-/* 控制堂 rail 高亮的当前 section */
-const activeArc = ref('api')
-let sectionObserver = null
 
 /* 顶栏时区 */
 const utcLabel = (() => {
@@ -73,13 +58,24 @@ const modelCount = computed(() => currentConfig.value.model_ids?.length || 0)
 const timeoutMapCount = computed(() => Object.keys(currentConfig.value.model_timeout_map || {}).length)
 const expiryText = computed(() => formatTokenExpiry(tokenExpiry.value))
 
+/* ============ Rail · 七司 ============ */
+const railItems = [
+  { name: 'AdminGateway',   num: '01', cjk: '接 口 司',   latin: 'GATEWAY'   },
+  { name: 'AdminRoles',     num: '02', cjk: '角 色 司',   latin: 'ROLES'     },
+  { name: 'AdminTempers',   num: '03', cjk: '性 格 司',   latin: 'TEMPERS'   },
+  { name: 'AdminTactics',   num: '04', cjk: '策 略 司',   latin: 'TACTICS'   },
+  { name: 'AdminRules',     num: '05', cjk: '规 则 司',   latin: 'RULES'     },
+  { name: 'AdminArchives',  num: '06', cjk: '档 案 司',   latin: 'ARCHIVES'  },
+  { name: 'AdminTelemetry', num: '07', cjk: '观 测 司',   latin: 'TELEMETRY' },
+]
+
 /* ============ 会话入口 ============ */
 async function checkAdminStatus() {
   try {
     const res = await adminApi.checkStatus()
     adminConfigured.value = res.data.configured
-  } catch (e) {
-    // 后端不通不影响登录门渲染,只是无法验印
+  } catch {
+    /* 后端不通不影响登录门渲染,只是无法验印 */
   }
 
   try {
@@ -119,118 +115,17 @@ async function handleLogout(silent = false) {
   isAuthenticated.value = false
   tokenExpiry.value = null
   loginPassword.value = ''
-  draft.apiUrl = ''
-  draft.apiKey = ''
-  fetchedModels.value = []
-  selectedFetchedModels.value = []
   if (!silent) showToast('已退印离堂', 'info')
 }
 
-/* ============ 配置 CRUD ============ */
+/* ============ 配置载入(仅供 rail 摘要) ============ */
 async function loadConfig() {
   try {
     const snapshot = await fetchAdminConfig(adminApi)
     currentConfig.value = snapshot.currentConfig
-    draft.apiUrl = snapshot.apiUrl
   } catch (error) {
     if (isUnauthorizedError(error)) handleUnauthorized()
     else showToast('调档失败', 'error')
-  }
-}
-
-async function saveApiConfig() {
-  if (!draft.apiUrl && !draft.apiKey) {
-    showToast('填写 API 地址或密钥后再落章', 'info')
-    return
-  }
-  saving.value = true
-  try {
-    await updateAdminApiConfig(adminApi, draft)
-    await loadConfig()
-    draft.apiKey = ''
-    showToast('接口配置已落章', 'success')
-  } catch (error) {
-    if (isUnauthorizedError(error)) handleUnauthorized()
-    else showToast(`落章失败 · ${getErrorMessage(error)}`, 'error')
-  } finally {
-    saving.value = false
-  }
-}
-
-async function testConnection() {
-  testing.value = true
-  try {
-    const result = await requestRemoteModels(adminApi, draft, currentConfig.value)
-    if (result.missingApiUrl) { showToast(result.message, 'error'); return }
-    if (result.success) showToast(`试通完成 · 探得 ${result.total} 个模型编号`, 'success')
-    else showToast(`试通失败 · ${result.message}`, 'error')
-  } catch (error) {
-    if (isUnauthorizedError(error)) handleUnauthorized()
-    else showToast(`试通失败 · ${getErrorMessage(error)}`, 'error')
-  } finally {
-    testing.value = false
-  }
-}
-
-async function fetchRemoteModels() {
-  fetching.value = true
-  try {
-    const result = await requestRemoteModels(adminApi, draft, currentConfig.value)
-    if (result.missingApiUrl) { showToast(result.message, 'error'); return }
-    if (result.success) {
-      fetchedModels.value = result.models
-      selectedFetchedModels.value = []
-      showToast(`探得 ${result.total} 个模型编号`, 'success')
-    } else {
-      showToast(`调档失败 · ${result.message}`, 'error')
-    }
-  } catch (error) {
-    if (isUnauthorizedError(error)) handleUnauthorized()
-    else showToast(`调档失败 · ${getErrorMessage(error)}`, 'error')
-  } finally {
-    fetching.value = false
-  }
-}
-
-function selectAllFetched() { selectedFetchedModels.value = [...fetchedModels.value] }
-function clearFetchedSelection() { selectedFetchedModels.value = [] }
-
-async function addSelectedModels() {
-  const result = mergeSelectedModels(currentConfig.value.model_ids, selectedFetchedModels.value)
-  if (result.added.length === 0) {
-    showToast('所选编号已在册', 'info')
-    return
-  }
-  currentConfig.value.model_ids = result.merged
-  await saveModels()
-  selectedFetchedModels.value = []
-}
-
-function addManualModel() {
-  const model = newModel.value.trim()
-  if (!model) return
-  if (currentConfig.value.model_ids?.includes(model)) {
-    showToast('该编号已在册', 'info')
-    return
-  }
-  currentConfig.value.model_ids = [...(currentConfig.value.model_ids || []), model]
-  newModel.value = ''
-}
-
-function removeModel(index) {
-  currentConfig.value.model_ids.splice(index, 1)
-}
-
-async function saveModels() {
-  saving.value = true
-  try {
-    await updateAdminModels(adminApi, currentConfig.value.model_ids)
-    showToast('模型册已落章', 'success')
-  } catch (error) {
-    if (isUnauthorizedError(error)) handleUnauthorized()
-    else showToast('落章失败', 'error')
-  } finally {
-    saving.value = false
   }
 }
 
@@ -243,51 +138,16 @@ function maskUrl(url) {
   } catch { return url }
 }
 
-/* ============ Rail 高亮 · IntersectionObserver ============ */
-function setupSectionObserver() {
-  teardownSectionObserver()
-  const ids = ['arc-api', 'arc-pool', 'arc-roster', 'arc-timeout']
-  const els = ids.map(id => document.getElementById(id)).filter(Boolean)
-  if (!els.length) return
-  sectionObserver = new IntersectionObserver(
-    (entries) => {
-      // 取最靠上、且 isIntersecting 的那个;若全不 intersect 保留上次
-      const visible = entries
-        .filter(e => e.isIntersecting)
-        .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)
-      if (visible[0]) activeArc.value = visible[0].target.id.replace('arc-', '')
-    },
-    { rootMargin: '-72px 0px -55% 0px', threshold: 0 }
-  )
-  els.forEach(el => sectionObserver.observe(el))
-}
-
-function teardownSectionObserver() {
-  if (sectionObserver) {
-    sectionObserver.disconnect()
-    sectionObserver = null
-  }
-}
-
-function scrollToArc(id, e) {
-  e?.preventDefault?.()
-  const el = document.getElementById(`arc-${id}`)
-  if (!el) return
-  el.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  activeArc.value = id
-}
-
-watch(isAuthenticated, async (v) => {
-  if (v) {
-    await nextTick()
-    setupSectionObserver()
-  } else {
-    teardownSectionObserver()
-  }
+/* ============ 向下 provide · 子画布可复用 ============ */
+provide('adminBus', {
+  showToast,
+  handleUnauthorized,
+  refetchConfig: loadConfig,
+  currentConfig,
+  isAuthenticated,
 })
 
 onMounted(checkAdminStatus)
-onBeforeUnmount(teardownSectionObserver)
 </script>
 
 <template>
@@ -351,7 +211,7 @@ onBeforeUnmount(teardownSectionObserver)
       </div>
     </div>
 
-    <!-- ============ 已登录:控制堂(独立控制台布局) ============ -->
+    <!-- ============ 已登录:控制堂 ============ -->
     <div v-else class="console">
 
       <!-- ==== 48px 顶栏 ==== -->
@@ -378,45 +238,24 @@ onBeforeUnmount(teardownSectionObserver)
       <!-- ==== 主体:左栏 rail + 主区 ==== -->
       <div class="console-body">
 
-        <!-- ---- Rail ---- -->
+        <!-- ---- Rail · 7 司真 nav ---- -->
         <nav class="console-rail" aria-label="控制堂 目录">
           <div class="rail-head">
             <span class="rh-num">§ 005</span>
             <span class="rh-title">控 制 堂</span>
           </div>
 
-          <a href="#arc-api"     class="rail-item" :class="{ 'is-active': activeArc === 'api' }"     @click="scrollToArc('api', $event)">
-            <span class="ri-num">01</span>
-            <span class="ri-cjk">接 口 配 置</span>
-            <span class="ri-latin">API</span>
-          </a>
-          <a href="#arc-pool"    class="rail-item" :class="{ 'is-active': activeArc === 'pool' }"    @click="scrollToArc('pool', $event)">
-            <span class="ri-num">02</span>
-            <span class="ri-cjk">远 程 模 型 池</span>
-            <span class="ri-latin">POOL</span>
-          </a>
-          <a href="#arc-roster"  class="rail-item" :class="{ 'is-active': activeArc === 'roster' }"  @click="scrollToArc('roster', $event)">
-            <span class="ri-num">03</span>
-            <span class="ri-cjk">当 前 模 型 册</span>
-            <span class="ri-latin">ROSTER {{ modelCount }}</span>
-          </a>
-          <a href="#arc-timeout" class="rail-item" :class="{ 'is-active': activeArc === 'timeout' }" @click="scrollToArc('timeout', $event)">
-            <span class="ri-num">04</span>
-            <span class="ri-cjk">超 时 策 略</span>
-            <span class="ri-latin">TIMEOUT</span>
-          </a>
-
-          <!-- 灰占位:提示后续要接的模块 -->
-          <div class="rail-item is-ghost" aria-disabled="true">
-            <span class="ri-num">05</span>
-            <span class="ri-cjk">日 志 追 踪</span>
-            <span class="ri-latin">SOON</span>
-          </div>
-          <div class="rail-item is-ghost" aria-disabled="true">
-            <span class="ri-num">06</span>
-            <span class="ri-cjk">用 量 统 计</span>
-            <span class="ri-latin">SOON</span>
-          </div>
+          <router-link
+            v-for="item in railItems"
+            :key="item.name"
+            :to="{ name: item.name }"
+            class="rail-item"
+            active-class="is-active"
+          >
+            <span class="ri-num">{{ item.num }}</span>
+            <span class="ri-cjk">{{ item.cjk }}</span>
+            <span class="ri-latin">{{ item.latin }}</span>
+          </router-link>
 
           <div class="rail-spacer"></div>
 
@@ -431,174 +270,9 @@ onBeforeUnmount(teardownSectionObserver)
           <router-link to="/" class="rail-back">← 归 首 页</router-link>
         </nav>
 
-        <!-- ---- 主区 ---- -->
+        <!-- ---- 主区:各司独立右画布 ---- -->
         <main class="console-main">
-
-          <!-- ===== 01 接口配置 ===== -->
-          <section id="arc-api" class="arc">
-            <div class="arc-head">
-              <span class="ah-num">#01</span>
-              <h2 class="ah-title">接 口 配 置</h2>
-              <span class="ah-rule" aria-hidden="true"></span>
-              <span class="ah-latin">API · KEY</span>
-            </div>
-
-            <div class="arc-body">
-              <div class="arc-row">
-                <span class="ar-label">接 口 地 址</span>
-                <input v-model="draft.apiUrl" type="url" class="ar-input"
-                       placeholder="https://api.openai.com/v1" />
-                <span class="ar-current" :title="currentConfig.api_url">
-                  当 前 · <em>{{ maskUrl(currentConfig.api_url) }}</em>
-                </span>
-              </div>
-
-              <div class="arc-row">
-                <span class="ar-label">接 口 密 钥</span>
-                <div class="ar-input-wrap">
-                  <input v-model="draft.apiKey"
-                         :type="showApiKey ? 'text' : 'password'"
-                         class="ar-input"
-                         placeholder="sk-••••••••••••" />
-                  <button type="button" class="ar-toggle"
-                          :aria-label="showApiKey ? '隐藏密钥' : '显示密钥'"
-                          @click="showApiKey = !showApiKey">{{ showApiKey ? '隐' : '显' }}</button>
-                </div>
-                <span class="ar-current">当 前 · <em>{{ currentConfig.api_key_masked || '未 设 定' }}</em></span>
-              </div>
-
-              <div class="arc-actions">
-                <button class="btn btn-hair" :disabled="testing" @click="testConnection">
-                  {{ testing ? '试 通 中 …' : '试 通 连 接' }}
-                </button>
-                <button class="btn btn-gold" :disabled="saving" @click="saveApiConfig">
-                  {{ saving ? '落 章 中 …' : '落 章 保 存' }}
-                </button>
-              </div>
-            </div>
-          </section>
-
-          <!-- ===== 02 远程模型池 ===== -->
-          <section id="arc-pool" class="arc">
-            <div class="arc-head">
-              <span class="ah-num">#02</span>
-              <h2 class="ah-title">远 程 模 型 池</h2>
-              <span class="ah-rule" aria-hidden="true"></span>
-              <span class="ah-tag" v-if="fetchedModels.length">
-                <em>{{ fetchedModels.length }}</em>&nbsp;个 编号 · 已 拣 <em>{{ selectedFetchedModels.length }}</em>
-              </span>
-              <span class="ah-latin">REMOTE · POOL</span>
-              <div class="ah-actions">
-                <button class="btn btn-blood" :disabled="fetching" @click="fetchRemoteModels">
-                  {{ fetching ? '探 询 中 …' : (fetchedModels.length ? '再 次 探 询' : '探 询 远 程') }}
-                </button>
-              </div>
-            </div>
-
-            <div class="arc-body">
-              <div v-if="!fetchedModels.length" class="pool-empty">
-                尚未探询 · 点击右上「探 询 远 程」向已配接口取得编号列表。
-              </div>
-
-              <div v-else class="pool">
-                <div class="pool-bar">
-                  <button type="button" class="pool-op" @click="selectAllFetched">全 拣</button>
-                  <button type="button" class="pool-op" @click="clearFetchedSelection">清 拣</button>
-                  <span class="pool-bar-rule" aria-hidden="true"></span>
-                  <button class="btn btn-gold btn-sm" :disabled="selectedFetchedModels.length === 0"
-                          @click="addSelectedModels">
-                    拣 {{ selectedFetchedModels.length }} 个 入 册
-                  </button>
-                </div>
-                <div class="pool-grid">
-                  <label v-for="model in fetchedModels" :key="model" class="pool-row"
-                         :class="{ 'is-picked': selectedFetchedModels.includes(model), 'is-in-roster': currentConfig.model_ids?.includes(model) }">
-                    <input type="checkbox" :value="model" v-model="selectedFetchedModels" class="pool-cb" />
-                    <span class="pool-name">{{ model }}</span>
-                    <span class="pool-tag" v-if="currentConfig.model_ids?.includes(model)">在 册</span>
-                  </label>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <!-- ===== 03 当前模型册 ===== -->
-          <section id="arc-roster" class="arc">
-            <div class="arc-head">
-              <span class="ah-num">#03</span>
-              <h2 class="ah-title">当 前 模 型 册</h2>
-              <span class="ah-rule" aria-hidden="true"></span>
-              <span class="ah-tag"><em>{{ modelCount }}</em>&nbsp;个 在 册</span>
-              <span class="ah-latin">ROSTER</span>
-              <div class="ah-actions">
-                <button class="btn btn-gold btn-sm" :disabled="saving" @click="saveModels">
-                  {{ saving ? '落 章 中 …' : '落 章 保 存' }}
-                </button>
-              </div>
-            </div>
-
-            <div class="arc-body">
-              <div v-if="!modelCount" class="roster-empty">
-                册中空空 · 请由远程池拣选,或手工添录。
-              </div>
-              <div v-else class="roster-grid">
-                <span v-for="(model, index) in currentConfig.model_ids" :key="model + index" class="mchip">
-                  <span class="mchip-idx">{{ String(index + 1).padStart(2, '0') }}</span>
-                  <span class="mchip-name">{{ model }}</span>
-                  <button type="button" class="mchip-del" :aria-label="`除册 ${model}`" @click="removeModel(index)">✕</button>
-                </span>
-              </div>
-
-              <div class="add-row">
-                <span class="ar-label">手 工 添 录</span>
-                <input v-model="newModel" class="ar-input"
-                       placeholder="填入模型编号 · 回车即添"
-                       @keyup.enter="addManualModel" />
-                <button class="btn btn-hair btn-sm" :disabled="!newModel.trim()" @click="addManualModel">添 录</button>
-              </div>
-            </div>
-          </section>
-
-          <!-- ===== 04 超时策略 ===== -->
-          <section id="arc-timeout" class="arc">
-            <div class="arc-head">
-              <span class="ah-num">#04</span>
-              <h2 class="ah-title">超 时 策 略</h2>
-              <span class="ah-rule" aria-hidden="true"></span>
-              <span class="ah-tag ah-tag-lock"><em>READONLY</em> · config.yaml</span>
-              <span class="ah-latin">TIMEOUT</span>
-            </div>
-
-            <div class="arc-body">
-              <div class="tt-grid">
-                <!-- 左:默认值大字 -->
-                <div class="tt-default">
-                  <span class="tt-cap">默 认 超 时</span>
-                  <div class="tt-big">
-                    <span class="tt-num">{{ currentConfig.default_timeout }}</span>
-                    <span class="tt-unit">s</span>
-                  </div>
-                  <span class="tt-hint">未在特定表内的模型,统一按此。</span>
-                </div>
-
-                <!-- 右:特定表 -->
-                <div class="tt-table">
-                  <div class="tt-th">
-                    <span>模 型 编 号</span>
-                    <span>特 定 超 时</span>
-                  </div>
-                  <div v-if="timeoutMapCount === 0" class="tt-empty">无 · 特定 策略</div>
-                  <div v-else class="tt-rows">
-                    <div v-for="(t, m) in currentConfig.model_timeout_map" :key="m" class="tt-row">
-                      <span class="tt-model">{{ m }}</span>
-                      <span class="tt-sec">{{ t }}<em>s</em></span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-
+          <router-view />
         </main>
       </div>
     </div>
@@ -617,7 +291,7 @@ onBeforeUnmount(teardownSectionObserver)
 .admin-scope { color: var(--color-text); }
 
 /* ============ 验印堂 · 登录门 ============
- * App.vue 已给 /admin 撤掉外壳 nav/footer,gate 自撑满全屏。 */
+ * App.vue 已给 /admin* 撤掉外壳 nav/footer,gate 自撑满全屏。 */
 .login-gate {
   min-height: 100vh;
   display: flex;
@@ -998,12 +672,6 @@ onBeforeUnmount(teardownSectionObserver)
   background: var(--color-surface-1);
   border-bottom-color: var(--color-gold);
 }
-.rail-item.is-ghost {
-  color: var(--color-text-dim);
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-.rail-item.is-ghost:hover { background: transparent; }
 
 .ri-num {
   font-family: var(--font-mono);
@@ -1011,7 +679,6 @@ onBeforeUnmount(teardownSectionObserver)
   letter-spacing: var(--tracking-mono-md);
   color: var(--color-gold);
 }
-.rail-item.is-ghost .ri-num { color: var(--color-text-dim); }
 .ri-cjk {
   font-family: var(--font-serif-cjk);
   font-size: var(--text-sm);
@@ -1089,453 +756,6 @@ onBeforeUnmount(teardownSectionObserver)
   gap: var(--space-12);
 }
 
-/* ============ Arc(section) 通用 ============ */
-.arc { scroll-margin-top: 64px; }
-
-.arc-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  padding: 0 0 var(--space-3);
-  border-bottom: var(--border-hair) solid var(--color-border-strong);
-  margin-bottom: var(--space-5);
-  min-height: 32px;
-}
-.ah-num {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: var(--tracking-mono-xl);
-  color: var(--color-gold);
-  flex-shrink: 0;
-}
-.ah-title {
-  font-family: var(--font-serif-cjk);
-  font-weight: 500;
-  font-size: var(--text-lg);
-  color: var(--color-text);
-  letter-spacing: var(--tracking-widest);
-  line-height: 1;
-  flex-shrink: 0;
-}
-.ah-rule {
-  flex: 1;
-  height: 1px;
-  background: var(--color-border);
-  min-width: 24px;
-}
-.ah-tag {
-  font-family: var(--font-serif-cjk);
-  font-size: var(--text-xs);
-  letter-spacing: var(--tracking-wide);
-  color: var(--color-text-muted);
-  flex-shrink: 0;
-}
-.ah-tag em {
-  font-style: normal;
-  font-family: var(--font-mono);
-  color: var(--color-gold);
-  letter-spacing: var(--tracking-mono-sm);
-}
-.ah-tag-lock em { color: var(--color-moonlight); }
-.ah-latin {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: var(--tracking-mono-md);
-  color: var(--color-text-muted);
-  flex-shrink: 0;
-}
-.ah-actions {
-  display: inline-flex;
-  gap: var(--space-2);
-  margin-left: var(--space-3);
-  flex-shrink: 0;
-}
-
-/* ============ 表单行(接口 section) ============ */
-.arc-body { display: flex; flex-direction: column; }
-.arc-row {
-  display: grid;
-  grid-template-columns: 88px minmax(0, 1fr) 260px;
-  gap: var(--space-5);
-  align-items: center;
-  padding: var(--space-3) 0;
-  border-bottom: var(--border-hair) solid var(--color-border);
-}
-.arc-row + .arc-row { }
-.ar-label {
-  font-family: var(--font-serif-cjk);
-  font-size: var(--text-sm);
-  letter-spacing: var(--tracking-wider);
-  color: var(--color-text-muted);
-}
-.ar-input {
-  width: 100%;
-  padding: var(--space-2) var(--space-3);
-  background: var(--color-surface-3);
-  border: none;
-  border-bottom: var(--border-hair) solid var(--color-border-strong);
-  outline: none;
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  color: var(--color-text);
-  letter-spacing: var(--tracking-mono-sm);
-  transition: border-color var(--duration-fast) var(--ease-out);
-}
-.ar-input:focus { border-bottom-color: var(--color-gold); }
-.ar-input::placeholder { color: var(--color-text-dim); letter-spacing: var(--tracking-mono-md); }
-
-.ar-input-wrap {
-  display: flex;
-  align-items: stretch;
-  background: var(--color-surface-3);
-  border-bottom: var(--border-hair) solid var(--color-border-strong);
-  transition: border-color var(--duration-fast) var(--ease-out);
-}
-.ar-input-wrap:focus-within { border-bottom-color: var(--color-gold); }
-.ar-input-wrap .ar-input { border-bottom: none; background: transparent; }
-.ar-toggle {
-  padding: 0 var(--space-3);
-  background: transparent;
-  border: none;
-  color: var(--color-text-muted);
-  font-family: var(--font-serif-cjk);
-  font-size: var(--text-sm);
-  cursor: pointer;
-  letter-spacing: var(--tracking-wider);
-}
-.ar-toggle:hover { color: var(--color-gold); }
-
-.ar-current {
-  font-family: var(--font-serif-cjk);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  letter-spacing: var(--tracking-wide);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ar-current em {
-  font-style: normal;
-  font-family: var(--font-mono);
-  color: var(--color-text-2);
-  letter-spacing: var(--tracking-mono-sm);
-}
-
-.arc-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-3);
-  padding-top: var(--space-4);
-}
-
-/* ============ 按钮 ============ */
-.btn {
-  padding: 8px var(--space-5);
-  font-family: var(--font-serif-cjk);
-  font-weight: 500;
-  font-size: var(--text-sm);
-  letter-spacing: var(--tracking-widest);
-  border: none;
-  cursor: pointer;
-  transition: all var(--duration-fast) var(--ease-out);
-  white-space: nowrap;
-}
-.btn:disabled { opacity: 0.4; cursor: not-allowed; }
-.btn-sm { padding: 6px var(--space-4); font-size: var(--text-xs); }
-
-.btn-gold {
-  background: var(--color-gold);
-  color: var(--color-bg);
-}
-.btn-gold:hover:not(:disabled) { background: var(--color-text); }
-
-.btn-blood {
-  background: var(--color-blood);
-  color: var(--color-text);
-}
-.btn-blood:hover:not(:disabled) { background: var(--color-blood-hover); }
-
-.btn-hair {
-  background: transparent;
-  color: var(--color-text-2);
-  border-bottom: 1px solid var(--color-border-strong);
-  padding-bottom: 7px;
-}
-.btn-hair.btn-sm { padding-bottom: 5px; }
-.btn-hair:hover:not(:disabled) { color: var(--color-gold); border-bottom-color: var(--color-gold); }
-
-/* ============ 远程池 ============ */
-.pool-empty {
-  padding: var(--space-6);
-  text-align: center;
-  border: var(--border-hair) dashed var(--color-border-strong);
-  background: var(--color-surface-3);
-  font-family: var(--font-serif-cjk);
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
-  letter-spacing: var(--tracking-wide);
-}
-.pool-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2) 0 var(--space-3);
-  border-bottom: var(--border-hair) solid var(--color-border);
-  margin-bottom: var(--space-3);
-}
-.pool-op {
-  padding: 4px var(--space-3);
-  background: transparent;
-  color: var(--color-text-muted);
-  font-family: var(--font-serif-cjk);
-  font-size: var(--text-xs);
-  letter-spacing: var(--tracking-wider);
-  border: 1px solid var(--color-border);
-  cursor: pointer;
-  transition: all var(--duration-fast) var(--ease-out);
-}
-.pool-op:hover { color: var(--color-gold); border-color: var(--color-border-strong); }
-.pool-bar-rule { flex: 1; height: 1px; background: var(--color-border); }
-
-.pool-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 0;
-  border-top: var(--border-hair) solid var(--color-border);
-}
-.pool-row {
-  display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-out);
-  border-bottom: var(--border-hair) solid var(--color-border);
-}
-.pool-row:hover { background: var(--color-surface-1); }
-.pool-row.is-picked { background: rgba(201, 162, 74, 0.06); }
-.pool-cb {
-  appearance: none;
-  width: 14px;
-  height: 14px;
-  border: 1px solid var(--color-border-strong);
-  background: var(--color-surface-3);
-  cursor: pointer;
-  position: relative;
-  transition: all var(--duration-fast) var(--ease-out);
-}
-.pool-cb:checked { background: var(--color-gold); border-color: var(--color-gold); }
-.pool-cb:checked::after {
-  content: '';
-  position: absolute;
-  left: 3px; top: 0;
-  width: 4px; height: 8px;
-  border-right: 2px solid var(--color-bg);
-  border-bottom: 2px solid var(--color-bg);
-  transform: rotate(45deg);
-}
-.pool-name {
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  color: var(--color-text-2);
-  letter-spacing: var(--tracking-mono-sm);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.pool-tag {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: var(--tracking-mono-md);
-  color: var(--color-gold);
-  padding: 2px var(--space-2);
-  border: 1px solid var(--color-gold-dim);
-  white-space: nowrap;
-}
-
-/* ============ 模型册 ============ */
-.roster-empty {
-  padding: var(--space-6);
-  text-align: center;
-  border: var(--border-hair) dashed var(--color-border-strong);
-  background: var(--color-surface-3);
-  font-family: var(--font-serif-cjk);
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
-  letter-spacing: var(--tracking-wide);
-  margin-bottom: var(--space-4);
-}
-.roster-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 0;
-  margin-bottom: var(--space-4);
-  border-top: var(--border-hair) solid var(--color-border);
-}
-.mchip {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) 20px;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  background: var(--color-surface-3);
-  border-bottom: var(--border-hair) solid var(--color-border);
-  transition: all var(--duration-fast) var(--ease-out);
-}
-.mchip:hover {
-  background: var(--color-surface-1);
-  box-shadow: var(--mat-edge-gold-hover);
-}
-.mchip-idx {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: var(--tracking-mono-md);
-  color: var(--color-gold);
-}
-.mchip-name {
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  color: var(--color-text);
-  letter-spacing: var(--tracking-mono-sm);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.mchip-del {
-  background: transparent;
-  color: var(--color-text-dim);
-  font-size: 11px;
-  border: none;
-  padding: 0;
-  cursor: pointer;
-  transition: color var(--duration-fast) var(--ease-out);
-}
-.mchip:hover .mchip-del { color: var(--color-blood-hover); }
-
-.add-row {
-  display: grid;
-  grid-template-columns: 88px minmax(0, 1fr) auto;
-  gap: var(--space-4);
-  align-items: center;
-  padding: var(--space-3) 0 0;
-  border-top: var(--border-hair) solid var(--color-border);
-}
-
-/* ============ 超时策略 ============ */
-.tt-grid {
-  display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
-  gap: var(--space-10);
-  align-items: start;
-}
-.tt-default {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4) var(--space-5);
-  background: var(--color-surface-3);
-  border-bottom: 2px solid var(--color-gold);
-  position: relative;
-  overflow: hidden;
-}
-.tt-default::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background-image: var(--mat-etched);
-  opacity: 0.9;
-}
-.tt-default > * { position: relative; }
-.tt-cap {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: var(--tracking-mono-xl);
-  color: var(--color-text-muted);
-}
-.tt-big {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-}
-.tt-num {
-  font-family: var(--font-serif-latin);
-  font-weight: 400;
-  font-size: var(--text-4xl);
-  color: var(--color-gold);
-  line-height: 1;
-}
-.tt-unit {
-  font-family: var(--font-mono);
-  font-size: var(--text-md);
-  color: var(--color-text-muted);
-  letter-spacing: var(--tracking-mono-sm);
-}
-.tt-hint {
-  font-family: var(--font-serif-cjk);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  letter-spacing: var(--tracking-wide);
-  line-height: var(--leading-relaxed);
-}
-
-.tt-table {
-  border-top: var(--border-hair) solid var(--color-border-strong);
-}
-.tt-th {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-4);
-  padding: var(--space-2) var(--space-3);
-  background: var(--color-surface-3);
-  border-bottom: var(--border-hair) solid var(--color-border-strong);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: var(--tracking-mono-md);
-  color: var(--color-text-muted);
-}
-.tt-th > span:last-child { text-align: right; }
-.tt-empty {
-  padding: var(--space-4) var(--space-3);
-  font-family: var(--font-serif-cjk);
-  font-size: var(--text-sm);
-  color: var(--color-text-dim);
-  letter-spacing: var(--tracking-wide);
-  text-align: center;
-}
-.tt-rows { display: flex; flex-direction: column; }
-.tt-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-4);
-  padding: var(--space-2) var(--space-3);
-  border-bottom: var(--border-hair) solid var(--color-border);
-  transition: background var(--duration-fast) var(--ease-out);
-}
-.tt-row:hover { background: var(--color-surface-1); }
-.tt-model {
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  color: var(--color-text-2);
-  letter-spacing: var(--tracking-mono-sm);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.tt-sec {
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  color: var(--color-gold);
-  letter-spacing: var(--tracking-mono-sm);
-  text-align: right;
-}
-.tt-sec em {
-  font-style: normal;
-  color: var(--color-text-muted);
-  margin-left: 2px;
-}
-
 /* ============ Toast ============ */
 .toast {
   position: fixed;
@@ -1569,21 +789,9 @@ onBeforeUnmount(teardownSectionObserver)
 
 /* ============ 响应式 ============
  * 用户主力宽度 ~975px（分屏），rail 220 必须撑到 900 才让位；
- * 中间宽度只压缩 arc-row 的第三列（当前值下沉一行），rail 完整保留。 */
+ * 中间宽度只压缩主区 padding 与 arc gap,rail 完整保留。 */
 @media (max-width: 1240px) {
-  .arc-row { grid-template-columns: 88px minmax(0, 1fr); }
-  .arc-row .ar-current {
-    grid-column: 2 / -1;
-    padding-left: 0;
-  }
-  .tt-grid { grid-template-columns: 220px minmax(0, 1fr); gap: var(--space-6); }
   .console-main { padding: var(--space-6) var(--space-8); gap: var(--space-10); }
-}
-@media (max-width: 1040px) {
-  .tt-grid { grid-template-columns: 1fr; }
-  .arc-head { flex-wrap: wrap; row-gap: var(--space-2); }
-  .ah-latin { order: 3; }
-  .ah-actions { margin-left: auto; }
 }
 @media (max-width: 900px) {
   .console-body { grid-template-columns: 1fr; }

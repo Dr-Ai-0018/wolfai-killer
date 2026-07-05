@@ -12,8 +12,8 @@ const navItems = [
 ]
 
 const currentRoute = computed(() => route.name)
-/* /admin 走独立控制台布局,不套外层叙事导航/页脚 —— 控制堂要密度,不要 hero */
-const isConsole = computed(() => route.name === 'Admin')
+/* /admin 及子路由都走独立控制台布局,不套外层叙事导航/页脚 —— 控制堂要密度,不要 hero */
+const isConsole = computed(() => route.path.startsWith('/admin'))
 
 /* 真实本地时区(此前写死 +08:00,在非中国时区机器上是假话) */
 const utcLabel = (() => {
@@ -64,7 +64,7 @@ watch(() => [route.name, route.fullPath], () => nextTick(updateGlider))
           :key="item.name"
           :to="item.path"
           class="nav-item"
-          :class="{ 'is-active': currentRoute === item.name || (item.name === 'History' && currentRoute === 'GameDetail') }"
+          :class="{ 'is-active': currentRoute === item.name || (item.name === 'History' && currentRoute === 'GameDetail') || (item.name === 'Admin' && route.path.startsWith('/admin')) }"
         >{{ item.label }}</router-link>
         <span
           class="nav-glider"
