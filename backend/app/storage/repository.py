@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Protocol
 
 import sqlalchemy as sa
@@ -38,9 +38,35 @@ class GameRepository(Protocol):
     def get_detailed_stats(self) -> Dict[str, Any]: ...
     def get_history(self, page: int = 1, per_page: int = 20) -> Dict[str, Any]: ...
     def get_game_detail(self, game_id: str) -> Optional[Dict[str, Any]]: ...
+    def get_archive_dashboard(self) -> Dict[str, Any]: ...
+    def tag_game(self, game_id: str, tags: List[str], if_updated_at: Optional[str]) -> Dict[str, Any]: ...
+    def delete_game(self, game_id: str, if_updated_at: Optional[str] = None) -> Optional[Dict[str, Any]]: ...
+    def export_game(self, game_id: str) -> Optional[Dict[str, Any]]: ...
+    def cleanup_games(
+        self,
+        older_than_days: Optional[int] = None,
+        keep_last_n: Optional[int] = None,
+        dry_run: bool = True,
+        if_updated_at: Optional[str] = None,
+    ) -> Dict[str, Any]: ...
+    def tail_logs(
+        self,
+        *,
+        log_type: Optional[str] = None,
+        seat: Optional[int] = None,
+        game_id: Optional[str] = None,
+        level: Optional[str] = None,
+        search: Optional[str] = None,
+        limit: int = 200,
+    ) -> List[Dict[str, Any]]: ...
+    def get_latest_error(self) -> Optional[Dict[str, Any]]: ...
 
 
 # ========== 工具 ==========
+
+
+class OptimisticLockError(Exception):
+    """Raised when an admin write uses a stale if_updated_at token."""
 
 
 def _parse_iso(value: Any) -> Optional[datetime]:
@@ -79,6 +105,32 @@ def _ensure_utc(value: Optional[datetime]) -> Optional[datetime]:
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
     return value.astimezone(UTC)
+
+
+def _archive_updated_at(game: Game) -> str:
+    meta = game.meta or {}
+    updated = (
+        _parse_iso(meta.get("admin_updated_at"))
+        or _ensure_utc(game.ended_at)
+        or _ensure_utc(game.snapshot_at)
+        or _ensure_utc(game.started_at)
+        or datetime.fromtimestamp(0, tz=UTC)
+    )
+    return _serialize_dt(updated) or "1970-01-01T00:00:00Z"
+
+
+def _collection_updated_at(games: Iterable[Game]) -> str:
+    latest = datetime.fromtimestamp(0, tz=UTC)
+    for game in games:
+        parsed = _parse_iso(_archive_updated_at(game))
+        if parsed is not None and _ensure_utc(parsed) > latest:
+            latest = _ensure_utc(parsed)
+    return _serialize_dt(latest) or "1970-01-01T00:00:00Z"
+
+
+def _require_fresh(current: str, if_updated_at: Optional[str]) -> None:
+    if if_updated_at is not None and if_updated_at != current:
+        raise OptimisticLockError("资源已被其他管理员更新，请刷新后重试")
 
 
 # 已知角色（用于 role_stats 输出时把所有角色都列出来，即使本局没人）
@@ -698,6 +750,184 @@ class SqliteGameRepository:
         payload["logs"] = public_logs
         return payload
 
+    # ---------- 管理归档 / 日志 ----------
+
+    def get_archive_dashboard(self) -> Dict[str, Any]:
+        with Session(self.engine) as session:
+            games = session.exec(select(Game)).all()
+            rows = session.exec(
+                select(GamePlayer.role, GamePlayer.model_name, sa.func.count("*"))
+                .group_by(GamePlayer.role, GamePlayer.model_name)
+            ).all()
+
+        now = datetime.now(UTC)
+        recent_cutoff = now - timedelta(days=7)
+        camp_distribution = {"wolf_wins": 0, "good_wins": 0, "other": 0}
+        total_duration = 0
+        duration_count = 0
+        for game in games:
+            if "狼人" in (game.winner_camp or ""):
+                camp_distribution["wolf_wins"] += 1
+            elif "好人" in (game.winner_camp or ""):
+                camp_distribution["good_wins"] += 1
+            else:
+                camp_distribution["other"] += 1
+            duration = _effective_duration_sec(game.duration_sec, game.started_at, game.ended_at)
+            if duration:
+                total_duration += duration
+                duration_count += 1
+
+        role_counts: Dict[str, int] = defaultdict(int)
+        model_counts: Dict[str, int] = defaultdict(int)
+        for role, model, count in rows:
+            if role:
+                role_counts[str(role)] += int(count or 0)
+            if model:
+                model_counts[str(model)] += int(count or 0)
+
+        return {
+            "total_archives": len(games),
+            "recent_7d": sum(
+                1 for game in games
+                if (ended := _ensure_utc(game.ended_at)) is not None and ended >= recent_cutoff
+            ),
+            "avg_duration_s": (total_duration / duration_count) if duration_count else 0,
+            "camp_distribution": camp_distribution,
+            "role_counts": dict(sorted(role_counts.items())),
+            "model_counts": dict(sorted(model_counts.items())),
+            "updated_at": _collection_updated_at(games),
+        }
+
+    def tag_game(self, game_id: str, tags: List[str], if_updated_at: Optional[str]) -> Dict[str, Any]:
+        cleaned_tags = []
+        seen = set()
+        for tag in tags:
+            text = str(tag or "").strip()
+            if text and text not in seen:
+                cleaned_tags.append(text)
+                seen.add(text)
+
+        with Session(self.engine) as session:
+            game = session.get(Game, game_id)
+            if game is None:
+                return {}
+            _require_fresh(_archive_updated_at(game), if_updated_at)
+            meta = dict(game.meta or {})
+            meta["tags"] = cleaned_tags
+            meta["admin_updated_at"] = _serialize_dt(datetime.now(UTC))
+            game.meta = meta
+            session.add(game)
+            session.commit()
+            session.refresh(game)
+            return self._serialize_game_for_admin(session, game)
+
+    def delete_game(self, game_id: str, if_updated_at: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        with Session(self.engine) as session:
+            game = session.get(Game, game_id)
+            if game is None:
+                return None
+            _require_fresh(_archive_updated_at(game), if_updated_at)
+            snapshot = self._serialize_game_for_admin(session, game, include_private=True)
+            session.exec(sa.delete(GameLog).where(GameLog.game_id == game_id))
+            session.exec(sa.delete(GamePlayer).where(GamePlayer.game_id == game_id))
+            session.delete(game)
+            session.commit()
+            return snapshot
+
+    def export_game(self, game_id: str) -> Optional[Dict[str, Any]]:
+        with Session(self.engine) as session:
+            game = session.get(Game, game_id)
+            if game is None:
+                return None
+            return self._serialize_game_for_admin(session, game, include_private=True)
+
+    def cleanup_games(
+        self,
+        older_than_days: Optional[int] = None,
+        keep_last_n: Optional[int] = None,
+        dry_run: bool = True,
+        if_updated_at: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        if older_than_days is None and keep_last_n is None:
+            raise ValueError("older_than_days 和 keep_last_n 至少提供一个")
+        if older_than_days is not None and older_than_days < 0:
+            raise ValueError("older_than_days 不能为负数")
+        if keep_last_n is not None and keep_last_n < 0:
+            raise ValueError("keep_last_n 不能为负数")
+
+        with Session(self.engine) as session:
+            games = session.exec(
+                select(Game).order_by(Game.ended_at.is_(None), Game.ended_at.desc(), Game.id.desc())
+            ).all()
+            _require_fresh(_collection_updated_at(games), if_updated_at)
+            candidates = list(games)
+
+            if older_than_days is not None:
+                cutoff = datetime.now(UTC) - timedelta(days=older_than_days)
+                candidates = [
+                    game for game in candidates
+                    if (ended := _ensure_utc(game.ended_at)) is not None and ended < cutoff
+                ]
+            if keep_last_n is not None:
+                kept_ids = {game.id for game in games[:keep_last_n]}
+                candidates = [game for game in candidates if game.id not in kept_ids]
+
+            deleted = [self._serialize_game_for_admin(session, game, include_private=True) for game in candidates]
+            if not dry_run:
+                for game in candidates:
+                    session.exec(sa.delete(GameLog).where(GameLog.game_id == game.id))
+                    session.exec(sa.delete(GamePlayer).where(GamePlayer.game_id == game.id))
+                    session.delete(game)
+                session.commit()
+
+            deleted_ids = {item["game_id"] for item in deleted}
+            remaining = [game for game in games if dry_run or game.id not in deleted_ids]
+            return {
+                "success": True,
+                "dry_run": dry_run,
+                "matched": len(deleted),
+                "deleted": deleted,
+                "updated_at": _collection_updated_at(remaining),
+            }
+
+    def tail_logs(
+        self,
+        *,
+        log_type: Optional[str] = None,
+        seat: Optional[int] = None,
+        game_id: Optional[str] = None,
+        level: Optional[str] = None,
+        search: Optional[str] = None,
+        limit: int = 200,
+    ) -> List[Dict[str, Any]]:
+        limit = max(1, min(int(limit or 200), 500))
+        with Session(self.engine) as session:
+            query = select(GameLog)
+            if log_type:
+                query = query.where(GameLog.type == log_type)
+            if seat is not None:
+                query = query.where(GameLog.seat == seat)
+            if game_id:
+                query = query.where(GameLog.game_id == game_id)
+            if level:
+                query = query.where(sa.func.lower(GameLog.type).contains(level.lower()))
+            if search:
+                query = query.where(GameLog.content.contains(search))
+            rows = session.exec(
+                query.order_by(GameLog.created_at.desc(), GameLog.id.desc()).limit(limit)
+            ).all()
+        return [self._serialize_log_for_admin(log) for log in rows]
+
+    def get_latest_error(self) -> Optional[Dict[str, Any]]:
+        with Session(self.engine) as session:
+            log = session.exec(
+                select(GameLog)
+                .where(GameLog.type.in_(["llm_failure", "error"]))
+                .order_by(GameLog.created_at.desc(), GameLog.id.desc())
+                .limit(1)
+            ).first()
+        return self._serialize_log_for_admin(log) if log is not None else None
+
     # ---------- 序列化 ----------
 
     def _serialize_game(
@@ -748,6 +978,35 @@ class SqliteGameRepository:
             "timestamp": _serialize_dt(log.created_at),
             "seq": log.seq,
         }
+
+    def _serialize_game_for_admin(
+        self,
+        session: Session,
+        game: Game,
+        *,
+        include_private: bool = False,
+    ) -> Dict[str, Any]:
+        players = session.exec(
+            select(GamePlayer).where(GamePlayer.game_id == game.id).order_by(GamePlayer.seat)
+        ).all()
+        logs = session.exec(
+            select(GameLog).where(GameLog.game_id == game.id).order_by(GameLog.seq)
+        ).all()
+        payload = self._serialize_game(game, players, [log.content for log in logs if log.type == "phase"])
+        payload["meta"] = game.meta or {}
+        payload["tags"] = list((game.meta or {}).get("tags") or [])
+        payload["updated_at"] = _archive_updated_at(game)
+        payload["public_logs"] = [self._serialize_log(log) for log in logs if log.is_public]
+        if include_private:
+            payload["private_logs"] = [self._serialize_log(log) for log in logs if not log.is_public]
+            payload["all_logs"] = [self._serialize_log_for_admin(log) for log in logs]
+        return payload
+
+    def _serialize_log_for_admin(self, log: GameLog) -> Dict[str, Any]:
+        payload = self._serialize_log(log)
+        payload["id"] = log.id
+        payload["game_id"] = log.game_id
+        return payload
 
 
 def _empty_role_stat() -> Dict[str, Any]:

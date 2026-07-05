@@ -51,6 +51,25 @@ class FetchModelsRequest(BaseModel):
     api_key: str
 
 
+class ArchiveTagRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    tags: List[str] = []
+    if_updated_at: Optional[str] = None
+
+
+class ArchiveDeleteRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    if_updated_at: Optional[str] = None
+
+
+class ArchiveCleanupRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    older_than_days: Optional[int] = None
+    keep_last_n: Optional[int] = None
+    dry_run: bool = True
+    if_updated_at: Optional[str] = None
+
+
 class AdminLoginRequest(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
     password: str

@@ -13,11 +13,11 @@ BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
-from sqlmodel import Session  # noqa: E402
+from sqlmodel import Session, select  # noqa: E402
 
 from app.storage.db import create_engine, init_db  # noqa: E402
-from app.storage.models import Game  # noqa: E402
-from app.storage.repository import SqliteGameRepository  # noqa: E402
+from app.storage.models import Game, GameLog, GamePlayer  # noqa: E402
+from app.storage.repository import OptimisticLockError, SqliteGameRepository  # noqa: E402
 
 
 def _build_repo(tmpdir: str) -> SqliteGameRepository:
@@ -326,6 +326,64 @@ class SqliteRepoAggregationTests(unittest.TestCase):
     def test_get_game_detail_missing_returns_none(self):
         with _RepoCtx() as repo:
             self.assertIsNone(repo.get_game_detail("nope"))
+
+
+class SqliteRepoAdminArchiveTests(unittest.TestCase):
+    def test_tag_game_updates_tags_without_losing_existing_meta_and_detects_stale_lock(self):
+        with _RepoCtx() as repo:
+            repo.record_game(_make_record("tagged"))
+            exported = repo.export_game("tagged")
+            self.assertIsNotNone(exported)
+
+            tagged = repo.tag_game("tagged", ["finale", "finale", "  wolf  "], exported["updated_at"])
+
+            self.assertEqual(tagged["tags"], ["finale", "wolf"])
+            self.assertEqual(tagged["meta"]["day_summary"], {"summary": "ok"})
+            self.assertIn("admin_updated_at", tagged["meta"])
+            with self.assertRaises(OptimisticLockError) as ctx:
+                repo.tag_game("tagged", ["stale"], exported["updated_at"])
+            self.assertIn("资源已被其他管理员更新", str(ctx.exception))
+
+    def test_delete_game_removes_game_players_and_logs_in_one_operation(self):
+        with _RepoCtx() as repo:
+            repo.record_game(_make_record("delete-me", players=[_wolf(1), _good(2)], logs=[
+                {"type": "vote", "content": "投票", "is_public": True},
+            ]))
+            updated_at = repo.export_game("delete-me")["updated_at"]
+
+            deleted = repo.delete_game("delete-me", updated_at)
+
+            self.assertEqual(deleted["game_id"], "delete-me")
+            self.assertIsNone(repo.get_game_detail("delete-me"))
+            with Session(repo.engine) as session:
+                self.assertIsNone(session.get(Game, "delete-me"))
+                self.assertEqual(len(session.exec(select(GamePlayer).where(GamePlayer.game_id == "delete-me")).all()), 0)
+                self.assertEqual(len(session.exec(select(GameLog).where(GameLog.game_id == "delete-me")).all()), 0)
+
+    def test_cleanup_dry_run_reports_candidates_without_deleting(self):
+        with _RepoCtx() as repo:
+            repo.record_game(_make_record("old", end_time="2026-01-01T00:00:00Z"))
+            repo.record_game(_make_record("new", end_time="2026-07-04T00:00:00Z"))
+
+            result = repo.cleanup_games(keep_last_n=1, dry_run=True)
+
+            self.assertTrue(result["success"])
+            self.assertTrue(result["dry_run"])
+            self.assertEqual([item["game_id"] for item in result["deleted"]], ["old"])
+            self.assertIsNotNone(repo.get_game_detail("old"))
+
+    def test_tail_logs_filters_by_type_and_search(self):
+        with _RepoCtx() as repo:
+            repo.record_game(_make_record("logs", logs=[
+                {"type": "llm_failure", "content": "model timeout", "seat": 3, "is_public": False, "meta": {"model": "m"}},
+                {"type": "vote", "content": "normal vote", "is_public": True},
+            ]))
+
+            logs = repo.tail_logs(log_type="llm_failure", search="timeout", limit=10)
+
+            self.assertEqual(len(logs), 1)
+            self.assertEqual(logs[0]["game_id"], "logs")
+            self.assertEqual(logs[0]["type"], "llm_failure")
 
 
 if __name__ == "__main__":

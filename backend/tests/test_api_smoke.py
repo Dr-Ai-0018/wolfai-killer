@@ -5,11 +5,13 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
 
 import app.routers.admin as admin_router_module
 from app.core.runtime import get_game_manager
+from app.services.stats_facade import stats_manager
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -270,6 +272,102 @@ class ApiSmokeTests(unittest.TestCase):
             self.assertEqual(fetched.json()["model_ids"], ["gpt-5.4-mini", "gpt-5.2"])
         finally:
             admin_router_module.httpx.AsyncClient = original_async_client
+
+    def test_admin_stage1_telemetry_and_archives_endpoints(self):
+        game_id = f"admin-stage1-{int(time.time() * 1000)}"
+        now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        stats_manager.record_game({
+            "game_id": game_id,
+            "start_time": "2026-07-04T00:00:00Z",
+            "end_time": now,
+            "duration": 120,
+            "total_players": 2,
+            "num_wolves": 1,
+            "num_humans": 0,
+            "winner_camp": "狼人阵营",
+            "total_rounds": 2,
+            "players": [
+                {"seat": 1, "role": "狼人", "camp": "狼人阵营", "model_name": "m-admin", "personality_name": "冲锋"},
+                {"seat": 2, "role": "村民", "camp": "好人阵营", "model_name": "m-admin", "personality_name": "谨慎"},
+            ],
+            "logs": [
+                {"type": "llm_failure", "content": "admin timeout", "seat": 1, "is_public": False, "meta": {"model": "m-admin"}, "timestamp": now},
+                {"type": "phase", "content": "第1夜：天黑请闭眼", "is_public": True, "timestamp": now},
+            ],
+            "public_logs": [{"type": "phase", "content": "第1夜：天黑请闭眼", "is_public": True, "timestamp": now}],
+            "private_logs": [{"type": "llm_failure", "content": "admin timeout", "seat": 1, "is_public": False, "meta": {"model": "m-admin"}, "timestamp": now}],
+        })
+
+        unauth = self.client.get("/api/admin/stats/overview")
+        self.assertEqual(unauth.status_code, 401)
+
+        login = self.client.post("/api/admin/login", json={"password": "admin-smoke-pass"})
+        self.assertEqual(login.status_code, 200)
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+        overview = self.client.get("/api/admin/stats/overview", headers=headers)
+        self.assertEqual(overview.status_code, 200)
+        self.assertIn("total_games", overview.json())
+
+        llm_alias = self.client.get("/api/admin/stats/llm_stats", headers=headers)
+        self.assertEqual(llm_alias.status_code, 200)
+        self.assertIn("m-admin", llm_alias.json())
+
+        health = self.client.get("/api/admin/telemetry/health", headers=headers)
+        self.assertEqual(health.status_code, 200)
+        self.assertTrue(health.json()["api_reachable"])
+        self.assertIn("db_writable", health.json())
+
+        logs = self.client.get("/api/admin/telemetry/logs?log_type=llm_failure&search=timeout", headers=headers)
+        self.assertEqual(logs.status_code, 200)
+        self.assertTrue(any(log["game_id"] == game_id for log in logs.json()["logs"]))
+
+        dashboard = self.client.get("/api/admin/archives/dashboard", headers=headers)
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertIn("updated_at", dashboard.json())
+
+        exported = self.client.get(f"/api/admin/archives/{game_id}/export", headers=headers)
+        self.assertEqual(exported.status_code, 200)
+        updated_at = exported.json()["updated_at"]
+
+        tagged = self.client.post(
+            f"/api/admin/archives/{game_id}/tag",
+            json={"tags": ["reviewed"], "if_updated_at": updated_at},
+            headers=headers,
+        )
+        self.assertEqual(tagged.status_code, 200)
+        self.assertEqual(tagged.json()["tags"], ["reviewed"])
+
+        stale = self.client.post(
+            f"/api/admin/archives/{game_id}/tag",
+            json={"tags": ["stale"], "if_updated_at": updated_at},
+            headers=headers,
+        )
+        self.assertEqual(stale.status_code, 409)
+
+        cleanup = self.client.post(
+            "/api/admin/archives/cleanup",
+            json={"keep_last_n": 999999, "dry_run": True},
+            headers=headers,
+        )
+        self.assertEqual(cleanup.status_code, 200)
+        self.assertTrue(cleanup.json()["dry_run"])
+
+        report_json = self.client.get("/api/admin/telemetry/export?format=json", headers=headers)
+        self.assertEqual(report_json.status_code, 200)
+        self.assertIn("rows", report_json.json())
+
+        deleted = self.client.request(
+            "DELETE",
+            f"/api/admin/archives/{game_id}",
+            json={"if_updated_at": tagged.json()["updated_at"]},
+            headers=headers,
+        )
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual(deleted.json()["deleted"]["game_id"], game_id)
+
+        missing = self.client.get(f"/api/admin/archives/{game_id}/export", headers=headers)
+        self.assertEqual(missing.status_code, 404)
 
     def test_websocket_connect_ping_and_action(self):
         payload = {

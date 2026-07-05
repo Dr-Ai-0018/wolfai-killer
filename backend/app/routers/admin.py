@@ -4,19 +4,41 @@
 
 import os
 import secrets
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Dict, List, Optional
 
 import httpx
 from dotenv import set_key
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.services.admin_config import fetch_remote_model_ids, update_admin_config_state
 from app.core.auth import create_admin_token, get_admin_password, verify_token
 from app.core.runtime import get_game_manager, get_normalize_model_ids
 from app.services.lookups import build_admin_config_payload
-from app.schemas.requests import AdminConfigUpdate, AdminLoginRequest, FetchModelsRequest
+from app.schemas.requests import (
+    AdminConfigUpdate,
+    AdminLoginRequest,
+    ArchiveCleanupRequest,
+    ArchiveDeleteRequest,
+    ArchiveTagRequest,
+    FetchModelsRequest,
+)
+from app.services.archives_service import (
+    cleanup_archives,
+    delete_archive,
+    export_archive,
+    get_archive_dashboard,
+    tag_archive,
+)
+from app.services.lookups import build_stats_overview_payload, get_stats_game_detail_or_404
+from app.services.stats_facade import stats_manager
+from app.services.telemetry_service import (
+    build_health_payload,
+    build_usage_report,
+    tail_game_logs,
+    usage_report_csv,
+)
 
 
 router = APIRouter(prefix="/api/admin")
@@ -199,3 +221,174 @@ async def fetch_remote_models(
         return build_fetch_models_error_response(e)
     except Exception as e:
         return build_fetch_models_error_response(e)
+
+
+# ---------- 司七 · telemetry / admin stats ----------
+
+
+@router.get("/stats/overview")
+async def get_admin_stats_overview(
+    _: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+):
+    return build_stats_overview_payload(stats_manager.get_overview(), game_manager.games.values())
+
+
+@router.get("/stats/detailed")
+async def get_admin_detailed_stats(_: dict = Depends(get_current_admin)):
+    return stats_manager.get_detailed_stats()
+
+
+@router.get("/stats/roles")
+@router.get("/stats/role_stats")
+async def get_admin_role_stats(_: dict = Depends(get_current_admin)):
+    return stats_manager.get_role_stats()
+
+
+@router.get("/stats/personalities")
+@router.get("/stats/personality_stats")
+async def get_admin_personality_stats(_: dict = Depends(get_current_admin)):
+    return stats_manager.get_personality_stats()
+
+
+@router.get("/stats/models")
+@router.get("/stats/model_stats")
+async def get_admin_model_stats(_: dict = Depends(get_current_admin)):
+    return stats_manager.get_model_stats()
+
+
+@router.get("/stats/timeline")
+async def get_admin_timeline(
+    _: dict = Depends(get_current_admin),
+    granularity: str = Query("day", pattern="^(day|game)$", description="day=按 UTC 日期聚合；game=最近 N 局逐局"),
+    limit: int = Query(60, ge=1, le=500, description="granularity=game 时返回的最近对局数量"),
+):
+    return stats_manager.get_timeline(granularity=granularity, limit=limit)
+
+
+@router.get("/stats/distributions")
+async def get_admin_distributions(_: dict = Depends(get_current_admin)):
+    return stats_manager.get_distributions()
+
+
+@router.get("/stats/llm")
+@router.get("/stats/llm_stats")
+async def get_admin_llm_stats(_: dict = Depends(get_current_admin)):
+    return stats_manager.get_llm_stats()
+
+
+@router.get("/stats/dashboard")
+async def get_admin_stats_dashboard(
+    _: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+):
+    return {
+        "overview": build_stats_overview_payload(stats_manager.get_overview(), game_manager.games.values()),
+        "roles": stats_manager.get_role_stats(),
+        "personalities": stats_manager.get_personality_stats(),
+        "models": stats_manager.get_model_stats(),
+        "timeline_recent": stats_manager.get_timeline(granularity="game", limit=60),
+        "distributions": stats_manager.get_distributions(),
+    }
+
+
+@router.get("/stats/history")
+async def get_admin_history(
+    _: dict = Depends(get_current_admin),
+    page: int = 1,
+    per_page: int = 20,
+):
+    return stats_manager.get_history(page, per_page)
+
+
+@router.get("/stats/game/{game_id}")
+async def get_admin_game_detail(game_id: str, _: dict = Depends(get_current_admin)):
+    return get_stats_game_detail_or_404(stats_manager, game_id)
+
+
+@router.get("/telemetry/health")
+async def get_telemetry_health(_: dict = Depends(get_current_admin)):
+    return build_health_payload(stats_manager)
+
+
+@router.get("/telemetry/logs")
+async def get_telemetry_logs(
+    _: dict = Depends(get_current_admin),
+    log_type: Optional[str] = None,
+    seat: Optional[int] = None,
+    game_id: Optional[str] = None,
+    level: Optional[str] = None,
+    search: Optional[str] = None,
+    limit: int = Query(200, ge=1, le=500),
+):
+    return tail_game_logs(
+        stats_manager,
+        log_type=log_type,
+        seat=seat,
+        game_id=game_id,
+        level=level,
+        search=search,
+        limit=limit,
+    )
+
+
+@router.get("/telemetry/export")
+async def export_telemetry_usage(
+    _: dict = Depends(get_current_admin),
+    from_: Optional[date] = Query(None, alias="from"),
+    to: Optional[date] = None,
+    format: str = Query("json", pattern="^(csv|json)$"),
+):
+    rows = build_usage_report(stats_manager, from_date=from_, to_date=to)
+    if format == "csv":
+        return Response(
+            content=usage_report_csv(rows),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="werewolf-usage-report.csv"'},
+        )
+    return {"rows": rows, "total": len(rows)}
+
+
+# ---------- 司六 · archives ----------
+
+
+@router.get("/archives/dashboard")
+async def get_archives_dashboard(_: dict = Depends(get_current_admin)):
+    return get_archive_dashboard(stats_manager.repo)
+
+
+@router.delete("/archives/{game_id}")
+async def delete_archived_game(
+    game_id: str,
+    request: ArchiveDeleteRequest = Body(default_factory=ArchiveDeleteRequest),
+    _: dict = Depends(get_current_admin),
+):
+    return delete_archive(stats_manager.repo, game_id, request.if_updated_at)
+
+
+@router.post("/archives/{game_id}/tag")
+async def tag_archived_game(
+    game_id: str,
+    request: ArchiveTagRequest,
+    _: dict = Depends(get_current_admin),
+):
+    return tag_archive(stats_manager.repo, game_id, request.tags, request.if_updated_at)
+
+
+@router.get("/archives/{game_id}/export")
+async def export_archived_game(game_id: str, _: dict = Depends(get_current_admin)):
+    return export_archive(stats_manager.repo, game_id)
+
+
+@router.post("/archives/cleanup")
+async def cleanup_archived_games(
+    request: ArchiveCleanupRequest,
+    _: dict = Depends(get_current_admin),
+):
+    return cleanup_archives(
+        stats_manager.repo,
+        older_than_days=request.older_than_days,
+        keep_last_n=request.keep_last_n,
+        dry_run=request.dry_run,
+        if_updated_at=request.if_updated_at,
+    )
