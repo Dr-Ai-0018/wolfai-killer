@@ -71,6 +71,15 @@ const totalInactive = computed(() => roles.value.length - totalActive.value)
 function campCount(camp) { return rolesByCamp.value[camp].length }
 function campActiveCount(camp) { return rolesByCamp.value[camp].filter(r => r.active).length }
 
+// 按阵营卡数选列 · 让尾行满员 · 避免"3+1 / 1 卡占左格"这种落单
+function gridColsFor(n) {
+  if (n <= 1) return 'minmax(220px, 320px)'
+  if (n === 2) return 'repeat(2, minmax(180px, 1fr))'
+  if (n % 3 === 0) return 'repeat(3, minmax(180px, 1fr))'
+  if (n % 2 === 0) return 'repeat(2, minmax(180px, 1fr))'
+  return 'repeat(3, minmax(180px, 1fr))'
+}
+
 /* ============ 编辑器 ============ */
 const editor = reactive({
   open: false,
@@ -543,7 +552,11 @@ onMounted(loadRoles)
         <span class="panel-hint">{{ CAMP_META[camp].hint }}</span>
       </div>
       <div class="panel-body">
-        <div class="role-grid" v-if="rolesByCamp[camp].length">
+        <div
+          class="role-grid"
+          :style="{ gridTemplateColumns: gridColsFor(rolesByCamp[camp].length) }"
+          v-if="rolesByCamp[camp].length"
+        >
           <div
             v-for="role in rolesByCamp[camp]"
             :key="role.code"
@@ -945,7 +958,6 @@ onMounted(loadRoles)
 /* ============ Role card grid ============ */
 .role-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: var(--space-3);
 }
 
@@ -1583,13 +1595,9 @@ select.in {
 }
 .stub-err { color: var(--color-blood-hover); }
 
-/* ============ 响应式 · 主战场 ~975 px 分屏 ============ */
-@media (max-width: 1100px) {
-  .role-grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
-}
+/* ============ 响应式 · 主战场 ~975 px 分屏 · role-grid 走 :style 动态列 ============ */
 @media (max-width: 900px) {
   .form-grid-2, .form-grid-3, .form-grid-4 { grid-template-columns: 1fr; }
-  .role-grid { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
   .rc-portrait { height: 108px; }
   .rc-emoji { font-size: 36px; }
   .panel-hint { display: none; }
