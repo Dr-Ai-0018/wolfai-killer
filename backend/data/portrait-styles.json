@@ -1,0 +1,41 @@
+{
+  "styles": [
+    {
+      "id": "cel-anime-v2",
+      "name": "月夜 anime cel · v2",
+      "description": "日式 anime cel-shading · 月夜氛围 · 冷调低对比 + 阵营 accent",
+      "prompt_lock": "STRICT REQUIREMENT: The output image MUST be a square 1:1 aspect ratio.\nDo NOT output portrait or vertical orientation. Fill the entire square frame.\n\nSTYLE: high-quality Japanese anime illustration, cel-shaded 2D digital painting,\nconfident clean linework with visible ink outlines, moon-lit cool color palette\n(desaturated blue-grays and cool violets as base), deep dramatic shadows with\na single subtle warm rim light source from upper-left, dark near-black background\nwith subtle {{accent}} atmospheric glow, bust portrait composition\n(head and upper chest visible), centered subject, slightly 3/4 view.",
+      "negative_lock": "NEGATIVE: no text, no letters, no watermark, no signature, no border, no frame,\nno multiple subjects, no photographic realism, no 3D render look, no oil painting\ntexture, no chibi proportions, no sexualization, no gratuitous gore,\nno anime-cliché full-glow eyes unless the subject description explicitly calls\nfor a glowing feature.",
+      "accent_by_camp": {
+        "狼人阵营": "blood-red",
+        "好人阵营": "cool moonlight silver",
+        "第三方阵营": "deep gold"
+      },
+      "default_size": "1024x1024",
+      "default_quality": "medium",
+      "recommend_for_use": ["card", "hero"]
+    },
+    {
+      "id": "bas-relief-v1",
+      "name": "浮雕碑刻 · v1",
+      "description": "黑色火山石 · 低多边形雕刻 · 铜金 rim",
+      "prompt_lock": "STRICT REQUIREMENT: The output image MUST be a square 1:1 aspect ratio.\nSTYLE: bas-relief emblem carved in black volcanic stone, low-poly chiseled planes,\nancient moonlit monument texture, restrained bronze-gold rim light, centered iconic role symbol,\ndark stone background, high readability at thumbnail size, no flat cartoon look.",
+      "negative_lock": "NEGATIVE: no text, no letters, no watermark, no signature, no border, no frame,\nno photorealistic person, no colorful anime rendering, no soft cute mascot style.",
+      "accent_by_camp": {},
+      "default_size": "1024x1024",
+      "default_quality": "medium",
+      "recommend_for_use": ["hero"]
+    },
+    {
+      "id": "custom",
+      "name": "自由 prompt",
+      "description": "完全自定义 · 不套 style lock",
+      "prompt_lock": "",
+      "negative_lock": "",
+      "accent_by_camp": {},
+      "default_size": "1024x1024",
+      "default_quality": "medium",
+      "recommend_for_use": ["card", "hero", "seat"]
+    }
+  ]
+}
