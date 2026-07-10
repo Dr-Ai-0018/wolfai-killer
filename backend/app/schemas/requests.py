@@ -97,6 +97,25 @@ class RolePromptUpdateRequest(BaseModel):
     if_updated_at: Optional[str] = None
 
 
+class PortraitSelectRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    use_tag: str
+
+
+class PortraitDeleteRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    confirm_selected: bool = False
+
+
+class PortraitGenerateRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    style_variant: str
+    size: Optional[str] = None
+    quality: Optional[str] = None
+    subject_override: Optional[str] = None
+    target_use_tag: Optional[str] = None
+
+
 class TemperUpdateRequest(BaseModel):
     model_config = ConfigDict(protected_namespaces=(), extra="allow")
     if_updated_at: Optional[str] = None

@@ -11,6 +11,8 @@ from app.core.runtime import get_game_manager, get_normalize_model_ids
 from app.domain.catalog import load_personality_catalog, normalize_role_item
 from app.services.lookups import build_model_catalog
 from app.domain.presets import build_game_preset_catalog
+from app.services import portrait_service
+from app.services.stats_facade import stats_manager
 
 
 router = APIRouter()
@@ -43,6 +45,12 @@ async def get_roles():
 async def get_personalities():
     """Get available personalities"""
     return load_personality_catalog()
+
+
+@router.get("/api/config/role-portraits/manifest")
+async def get_role_portraits_manifest():
+    """Get selected role portrait manifest."""
+    return portrait_service.read_manifest(stats_manager.engine)
 
 
 @router.get("/api/config/models")

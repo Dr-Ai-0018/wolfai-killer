@@ -36,6 +36,9 @@ from app.schemas.requests import (
     GatewayPrimaryUpdate,
     PresetCreateRequest,
     PresetUpdateRequest,
+    PortraitDeleteRequest,
+    PortraitGenerateRequest,
+    PortraitSelectRequest,
     RoleCreateRequest,
     RolePromptUpdateRequest,
     RoleUpdateRequest,
@@ -60,7 +63,7 @@ from app.services.archives_service import (
     get_archive_dashboard,
     tag_archive,
 )
-from app.services import catalog_admin, prompt_repo
+from app.services import catalog_admin, portrait_service, prompt_repo
 from app.services.lookups import build_stats_overview_payload, get_stats_game_detail_or_404
 from app.services.llm_client import LLMError
 from app.services.prompt_repo import PromptRenderError
@@ -199,6 +202,16 @@ def _admin_tactic_error(error: Exception) -> HTTPException:
         return HTTPException(status_code=409, detail=str(error))
     if isinstance(error, LLMError):
         return HTTPException(status_code=502, detail=str(error))
+    return HTTPException(status_code=400, detail=str(error))
+
+
+def _admin_portrait_error(error: Exception) -> HTTPException:
+    if isinstance(error, KeyError):
+        return HTTPException(status_code=404, detail="资源不存在")
+    if isinstance(error, PermissionError):
+        return HTTPException(status_code=409, detail=str(error))
+    if isinstance(error, ValueError):
+        return HTTPException(status_code=400, detail=str(error))
     return HTTPException(status_code=400, detail=str(error))
 
 
@@ -486,6 +499,107 @@ async def update_admin_role_prompt(
         return catalog_admin.update_role_prompt(code, request.prompt_template, request.if_updated_at)
     except (KeyError, ValueError) as e:
         raise _admin_catalog_error(e) from e
+
+
+@router.get("/roles/{code}/portraits")
+async def get_admin_role_portraits(code: str, _: dict = Depends(get_current_admin)):
+    try:
+        return portrait_service.list_role_portraits(stats_manager.engine, code)
+    except (KeyError, ValueError) as e:
+        raise _admin_portrait_error(e) from e
+
+
+@router.post("/roles/{code}/portraits/{portrait_id}/select")
+async def select_admin_role_portrait(
+    code: str,
+    portrait_id: int,
+    request: PortraitSelectRequest,
+    _: dict = Depends(get_current_admin),
+):
+    try:
+        return portrait_service.select_portrait(
+            stats_manager.engine,
+            role_code=code,
+            portrait_id=portrait_id,
+            use_tag=request.use_tag,
+        )
+    except (KeyError, ValueError, PermissionError) as e:
+        raise _admin_portrait_error(e) from e
+
+
+@router.delete("/roles/{code}/portraits/{portrait_id}")
+async def delete_admin_role_portrait(
+    code: str,
+    portrait_id: int,
+    request: PortraitDeleteRequest = Body(default_factory=PortraitDeleteRequest),
+    _: dict = Depends(get_current_admin),
+):
+    try:
+        return portrait_service.delete_portrait(
+            stats_manager.engine,
+            role_code=code,
+            portrait_id=portrait_id,
+            confirm_selected=request.confirm_selected,
+        )
+    except (KeyError, ValueError, PermissionError) as e:
+        raise _admin_portrait_error(e) from e
+
+
+@router.post("/roles/{code}/portraits/generate")
+async def generate_admin_role_portrait(
+    code: str,
+    request: PortraitGenerateRequest,
+    admin: dict = Depends(get_current_admin),
+):
+    try:
+        return await portrait_service.submit_generation_job(
+            stats_manager.engine,
+            role_code=code,
+            style_variant=request.style_variant,
+            size=request.size,
+            quality=request.quality,
+            subject_override=request.subject_override,
+            target_use_tag=request.target_use_tag,
+            created_by=str(admin.get("sub") or "admin"),
+        )
+    except (KeyError, ValueError) as e:
+        raise _admin_portrait_error(e) from e
+
+
+@router.get("/portrait-jobs/{job_id}")
+async def get_admin_portrait_job(job_id: str, _: dict = Depends(get_current_admin)):
+    try:
+        return portrait_service.get_job(stats_manager.engine, job_id)
+    except (KeyError, ValueError) as e:
+        raise _admin_portrait_error(e) from e
+
+
+@router.get("/portrait-jobs")
+async def list_admin_portrait_jobs(
+    status: Optional[str] = Query(default=None),
+    role_code: Optional[str] = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    _: dict = Depends(get_current_admin),
+):
+    try:
+        return portrait_service.list_jobs(
+            stats_manager.engine,
+            status=status,
+            role_code=role_code,
+            limit=limit,
+            offset=offset,
+        )
+    except (KeyError, ValueError) as e:
+        raise _admin_portrait_error(e) from e
+
+
+@router.post("/portrait-jobs/{job_id}/cancel")
+async def cancel_admin_portrait_job(job_id: str, _: dict = Depends(get_current_admin)):
+    try:
+        return portrait_service.cancel_job(stats_manager.engine, job_id)
+    except (KeyError, ValueError) as e:
+        raise _admin_portrait_error(e) from e
 
 
 @router.get("/tempers")
