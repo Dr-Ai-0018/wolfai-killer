@@ -16,6 +16,26 @@ from typing import Any, Coroutine
 logger = logging.getLogger(__name__)
 
 
+def submit(name: str, coro: Coroutine) -> asyncio.Task:
+    """Submit a named background coroutine and log uncaught exceptions."""
+    task = asyncio.create_task(coro, name=name)
+    task.add_done_callback(lambda t: _on_generic_done(t, name))
+    return task
+
+
+def _on_generic_done(task: asyncio.Task, name: str) -> None:
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is None:
+        return
+    logger.error(
+        "Background task %s failed",
+        name,
+        exc_info=(type(exc), exc, exc.__traceback__),
+    )
+
+
 def spawn_engine_task(coro: Coroutine, engine: Any, *, label: str) -> asyncio.Task:
     task = asyncio.create_task(coro)
     task.add_done_callback(lambda t: _on_done(t, engine, label))
