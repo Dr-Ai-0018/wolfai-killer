@@ -145,6 +145,8 @@ class _OrchestrationMixin:
 
         # Voting（若白天因自爆中断则跳过）
         if not self.day_aborted:
+            # 让最后一人发言在大屏 linger 完成 · 跟前面人节奏对齐
+            await asyncio.sleep(2.5)
             await self.run_vote()
 
     async def run_vote(self):
