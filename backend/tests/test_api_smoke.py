@@ -202,6 +202,10 @@ class ApiSmokeTests(unittest.TestCase):
         self.assertEqual(verify.status_code, 200)
         self.assertTrue(verify.json()["valid"])
 
+        admin_roles = self.client.get("/api/admin/roles", headers=headers)
+        self.assertEqual(admin_roles.status_code, 200)
+        self.assertEqual(len(admin_roles.json()), 20)
+
         config_before = self.client.get("/api/admin/config", headers=headers)
         self.assertEqual(config_before.status_code, 200)
         self.assertIn("model_ids", config_before.json())

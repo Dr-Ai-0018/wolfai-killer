@@ -70,6 +70,7 @@ class CatalogAdminTests(unittest.TestCase):
             }
         )
         self.assertTrue(created["active"])
+        self.assertTrue(created["show_on_home"])
         self.assertEqual(created["night_action"], "none")
 
         updated = catalog_admin.update_role(

@@ -8,7 +8,7 @@ import os
 from fastapi import APIRouter, Depends
 
 from app.core.runtime import get_game_manager, get_normalize_model_ids
-from app.domain.catalog import load_personality_catalog
+from app.domain.catalog import load_personality_catalog, normalize_role_item
 from app.services.lookups import build_model_catalog
 from app.domain.presets import build_game_preset_catalog
 
@@ -29,8 +29,12 @@ async def get_roles():
     try:
         with open(roles_path, "r", encoding="utf-8") as f:
             data = json.load(f)
-            # 返回 roles 数组
-            return data.get("roles", data) if isinstance(data, dict) else data
+        roles = data.get("roles", data) if isinstance(data, dict) else data
+        normalized_roles = [normalize_role_item(item) for item in roles if isinstance(item, dict)]
+        return [
+            role for role in normalized_roles
+            if role.get("active", True) and role.get("show_on_home", True)
+        ]
     except:
         return []
 

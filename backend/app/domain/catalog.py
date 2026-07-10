@@ -109,6 +109,7 @@ def normalize_role_item(item: Dict[str, Any]) -> Dict[str, Any]:
     camp = str(normalized.get("camp") or "")
     normalized["code"] = code
     normalized["active"] = bool(normalized.get("active", True))
+    normalized["show_on_home"] = bool(normalized.get("show_on_home", True))
     normalized["is_wolf_camp"] = bool(normalized.get("is_wolf_camp", camp == Camp.WOLF.value))
     normalized["night_action"] = str(normalized.get("night_action") or ROLE_NIGHT_ACTIONS.get(code, "none"))
     normalized["updated_at"] = str(normalized.get("updated_at") or "")

@@ -14,7 +14,8 @@
       "is_wolf_camp": true,
       "night_action": "target_one",
       "updated_at": "",
-      "prompt_template": ""
+      "prompt_template": "",
+      "show_on_home": true
     },
     {
       "code": "VILLAGER",
@@ -30,7 +31,8 @@
       "is_wolf_camp": false,
       "night_action": "none",
       "updated_at": "",
-      "prompt_template": ""
+      "prompt_template": "",
+      "show_on_home": true
     },
     {
       "code": "SEER",
@@ -46,7 +48,8 @@
       "is_wolf_camp": false,
       "night_action": "inspect",
       "updated_at": "",
-      "prompt_template": ""
+      "prompt_template": "",
+      "show_on_home": true
     },
     {
       "code": "WITCH",
@@ -63,7 +66,8 @@
       "is_wolf_camp": false,
       "night_action": "target_two",
       "updated_at": "",
-      "prompt_template": ""
+      "prompt_template": "",
+      "show_on_home": true
     },
     {
       "code": "HUNTER",
@@ -79,7 +83,8 @@
       "is_wolf_camp": false,
       "night_action": "shoot",
       "updated_at": "",
-      "prompt_template": ""
+      "prompt_template": "",
+      "show_on_home": true
     },
     {
       "code": "FOX",
@@ -96,7 +101,8 @@
       "is_wolf_camp": false,
       "night_action": "inspect",
       "updated_at": "",
-      "prompt_template": ""
+      "prompt_template": "",
+      "show_on_home": true
     },
     {
       "code": "ANGEL",
@@ -112,7 +118,8 @@
       "is_wolf_camp": false,
       "night_action": "none",
       "updated_at": "",
-      "prompt_template": ""
+      "prompt_template": "",
+      "show_on_home": true
     },
     {
       "code": "SCAPEGOAT",
@@ -129,7 +136,8 @@
       "is_wolf_camp": false,
       "night_action": "none",
       "updated_at": "",
-      "prompt_template": ""
+      "prompt_template": "",
+      "show_on_home": true
     },
     {
       "code": "MASON",
@@ -145,7 +153,8 @@
       "is_wolf_camp": false,
       "night_action": "none",
       "updated_at": "",
-      "prompt_template": ""
+      "prompt_template": "",
+      "show_on_home": true
     },
     {
       "code": "SUPER_SAINT",
@@ -161,7 +170,8 @@
       "is_wolf_camp": false,
       "night_action": "none",
       "updated_at": "",
-      "prompt_template": ""
+      "prompt_template": "",
+      "show_on_home": true
     },
     {
       "code": "GUARD",
@@ -177,7 +187,8 @@
       "is_wolf_camp": false,
       "night_action": "protect",
       "updated_at": "",
-      "prompt_template": ""
+      "prompt_template": "",
+      "show_on_home": true
     },
     {
       "code": "CUPID",
@@ -193,7 +204,8 @@
       "is_wolf_camp": false,
       "night_action": "target_two",
       "updated_at": "",
-      "prompt_template": ""
+      "prompt_template": "",
+      "show_on_home": true
     },
     {
       "code": "IDIOT",
@@ -209,7 +221,8 @@
       "is_wolf_camp": false,
       "night_action": "none",
       "updated_at": "",
-      "prompt_template": ""
+      "prompt_template": "",
+      "show_on_home": true
     },
     {
       "code": "ELDER",
@@ -225,7 +238,8 @@
       "is_wolf_camp": false,
       "night_action": "none",
       "updated_at": "",
-      "prompt_template": ""
+      "prompt_template": "",
+      "show_on_home": true
     },
     {
       "code": "WILD_CHILD",
@@ -242,7 +256,8 @@
       "is_wolf_camp": false,
       "night_action": "mark",
       "updated_at": "",
-      "prompt_template": ""
+      "prompt_template": "",
+      "show_on_home": true
     },
     {
       "code": "CURSED",
@@ -258,7 +273,8 @@
       "is_wolf_camp": false,
       "night_action": "none",
       "updated_at": "",
-      "prompt_template": ""
+      "prompt_template": "",
+      "show_on_home": true
     },
     {
       "code": "BLESSED",
@@ -274,7 +290,8 @@
       "is_wolf_camp": false,
       "night_action": "none",
       "updated_at": "",
-      "prompt_template": ""
+      "prompt_template": "",
+      "show_on_home": true
     },
     {
       "code": "WOLF_KING",
@@ -291,7 +308,8 @@
       "is_wolf_camp": true,
       "night_action": "target_one",
       "updated_at": "",
-      "prompt_template": ""
+      "prompt_template": "",
+      "show_on_home": true
     },
     {
       "code": "WHITE_WOLF",
@@ -308,7 +326,8 @@
       "is_wolf_camp": true,
       "night_action": "target_one",
       "updated_at": "",
-      "prompt_template": ""
+      "prompt_template": "",
+      "show_on_home": true
     },
     {
       "code": "BEAUTY",
@@ -326,7 +345,8 @@
       "is_wolf_camp": true,
       "night_action": "mark",
       "updated_at": "",
-      "prompt_template": ""
+      "prompt_template": "",
+      "show_on_home": true
     }
   ]
 }

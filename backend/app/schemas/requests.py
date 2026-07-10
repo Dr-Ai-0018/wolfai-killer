@@ -84,6 +84,7 @@ class RoleCreateRequest(BaseModel):
     win_condition: str = ""
     icon: str = ""
     active: bool = True
+    show_on_home: bool = True
     is_wolf_camp: bool = False
     night_action: str = "none"
     prompt_template: str = ""
