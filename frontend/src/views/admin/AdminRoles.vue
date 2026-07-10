@@ -47,6 +47,16 @@ async function loadRoles() {
   }
 }
 
+/* ============ 立绘 · v2 目录 + 加载失败 fallback 到 emoji ============ */
+const PORTRAIT_BASE = '/roles-v2'
+const imgErrors = ref({})   // { WOLF: true } · true 表示该 code 的 webp 未落地 · 用 emoji 兜底
+function portraitUrl(code) {
+  return `${PORTRAIT_BASE}/${code}.webp`
+}
+function onPortraitError(code) {
+  imgErrors.value = { ...imgErrors.value, [code]: true }
+}
+
 /* ============ 分组 + 计数 ============ */
 const rolesByCamp = computed(() => {
   const bucket = { '狼人阵营': [], '好人阵营': [], '第三方阵营': [] }
@@ -550,7 +560,18 @@ onMounted(loadRoles)
             @keyup.space="openEdit(role)"
           >
             <div class="rc-badge" v-if="!role.active" aria-hidden="true">停用</div>
-            <div class="rc-icon" :aria-label="role.icon">{{ role.icon || '·' }}</div>
+            <div class="rc-portrait" :aria-label="role.name">
+              <img
+                v-if="!imgErrors[role.code]"
+                :src="portraitUrl(role.code)"
+                :alt="role.name"
+                class="rc-img"
+                loading="lazy"
+                @error="onPortraitError(role.code)"
+              />
+              <span v-else class="rc-emoji">{{ role.icon || '·' }}</span>
+              <span class="rc-portrait-veil" aria-hidden="true"></span>
+            </div>
             <div class="rc-body">
               <div class="rc-name">{{ role.name }}</div>
               <code class="rc-code">{{ role.code }}</code>
@@ -1013,26 +1034,52 @@ onMounted(loadRoles)
   z-index: 1;
 }
 
-.rc-icon {
-  font-size: 32px;
-  line-height: 1;
-  height: 40px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
+/* ============ 立绘 slot(取代 rc-icon)============ */
+.rc-portrait {
+  position: relative;
+  width: 100%;
+  height: 132px;
+  border-radius: 5px;
+  overflow: hidden;
   background:
     radial-gradient(circle at 30% 30%, rgba(201, 162, 74, 0.12), transparent 65%),
     var(--color-surface-3);
-  border-radius: 6px;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.03),
     inset 0 0 0 1px rgba(201, 162, 74, 0.1);
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.4));
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.4));
   transition: transform var(--duration-fast) var(--ease-out);
 }
-.role-card:hover .rc-icon { transform: scale(1.05); }
-.panel[data-accent="wolf"] .rc-icon {
+.rc-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 22%;   /* 让人脸/顶部露出多一点 · 半身像头部靠上 */
+  display: block;
+  transition: transform var(--duration-normal) var(--ease-out);
+}
+.role-card:hover .rc-img { transform: scale(1.03); }
+.rc-emoji {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 44px;
+  line-height: 1;
+  color: var(--color-text);
+}
+/* ---- 底部渐入暗色遮罩,让底部与卡片 body 过渡自然 ---- */
+.rc-portrait-veil {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 40%;
+  background: linear-gradient(180deg, transparent, rgba(28, 22, 20, 0.6));
+  pointer-events: none;
+}
+.role-card:hover .rc-portrait { transform: translateY(-1px); }
+
+.panel[data-accent="wolf"] .rc-portrait {
   background:
     radial-gradient(circle at 30% 30%, rgba(165, 50, 42, 0.14), transparent 65%),
     var(--color-surface-3);
@@ -1040,7 +1087,7 @@ onMounted(loadRoles)
     inset 0 1px 0 rgba(255, 255, 255, 0.03),
     inset 0 0 0 1px rgba(165, 50, 42, 0.16);
 }
-.panel[data-accent="good"] .rc-icon {
+.panel[data-accent="good"] .rc-portrait {
   background:
     radial-gradient(circle at 30% 30%, rgba(196, 179, 154, 0.11), transparent 65%),
     var(--color-surface-3);
@@ -1543,7 +1590,8 @@ select.in {
 @media (max-width: 900px) {
   .form-grid-2, .form-grid-3, .form-grid-4 { grid-template-columns: 1fr; }
   .role-grid { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
-  .rc-icon { font-size: 24px; height: 32px; width: 36px; }
+  .rc-portrait { height: 108px; }
+  .rc-emoji { font-size: 36px; }
   .panel-hint { display: none; }
 }
 </style>
