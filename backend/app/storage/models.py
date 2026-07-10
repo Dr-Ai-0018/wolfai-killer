@@ -85,3 +85,57 @@ class GameLog(SQLModel, table=True):
     is_public: bool = Field(default=True, sa_column=Column(sa.Boolean, nullable=False, default=True))
     meta: Dict[str, Any] = Field(default_factory=dict, sa_column=_json_column())
     created_at: Optional[datetime] = Field(default=None, sa_column=_datetime_column(nullable=True))
+
+
+class RolePortrait(SQLModel, table=True):
+    __tablename__ = "role_portraits"
+    __table_args__ = (
+        sa.Index(
+            "uniq_selected_use_per_role",
+            "role_code",
+            "use_tag",
+            unique=True,
+            sqlite_where=sa.text("is_selected = 1"),
+        ),
+        sa.Index("idx_role_portraits_role_use", "role_code", "use_tag"),
+        sa.Index("idx_role_portraits_selected", "is_selected"),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    role_code: str = Field(sa_column=Column(sa.String(32), nullable=False, index=True))
+    filename: str = Field(sa_column=Column(sa.String(255), nullable=False))
+    use_tag: Optional[str] = Field(default=None, sa_column=Column(sa.String(16), nullable=True))
+    style_variant: str = Field(sa_column=Column(sa.String(64), nullable=False))
+    prompt_hash: str = Field(sa_column=Column(sa.String(40), nullable=False))
+    prompt_snapshot: str = Field(sa_column=Column(sa.Text, nullable=False))
+    model: str = Field(sa_column=Column(sa.String(64), nullable=False))
+    size: str = Field(sa_column=Column(sa.String(16), nullable=False))
+    quality: str = Field(sa_column=Column(sa.String(16), nullable=False))
+    generated_at: datetime = Field(sa_column=_datetime_column())
+    is_selected: bool = Field(default=False, sa_column=Column(sa.Boolean, nullable=False, default=False))
+    created_by: Optional[str] = Field(default=None, sa_column=Column(sa.String(64), nullable=True))
+    meta: Dict[str, Any] = Field(default_factory=dict, sa_column=_json_column())
+
+
+class RolePortraitJob(SQLModel, table=True):
+    __tablename__ = "role_portrait_jobs"
+    __table_args__ = (
+        sa.Index("idx_portrait_jobs_status", "status"),
+        sa.Index("idx_portrait_jobs_role", "role_code"),
+        sa.Index("idx_portrait_jobs_created", "created_at"),
+    )
+
+    id: str = Field(sa_column=Column(sa.String(36), primary_key=True))
+    role_code: str = Field(sa_column=Column(sa.String(32), nullable=False, index=True))
+    style_variant: str = Field(sa_column=Column(sa.String(64), nullable=False))
+    prompt_snapshot: str = Field(sa_column=Column(sa.Text, nullable=False))
+    model: Optional[str] = Field(default=None, sa_column=Column(sa.String(64), nullable=True))
+    size: Optional[str] = Field(default=None, sa_column=Column(sa.String(16), nullable=True))
+    quality: Optional[str] = Field(default=None, sa_column=Column(sa.String(16), nullable=True))
+    status: str = Field(default="pending", sa_column=Column(sa.String(16), nullable=False, index=True))
+    started_at: Optional[datetime] = Field(default=None, sa_column=_datetime_column(nullable=True))
+    finished_at: Optional[datetime] = Field(default=None, sa_column=_datetime_column(nullable=True))
+    result_portrait_id: Optional[int] = Field(default=None, sa_column=Column(sa.Integer, nullable=True))
+    error: Optional[str] = Field(default=None, sa_column=Column(sa.Text, nullable=True))
+    created_by: Optional[str] = Field(default=None, sa_column=Column(sa.String(64), nullable=True))
+    created_at: datetime = Field(sa_column=_datetime_column())

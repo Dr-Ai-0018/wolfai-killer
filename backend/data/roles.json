@@ -15,7 +15,10 @@
       "night_action": "target_one",
       "updated_at": "",
       "prompt_template": "",
-      "show_on_home": true
+      "show_on_home": true,
+      "rules_note": "",
+      "variant": "",
+      "references": []
     },
     {
       "code": "VILLAGER",
@@ -32,7 +35,10 @@
       "night_action": "none",
       "updated_at": "",
       "prompt_template": "",
-      "show_on_home": true
+      "show_on_home": true,
+      "rules_note": "",
+      "variant": "",
+      "references": []
     },
     {
       "code": "SEER",
@@ -49,7 +55,10 @@
       "night_action": "inspect",
       "updated_at": "",
       "prompt_template": "",
-      "show_on_home": true
+      "show_on_home": true,
+      "rules_note": "",
+      "variant": "",
+      "references": []
     },
     {
       "code": "WITCH",
@@ -67,7 +76,10 @@
       "night_action": "target_two",
       "updated_at": "",
       "prompt_template": "",
-      "show_on_home": true
+      "show_on_home": true,
+      "rules_note": "",
+      "variant": "",
+      "references": []
     },
     {
       "code": "HUNTER",
@@ -84,7 +96,10 @@
       "night_action": "shoot",
       "updated_at": "",
       "prompt_template": "",
-      "show_on_home": true
+      "show_on_home": true,
+      "rules_note": "",
+      "variant": "",
+      "references": []
     },
     {
       "code": "FOX",
@@ -102,7 +117,10 @@
       "night_action": "inspect",
       "updated_at": "",
       "prompt_template": "",
-      "show_on_home": true
+      "show_on_home": true,
+      "rules_note": "",
+      "variant": "",
+      "references": []
     },
     {
       "code": "ANGEL",
@@ -119,7 +137,10 @@
       "night_action": "none",
       "updated_at": "",
       "prompt_template": "",
-      "show_on_home": true
+      "show_on_home": true,
+      "rules_note": "",
+      "variant": "",
+      "references": []
     },
     {
       "code": "SCAPEGOAT",
@@ -137,7 +158,10 @@
       "night_action": "none",
       "updated_at": "",
       "prompt_template": "",
-      "show_on_home": true
+      "show_on_home": true,
+      "rules_note": "",
+      "variant": "",
+      "references": []
     },
     {
       "code": "MASON",
@@ -154,7 +178,10 @@
       "night_action": "none",
       "updated_at": "",
       "prompt_template": "",
-      "show_on_home": true
+      "show_on_home": true,
+      "rules_note": "",
+      "variant": "",
+      "references": []
     },
     {
       "code": "SUPER_SAINT",
@@ -171,7 +198,10 @@
       "night_action": "none",
       "updated_at": "",
       "prompt_template": "",
-      "show_on_home": true
+      "show_on_home": true,
+      "rules_note": "",
+      "variant": "",
+      "references": []
     },
     {
       "code": "GUARD",
@@ -188,7 +218,10 @@
       "night_action": "protect",
       "updated_at": "",
       "prompt_template": "",
-      "show_on_home": true
+      "show_on_home": true,
+      "rules_note": "",
+      "variant": "",
+      "references": []
     },
     {
       "code": "CUPID",
@@ -205,7 +238,10 @@
       "night_action": "target_two",
       "updated_at": "",
       "prompt_template": "",
-      "show_on_home": true
+      "show_on_home": true,
+      "rules_note": "",
+      "variant": "",
+      "references": []
     },
     {
       "code": "IDIOT",
@@ -222,7 +258,10 @@
       "night_action": "none",
       "updated_at": "",
       "prompt_template": "",
-      "show_on_home": true
+      "show_on_home": true,
+      "rules_note": "",
+      "variant": "",
+      "references": []
     },
     {
       "code": "ELDER",
@@ -239,7 +278,10 @@
       "night_action": "none",
       "updated_at": "",
       "prompt_template": "",
-      "show_on_home": true
+      "show_on_home": true,
+      "rules_note": "",
+      "variant": "",
+      "references": []
     },
     {
       "code": "WILD_CHILD",
@@ -257,7 +299,10 @@
       "night_action": "mark",
       "updated_at": "",
       "prompt_template": "",
-      "show_on_home": true
+      "show_on_home": true,
+      "rules_note": "",
+      "variant": "",
+      "references": []
     },
     {
       "code": "CURSED",
@@ -274,7 +319,10 @@
       "night_action": "none",
       "updated_at": "",
       "prompt_template": "",
-      "show_on_home": true
+      "show_on_home": true,
+      "rules_note": "",
+      "variant": "",
+      "references": []
     },
     {
       "code": "BLESSED",
@@ -291,7 +339,10 @@
       "night_action": "none",
       "updated_at": "",
       "prompt_template": "",
-      "show_on_home": true
+      "show_on_home": true,
+      "rules_note": "",
+      "variant": "",
+      "references": []
     },
     {
       "code": "WOLF_KING",
@@ -309,7 +360,10 @@
       "night_action": "target_one",
       "updated_at": "",
       "prompt_template": "",
-      "show_on_home": true
+      "show_on_home": true,
+      "rules_note": "",
+      "variant": "",
+      "references": []
     },
     {
       "code": "WHITE_WOLF",
@@ -327,7 +381,10 @@
       "night_action": "target_one",
       "updated_at": "",
       "prompt_template": "",
-      "show_on_home": true
+      "show_on_home": true,
+      "rules_note": "",
+      "variant": "",
+      "references": []
     },
     {
       "code": "BEAUTY",
@@ -346,7 +403,10 @@
       "night_action": "mark",
       "updated_at": "",
       "prompt_template": "",
-      "show_on_home": true
+      "show_on_home": true,
+      "rules_note": "",
+      "variant": "",
+      "references": []
     }
   ]
 }
