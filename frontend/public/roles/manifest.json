@@ -1,0 +1,85 @@
+{
+  "generated_at": "2026-07-10T14:06:38.822594Z",
+  "roles": {
+    "ANGEL": {
+      "card": "ANGEL-card-6647b9b6.webp",
+      "hero": "ANGEL-hero-ffae2b75.webp"
+    },
+    "BEAUTY": {
+      "card": "BEAUTY-card-07481dc6.webp",
+      "hero": "BEAUTY-hero-16751d95.webp"
+    },
+    "BLESSED": {
+      "card": "BLESSED-card-ed1df213.webp",
+      "hero": "BLESSED-hero-1fb45a50.webp"
+    },
+    "CUPID": {
+      "card": "CUPID-card-c654f19e.webp",
+      "hero": "CUPID-hero-3c81c062.webp"
+    },
+    "CURSED": {
+      "card": "CURSED-card-1bcbbd09.webp",
+      "hero": "CURSED-hero-d3151ff4.webp"
+    },
+    "ELDER": {
+      "card": "ELDER-card-3c2c3b27.webp",
+      "hero": "ELDER-hero-e03bace1.webp"
+    },
+    "FOX": {
+      "card": "FOX-card-1c6a2ea3.webp",
+      "hero": "FOX-hero-63b445e0.webp"
+    },
+    "GUARD": {
+      "card": "GUARD-card-6fdf15d0.webp",
+      "hero": "GUARD-hero-b785d9f4.webp"
+    },
+    "HUNTER": {
+      "card": "HUNTER-card-f3a363d1.webp",
+      "hero": "HUNTER-hero-ff4e99bc.webp"
+    },
+    "IDIOT": {
+      "card": "IDIOT-card-96228adc.webp",
+      "hero": "IDIOT-hero-f4981feb.webp"
+    },
+    "MASON": {
+      "card": "MASON-card-c92527c4.webp",
+      "hero": "MASON-hero-3c287d17.webp"
+    },
+    "SCAPEGOAT": {
+      "card": "SCAPEGOAT-card-a926f5bc.webp",
+      "hero": "SCAPEGOAT-hero-6dfc6c61.webp"
+    },
+    "SEER": {
+      "card": "SEER-card-47e04892.webp",
+      "hero": "SEER-hero-f508ee4e.webp"
+    },
+    "SUPER_SAINT": {
+      "card": "SUPER_SAINT-card-9d118dc4.webp",
+      "hero": "SUPER_SAINT-hero-30816237.webp"
+    },
+    "VILLAGER": {
+      "card": "VILLAGER-card-a3ac1e9b.webp",
+      "hero": "VILLAGER-hero-054f1c1f.webp"
+    },
+    "WHITE_WOLF": {
+      "card": "WHITE_WOLF-card-17bd57d5.webp",
+      "hero": "WHITE_WOLF-hero-58eaaefd.webp"
+    },
+    "WILD_CHILD": {
+      "card": "WILD_CHILD-card-7484aff9.webp",
+      "hero": "WILD_CHILD-hero-7ef79adc.webp"
+    },
+    "WITCH": {
+      "card": "WITCH-card-cf0ab961.webp",
+      "hero": "WITCH-hero-43dab010.webp"
+    },
+    "WOLF": {
+      "card": "WOLF-card-9ba2ab4e.webp",
+      "hero": "WOLF-hero-c389f3d6.webp"
+    },
+    "WOLF_KING": {
+      "card": "WOLF_KING-card-fd358446.webp",
+      "hero": "WOLF_KING-hero-4a75f228.webp"
+    }
+  }
+}
