@@ -73,7 +73,7 @@ class GameEndHelpersTests(unittest.TestCase):
         self.assertEqual(record["duration"], 125)
         self.assertEqual(record["num_wolves"], 1)
         self.assertEqual(record["num_humans"], 1)
-        self.assertEqual(record["total_rounds"], 4)
+        self.assertEqual(record["total_rounds"], 2)
         self.assertEqual(len(record["public_logs"]), 1)
         self.assertEqual(len(record["private_logs"]), 2)
         self.assertEqual(record["logs"], record["public_logs"])

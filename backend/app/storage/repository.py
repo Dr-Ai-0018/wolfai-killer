@@ -150,8 +150,9 @@ DURATION_BUCKET_WIDTH_S = 600
 
 
 def _is_round_phase(content: Any) -> bool:
+    """只匹配夜的开始，避免昼夜各算一次。"""
     text = str(content or "")
-    return ("夜：天黑请闭眼" in text) or ("开始白天发言环节" in text)
+    return "夜：天黑请闭眼" in text
 
 
 def _effective_total_rounds(stored_rounds: int, phase_contents: Iterable[Any]) -> int:

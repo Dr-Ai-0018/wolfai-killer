@@ -67,8 +67,8 @@ def summarize_llm_usage(logs: Iterable[Dict[str, Any]]) -> Dict[str, int]:
 
 
 def count_game_rounds(day_count: int, night_count: int) -> int:
-    """Count visible game phases instead of only completed days."""
-    return max(0, int(day_count or 0)) + max(0, int(night_count or 0))
+    """一昼夜 = 1 round · 兼容结束在昼或夜两种情况。"""
+    return max(0, int(day_count or 0), int(night_count or 0))
 
 
 def build_game_record(
