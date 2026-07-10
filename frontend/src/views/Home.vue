@@ -2,32 +2,42 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { statsApi, configApi } from '@/api'
 
-/* ============ 角色数据(与后端 catalog 对齐的首页展示子集) ============ */
+/* ============ 展示层本地表:短文案 · 单字 · 阵营映射
+ * 数据源统一走后端 /api/config/roles(见 onMounted),
+ * 前端只维护"给玩家看的短文案 / 中文缩字 / 阵营 code 映射"。
+ * 缺 NOTE 的角色用 role.description 前 40 字兜底,缺 CHAR 用 role.name 首字。 */
 
-const wolves = [
-  { num: '01', code: 'WOLF',      char: '狼', name: '狼人',   note: '夜间与同伴共谋一次袭击' },
-  { num: '02', code: 'WOLF_KING', char: '王', name: '狼王',   note: '出局时可开枪带走一人' },
-  { num: '03', code: 'BEAUTY',    char: '美', name: '狼美人', note: '首夜可魅惑一人 · 共赴黄泉' },
-]
+const NOTE_MAP = {
+  WOLF:        '夜间与同伴共谋一次袭击',
+  WOLF_KING:   '出局时可开枪带走一人',
+  WHITE_WOLF:  '白天可自爆并带走一名玩家',
+  BEAUTY:      '首夜可魅惑一人 · 共赴黄泉',
+  VILLAGER:    '仅有一票之权 · 无夜技',
+  SEER:        '每夜查验一人之阵营',
+  WITCH:       '解药、毒药 · 各限一次',
+  HUNTER:      '出局时可开枪带走一人',
+  GUARD:       '每夜守护一人免于袭击',
+  FOX:         '试查狼群 · 一错即失能',
+  ELDER:       '一命尚可 · 赦免于袭',
+  SUPER_SAINT: '若遭放逐 · 民阵一败',
+  IDIOT:       '免于放逐 · 但从此哑票',
+  SCAPEGOAT:   '平票之日 · 代其受刑',
+  CUPID:       '首夜连情 · 共生共死',
+  MASON:       '首夜互认 · 建立信任链',
+  CURSED:      '一旦被杀 · 立即转狼',
+  BLESSED:     '被祝福者 · 首夜免死',
+  WILD_CHILD:  '首夜择榜样 · 榜样死则转狼',
+  ANGEL:       '首日被逐 · 第三方独胜',
+}
 
-const goods = [
-  { num: '04', code: 'VILLAGER',    char: '民', name: '村民',   note: '仅有一票之权 · 无夜技' },
-  { num: '05', code: 'SEER',        char: '预', name: '预言家', note: '每夜查验一人之阵营' },
-  { num: '06', code: 'WITCH',       char: '巫', name: '女巫',   note: '解药、毒药 · 各限一次' },
-  { num: '07', code: 'HUNTER',      char: '猎', name: '猎人',   note: '出局时可开枪带走一人' },
-  { num: '08', code: 'GUARD',       char: '守', name: '守卫',   note: '每夜守护一人免于袭击' },
-  { num: '09', code: 'FOX',         char: '狐', name: '狐狸',   note: '试查狼群 · 一错即失能' },
-  { num: '10', code: 'ELDER',       char: '老', name: '长老',   note: '一命尚可 · 赦免于袭' },
-  { num: '11', code: 'SUPER_SAINT', char: '圣', name: '圣徒',   note: '若遭放逐 · 民阵一败' },
-  { num: '12', code: 'IDIOT',       char: '痴', name: '白痴',   note: '免于放逐 · 但从此哑票' },
-  { num: '13', code: 'SCAPEGOAT',   char: '替', name: '替罪羊', note: '平票之日 · 代其受刑' },
-]
+const CHAR_MAP = {
+  WOLF:'狼', WOLF_KING:'王', WHITE_WOLF:'白', BEAUTY:'美',
+  VILLAGER:'民', SEER:'预', WITCH:'巫', HUNTER:'猎', GUARD:'守',
+  FOX:'狐', ELDER:'老', SUPER_SAINT:'圣', IDIOT:'痴', SCAPEGOAT:'替',
+  CUPID:'丘', MASON:'砖', CURSED:'咒', BLESSED:'祝', WILD_CHILD:'孩', ANGEL:'天',
+}
 
-const neutrals = [
-  { num: '14', code: 'CUPID', char: '丘', name: '丘比特', note: '首夜连情 · 共生共死' },
-]
-
-const allRoles = [...wolves, ...goods, ...neutrals]
+const CAMP_MAP = { '狼人阵营': 'wolf', '好人阵营': 'good', '第三方阵营': 'mid' }
 
 const principles = [
   {
@@ -57,14 +67,17 @@ const FALLBACK_TEMPERS = [
 ]
 
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI']
-const CN_NUM = { 8: '八', 9: '九', 10: '十', 11: '十一', 12: '十二', 13: '十三', 14: '十四' }
+const CN_NUM = {
+  8: '八', 9: '九', 10: '十', 11: '十一', 12: '十二', 13: '十三', 14: '十四',
+  15: '十五', 16: '十六', 17: '十七', 18: '十八', 19: '十九', 20: '二十',
+}
 
 /* ============ 视图状态 ============ */
 
 const roleView = ref('grid')
 const LS_KEY = 'moonlit.home.roleView'
 
-const activeRole = ref(allRoles[0])
+const activeRole = ref(null)   // 待 allRoles 到位后由 watch 赋首个,避免早期渲染 undefined
 const activeTemper = ref(0)
 
 watch(roleView, (v) => {
@@ -73,6 +86,7 @@ watch(roleView, (v) => {
 
 /* ============ 真实数据 ============ */
 
+const roles = ref([])          // 后端 /api/config/roles 拉回来 · 已按 show_on_home 过滤
 const stats = ref(null)
 const tempers = ref([])
 const temperStats = ref({})
@@ -90,11 +104,12 @@ onMounted(async () => {
     if (saved === 'grid' || saved === 'list') roleView.value = saved
   } catch (_) {}
 
-  const [dash, tp, tl, llm] = await Promise.allSettled([
+  const [dash, tp, tl, llm, rl] = await Promise.allSettled([
     statsApi.getDashboard(),
     configApi.getPersonalities(),
     statsApi.getTimeline('day'),
     statsApi.getLlm(),
+    configApi.getRoles(),
   ])
   if (dash.status === 'fulfilled' && dash.value.data) {
     const d = dash.value.data
@@ -108,6 +123,7 @@ onMounted(async () => {
   if (tp.status === 'fulfilled' && Array.isArray(tp.value.data) && tp.value.data.length) tempers.value = tp.value.data
   if (tl.status === 'fulfilled' && Array.isArray(tl.value.data)) timelineDays.value = tl.value.data
   if (llm.status === 'fulfilled') llmStats.value = llm.value.data
+  if (rl.status === 'fulfilled' && Array.isArray(rl.value.data)) roles.value = rl.value.data
 
   // 数据落位后下一帧再放行图表动画,保证从 0 生长
   requestAnimationFrame(() => requestAnimationFrame(() => { vizReady.value = true }))
@@ -122,17 +138,43 @@ function fmtNum(x) {
   return Number(x).toLocaleString('en-US')
 }
 
-/* ============ § 002 阵营判定 ============ */
-/* 注意:activeRole 经 ref() 包成 reactive proxy 后与原对象不同引用,
- * includes/=== 按引用比对会失效 —— 一律按 num 判定。 */
-const wolfNums = new Set(wolves.map(r => r.num))
-const midNums  = new Set(neutrals.map(r => r.num))
-function campOf(r) {
-  if (wolfNums.has(r.num)) return 'wolf'
-  if (midNums.has(r.num)) return 'mid'
-  return 'good'
-}
+/* ============ § 002 · 角色 view model
+ * 数据源:roles(from API) · 前端补 num / char / note / camp('wolf' | 'good' | 'mid')。
+ * allRoles 保持后端返回顺序 —— 后台 admin 若手动改顺序,首页跟着变。 */
+
+const allRoles = computed(() => roles.value.map((r, i) => {
+  const camp = CAMP_MAP[r.camp] || 'good'
+  const note = NOTE_MAP[r.code] || (r.description ? String(r.description).slice(0, 40) : '')
+  const char = CHAR_MAP[r.code] || (r.name?.charAt(0) ?? '·')
+  return {
+    num: String(i + 1).padStart(2, '0'),
+    code: r.code,
+    name: r.name,
+    char,
+    note,
+    camp,
+  }
+}))
+
+const wolves   = computed(() => allRoles.value.filter(r => r.camp === 'wolf'))
+const goods    = computed(() => allRoles.value.filter(r => r.camp === 'good'))
+const neutrals = computed(() => allRoles.value.filter(r => r.camp === 'mid'))
+
+// activeRole 首次拿到数据时锚定首个;之后 admin 增删角色时保持不动,除非它被删掉
+watch(allRoles, (rs) => {
+  if (!rs.length) return
+  if (!activeRole.value || !rs.some(r => r.code === activeRole.value.code)) {
+    activeRole.value = rs[0]
+  }
+}, { immediate: true })
+
+function campOf(r) { return r?.camp || 'good' }
 const campText = { wolf: 'WOLF · 狼阵', good: 'GOOD · 民阵', mid: 'MID · 中立' }
+
+const roleCn = computed(() => {
+  const n = allRoles.value.length
+  return CN_NUM[n] || String(n)
+})
 
 /* ============ 顶部 ticker ============ */
 
@@ -141,7 +183,7 @@ const tickerItems = computed(() => {
   const n = temperList.value.length
   return [
     { k: 'ch', label: 'CHAPTER', value: 'I · 月夜审判' },
-    { k: 'ro', label: 'ROLES',   value: '十四种身份' },
+    { k: 'ro', label: 'ROLES',   value: `${roleCn.value}种身份` },
     { k: 'te', label: 'TEMPERS', value: `${CN_NUM[n] || n}种性情` },
     { k: 'ar', label: 'ARCHIVE', value: s ? `${s.total_games} 局已归档` : '卷宗调取中', cls: 'is-gold' },
     { k: 'wf', label: 'WOLF',    value: s ? `狼阵胜率 ${fmtPct(s.wolf_win_rate)}%` : '狼阵胜率 —', cls: 'is-blood' },
@@ -301,7 +343,7 @@ const donut = computed(() => {
           <div class="chapter-marker anim-2">CHAPTER · I · MOONLIT INQUEST</div>
           <h1 class="hero-title anim-3">月夜之审<br><span class="hero-title-accent">谁</span>人为狼</h1>
           <p class="hero-lede anim-4">
-            十四种身份,{{ temperCn }}种性情。自月出至天明,一场无声的审判 ——
+            {{ roleCn }}种身份,{{ temperCn }}种性情。自月出至天明,一场无声的审判 ——
             每一句发言、每一次抬手,皆存于卷,以待复盘。
           </p>
           <div class="hero-cta anim-5">
@@ -355,7 +397,7 @@ const donut = computed(() => {
     <section class="section section-roles">
       <div class="section-head">
         <span class="section-num">§ 002</span>
-        <h2 class="section-title">十四种身份</h2>
+        <h2 class="section-title">{{ roleCn }}种身份</h2>
         <span class="section-rule"></span>
         <div class="view-toggle" role="tablist" aria-label="身份视图">
           <button
@@ -375,7 +417,7 @@ const donut = computed(() => {
 
       <!-- 案台 · 左大详情 + 右密集格,悬停联动 -->
       <div v-if="roleView === 'grid'" class="role-stage">
-        <div class="role-detail" :class="`is-${campOf(activeRole)}`">
+        <div v-if="activeRole" class="role-detail" :class="`is-${campOf(activeRole)}`">
           <div class="rd-meta">
             <span class="rd-num">№ {{ activeRole.num }}</span>
             <span class="rd-camp">{{ campText[campOf(activeRole)] }}</span>
@@ -1134,7 +1176,7 @@ const donut = computed(() => {
 /* 右:密集格 7×2 */
 .role-mini-grid {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(5, 1fr);  /* 20 卡 · 5×4 满 · 不落单 */
   grid-auto-rows: 1fr;
   gap: var(--space-3);
 }
@@ -1829,7 +1871,7 @@ const donut = computed(() => {
   .rd-portrait { max-width: 300px; }
   .rd-title-row { max-width: 300px; width: 100%; }
   .rd-note-label, .rd-note { max-width: 500px; text-align: center; }
-  .role-mini-grid { grid-template-columns: repeat(7, 1fr); }
+  .role-mini-grid { grid-template-columns: repeat(5, 1fr); }
   .temper-stage { grid-template-columns: 1fr; }
   .viz-grid { grid-template-columns: 1fr; }
   .viz-grid-2 { grid-template-columns: 1fr; }

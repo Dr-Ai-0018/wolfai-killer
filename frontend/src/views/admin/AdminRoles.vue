@@ -94,6 +94,7 @@ const editor = reactive({
   icon: '',
   active: true,
   is_wolf_camp: false,
+  show_on_home: true,
   night_action: 'none',
   prompt_template: '',
   showPrompt: false,
@@ -125,6 +126,7 @@ function openEdit(role) {
     icon: role.icon || '',
     active: role.active !== false,
     is_wolf_camp: !!role.is_wolf_camp,
+    show_on_home: role.show_on_home !== false,
     night_action: NIGHT_ACTIONS.some(a => a.code === role.night_action) ? role.night_action : 'none',
     prompt_template: role.prompt_template || '',
     showPrompt: false,
@@ -147,6 +149,7 @@ function openCreate() {
     icon: '',
     active: true,
     is_wolf_camp: false,
+    show_on_home: true,
     night_action: 'none',
     prompt_template: '',
     showPrompt: false,
@@ -167,6 +170,7 @@ function buildPayload() {
     icon: editor.icon,
     active: !!editor.active,
     is_wolf_camp: !!editor.is_wolf_camp,
+    show_on_home: !!editor.show_on_home,
     night_action: editor.night_action,
     prompt_template: editor.prompt_template,
   }
@@ -463,8 +467,8 @@ onMounted(loadRoles)
           </label>
         </div>
 
-        <!-- Row 4: night_action + is_wolf_camp + active -->
-        <div class="form-grid form-grid-3">
+        <!-- Row 4: night_action + is_wolf_camp + active + show_on_home -->
+        <div class="form-grid form-grid-4">
           <label class="fld">
             <span class="fk">夜间行动</span>
             <select v-model="editor.night_action" class="in">
@@ -488,6 +492,14 @@ onMounted(loadRoles)
             <div class="cb-body">
               <span class="fk">启用</span>
               <span class="fh-inline">停用后新对局不再抽取 · 已归档局不受影响</span>
+            </div>
+          </label>
+
+          <label class="fld fld-check">
+            <input v-model="editor.show_on_home" type="checkbox" class="cb" />
+            <div class="cb-body">
+              <span class="fk">首页展示</span>
+              <span class="fh-inline">关闭 = 对局仍能抽 · 但首页角色索引不列出</span>
             </div>
           </label>
         </div>
