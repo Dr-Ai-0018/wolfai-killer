@@ -646,8 +646,8 @@ onUnmounted(() => {
             class="vote-web" viewBox="0 0 100 100" aria-hidden="true"
           >
             <defs>
-              <marker id="voteArrow" markerWidth="7" markerHeight="5" refX="6" refY="2.5" orient="auto">
-                <polygon points="0 0, 7 2.5, 0 5" fill="#a5322a" />
+              <marker id="voteArrow" markerWidth="6" markerHeight="4" refX="5" refY="2" orient="auto">
+                <polygon points="0 0, 6 2, 0 4" fill="var(--color-moonlight-dim)" fill-opacity="0.5" />
               </marker>
             </defs>
             <line
@@ -1206,10 +1206,10 @@ onUnmounted(() => {
   z-index: 3;
 }
 .vote-line {
-  stroke: var(--color-blood-hover);
-  stroke-width: 0.6;
-  stroke-dasharray: 2 2;
-  opacity: 0.8;
+  stroke: var(--color-moonlight-dim);
+  stroke-width: 0.35;
+  stroke-dasharray: 3 8;
+  opacity: 0.4;
 }
 
 /* 座位 */
