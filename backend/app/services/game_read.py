@@ -36,7 +36,7 @@ def get_game_player_view_response(
     engine = get_engine_or_404(game_manager, game_id)
     player = get_player_or_404(engine, seat)
     verify_player_view_access(engine, seat, seat_secret, god_password)
-    return player.to_private_dict()
+    return player.to_private_dict(engine.players)
 
 
 def get_game_log_response(game_manager: Any, game_id: str, offset: int, limit: int) -> Dict[str, Any]:

@@ -38,6 +38,19 @@ def make_engine(game_id: str) -> GameEngine:
 
 
 class ExtensionRoleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_wolf_private_view_lists_only_living_wolf_peers(self):
+        engine = make_engine("test-wolf-private-peers")
+        engine.players = {
+            1: Player(seat=1, role=Role.WOLF_KING, camp=Camp.WOLF, is_human=True),
+            2: Player(seat=2, role=Role.BEAUTY, camp=Camp.WOLF, is_human=False),
+            3: Player(seat=3, role=Role.WOLF, camp=Camp.WOLF, is_human=False, alive=False),
+            4: Player(seat=4, role=Role.SEER, camp=Camp.GOOD, is_human=False),
+        }
+
+        private_view = engine.players[1].to_private_dict(engine.players)
+
+        self.assertEqual(private_view["wolf_peers"], [2])
+
     async def test_mason_private_view_contains_other_masons_only(self):
         engine = make_engine("test-mason-private-view")
         engine.players = {

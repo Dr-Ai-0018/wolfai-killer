@@ -142,7 +142,7 @@ async def get_god_mode_players(
     """获取所有玩家完整身份信息。密码走 X-God-Password header。"""
     engine = get_engine_or_404(game_manager, game_id)
     verify_god_mode_access(engine, x_god_password)
-    return [p.to_private_dict() for p in engine.players.values()]
+    return [p.to_private_dict(engine.players) for p in engine.players.values()]
 
 
 @router.get("/{game_id}/phantom-actions")

@@ -29,7 +29,7 @@ class DummyPlayer:
     def to_public_dict(self):
         return {"seat": self.seat, "public": True}
 
-    def to_private_dict(self):
+    def to_private_dict(self, players=None):
         return {"seat": self.seat, "private": True}
 
 

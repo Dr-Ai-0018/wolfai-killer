@@ -18,7 +18,7 @@ def build_connected_payload(engine: Any, seat: int, player: Any) -> Dict[str, An
         "event": "connected",
         "data": {
             "seat": seat,
-            "role": player.to_private_dict(),
+            "role": player.to_private_dict(engine.players),
             "game_state": {
                 "phase": engine.phase.value,
                 "day_count": engine.day_count,

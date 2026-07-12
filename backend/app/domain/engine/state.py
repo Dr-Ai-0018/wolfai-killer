@@ -147,11 +147,17 @@ class Player:
             data["can_vote"] = self.can_vote
         return data
 
-    def to_private_dict(self) -> Dict[str, Any]:
+    def to_private_dict(self, players: Optional[Dict[int, "Player"]] = None) -> Dict[str, Any]:
         """Private info for this player only"""
         data = self.to_public_dict()
         data["role"] = self.role.value
         data["camp"] = self.camp.value
+        if self.camp == Camp.WOLF:
+            data["wolf_peers"] = sorted(
+                player.seat
+                for player in (players or {}).values()
+                if player.seat != self.seat and player.alive and player.camp == Camp.WOLF
+            )
         if self.role == Role.WITCH:
             data["has_heal"] = self.has_heal
             data["has_poison"] = self.has_poison

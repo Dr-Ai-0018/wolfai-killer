@@ -24,7 +24,7 @@ class DummyPlayer:
     def __init__(self, seat: int):
         self.seat = seat
 
-    def to_private_dict(self):
+    def to_private_dict(self, players=None):
         return {"seat": self.seat, "role": "村民"}
 
     def to_public_dict(self):

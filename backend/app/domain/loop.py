@@ -20,7 +20,7 @@ async def emit_initial_roles(engine: Any) -> None:
     engine.add_log("system", build_public_role_setup_text(engine))
     await engine.emit_state()
     for seat, player in engine.players.items():
-        await engine.emit("your_role", player.to_private_dict(), to_seat=seat)
+        await engine.emit("your_role", player.to_private_dict(engine.players), to_seat=seat)
 
 
 async def wait_if_paused(engine: Any) -> None:

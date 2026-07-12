@@ -16,7 +16,7 @@ class DummyLoopPlayer:
         self.seat = seat
         self.role = role
 
-    def to_private_dict(self):
+    def to_private_dict(self, players=None):
         return {"seat": self.seat, "role": self.role.value}
 
 
