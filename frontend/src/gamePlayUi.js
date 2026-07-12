@@ -61,9 +61,15 @@ export function toggleAllowedSeat(selected, candidates, seat) {
     : [...selected, seat]
 }
 
-/* 是否可点选该座位为行动目标 */
+/* 是否可点选该座位为行动目标
+ * needsTarget = true 时走 needsTargetSelection 白名单(通用 UI 分支);
+ * hunter / wolf_king 走独立"开枪 UI"分支(不进白名单否则通用 UI 抢占),但仍需允许点座位 · 特判放行。 */
+const TARGET_SELECT_INDEPENDENT_UI = new Set(['hunter', 'wolf_king'])
+
 export function canSelectTarget(player, mySeat, pendingAction, needsTarget) {
-  if (!pendingAction || !needsTarget) return false
+  if (!pendingAction) return false
+  const type = pendingAction.action_type
+  if (!needsTarget && !TARGET_SELECT_INDEPENDENT_UI.has(type)) return false
   if (!player?.alive) return false
   const candidates = pendingAction.options?.candidates
   if (Array.isArray(candidates) && candidates.length > 0 && !candidates.includes(player.seat)) {
