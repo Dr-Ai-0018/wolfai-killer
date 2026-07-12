@@ -58,6 +58,7 @@ async def resolve_immediate_elimination(engine: Any, seat: int, cause: str) -> O
             meta={"seat": seat, "role": player.role.value, "cause": cause, "action": "turn_wolf"},
         )
         await engine.emit("cursed_turned", {"camp": Camp.WOLF.value}, to_seat=seat)
+        await engine.emit_private_role_update(seat)
         return []
 
     if immediate_effect.kind == "idiot_reveal":

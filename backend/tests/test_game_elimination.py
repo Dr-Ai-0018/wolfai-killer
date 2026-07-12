@@ -44,6 +44,13 @@ class EliminationEngineStub:
     async def emit(self, event, data, to_seat=None):
         self.emitted.append({"event": event, "data": data, "to_seat": to_seat})
 
+    async def emit_private_role_update(self, seat):
+        await self.emit(
+            "private_role_update",
+            self.players[seat].to_private_dict(self.players),
+            to_seat=seat,
+        )
+
     def should_disable_powers_for_elder(self, cause):
         return cause == "vote"
 
@@ -70,6 +77,7 @@ class GameEliminationTests(unittest.IsolatedAsyncioTestCase):
         engine.day_count = 2
         engine.players = {
             1: Player(seat=1, role=Role.CURSED, camp=Camp.GOOD, is_human=True),
+            2: Player(seat=2, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
         }
 
         result = await resolve_immediate_elimination(engine, 1, "wolf_kill")
@@ -77,6 +85,9 @@ class GameEliminationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, [])
         self.assertEqual(engine.players[1].camp, Camp.WOLF)
         self.assertEqual(engine.emitted[0]["event"], "cursed_turned")
+        self.assertEqual(engine.emitted[1]["event"], "private_role_update")
+        self.assertEqual(engine.emitted[1]["data"]["camp"], Camp.WOLF.value)
+        self.assertEqual(engine.emitted[1]["data"]["wolf_peers"], [2])
         self.assertFalse(engine.logs[0]["is_public"])
 
     def test_apply_primary_elimination_handles_lover_chain_and_elder_power_disable(self):
