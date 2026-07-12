@@ -42,6 +42,13 @@ class FirstNightEngineStub:
     async def emit(self, event, data, to_seat=None):
         self.emits.append({"event": event, "data": data, "to_seat": to_seat})
 
+    async def emit_private_role_update(self, seat):
+        await self.emit(
+            "private_role_update",
+            self.players[seat].to_private_dict(self.players),
+            to_seat=seat,
+        )
+
     def add_phantom_action(self, role, seat, action_type, target, decision, night):
         self.phantom_actions.append(
             {
@@ -71,7 +78,13 @@ class GameFirstNightTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(engine.players[2].lover, 3)
         self.assertEqual(engine.players[3].lover, 2)
         self.assertTrue(any(log["type"] == "cupid_action" for log in engine.logs))
-        self.assertEqual([emit["event"] for emit in engine.emits], ["lover_info", "lover_info"])
+        self.assertEqual(
+            [emit["event"] for emit in engine.emits],
+            ["lover_info", "private_role_update", "lover_info", "private_role_update"],
+        )
+        private_updates = [emit for emit in engine.emits if emit["event"] == "private_role_update"]
+        self.assertEqual(private_updates[0]["data"]["lover"], 3)
+        self.assertEqual(private_updates[1]["data"]["lover"], 2)
 
     async def test_run_cupid_action_records_dead_ai_phantom_decision(self):
         engine = FirstNightEngineStub()

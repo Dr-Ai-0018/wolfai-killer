@@ -62,6 +62,7 @@ async def run_cupid_action(engine: Any) -> None:
         engine.add_log(payload["type"], payload["content"], seat=payload["seat"], is_public=False, meta=payload["meta"])
         for seat in pair:
             await engine.emit("lover_info", build_lover_info_payload(engine.players[seat].lover), to_seat=seat)
+            await engine.emit_private_role_update(seat)
 
 
 async def run_wild_child_action(engine: Any) -> None:

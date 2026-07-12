@@ -39,6 +39,12 @@ class _WsGatewayMixin:
         }
         await self.emit("state", state)
 
+    async def emit_private_role_update(self, seat: int):
+        """向单个座位重推完整私密身份，供运行时秘密状态刷新。"""
+        player = self.players.get(seat)
+        if player:
+            await self.emit("private_role_update", player.to_private_dict(self.players), to_seat=seat)
+
 
 class _LoggingMixin:
     async def announce_role_action(self, role_name: str, message: str, duration: float = 2.0):
