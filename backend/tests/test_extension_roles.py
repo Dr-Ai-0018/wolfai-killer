@@ -116,6 +116,12 @@ class ExtensionRoleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_wild_child_awakens_after_idol_death(self):
         engine = make_engine("test-wild-child")
+        emitted = []
+
+        async def capture(event, data, to_seat=None):
+            emitted.append({"event": event, "data": data, "to_seat": to_seat})
+
+        engine.set_broadcast(capture)
         engine.players = {
             1: Player(seat=1, role=Role.WILD_CHILD, camp=Camp.GOOD, is_human=True, idol=2),
             2: Player(seat=2, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
@@ -128,6 +134,9 @@ class ExtensionRoleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(engine.players[1].camp, Camp.WOLF)
         self.assertTrue(engine.players[1].wild_child_awakened)
         self.assertTrue(any(log["type"] == "wild_child_awaken" for log in engine.logs))
+        self.assertEqual(emitted[-1]["event"], "private_role_update")
+        self.assertEqual(emitted[-1]["data"]["camp"], Camp.WOLF.value)
+        self.assertEqual(emitted[-1]["data"]["wolf_peers"], [3])
 
     async def test_idiot_loses_vote_rights_on_later_vote_round(self):
         engine = make_engine("test-idiot-followup-vote")

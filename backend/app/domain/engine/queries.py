@@ -83,7 +83,12 @@ class _QueriesMixin:
                 is_public=False,
                 meta={"seat": seat, "idol": dead_seat, "action": "awaken"},
             )
-            await self.emit("wild_child_awakened", {"idol": dead_seat}, to_seat=seat)
+            await self.emit(
+                "wild_child_awakened",
+                {"idol": dead_seat, "camp": Camp.WOLF.value},
+                to_seat=seat,
+            )
+            await self.emit_private_role_update(seat)
         return awakened
 
     def get_player_by_role_any(self, role: Role) -> Optional[Player]:
