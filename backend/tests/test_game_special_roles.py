@@ -74,7 +74,7 @@ class GameSpecialRolesTests(unittest.TestCase):
 
         self.assertEqual(build_wild_child_phantom_decision(4), "认4号为榜样")
         self.assertEqual(build_wild_child_phantom_decision(None), "跳过")
-        self.assertEqual(build_wild_child_info_payload(4), {"idol": 4})
+        self.assertEqual(build_wild_child_info_payload(4), {"idol": 4, "wild_child_model": 4})
 
         wild_payload = build_wild_child_action_log(5, 4)
         self.assertEqual(wild_payload["type"], "wild_child_action")

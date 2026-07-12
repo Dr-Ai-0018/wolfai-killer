@@ -96,7 +96,7 @@ def build_wild_child_action_log(seat: int, idol: int) -> Dict[str, Any]:
 
 def build_wild_child_info_payload(idol: int) -> Dict[str, Any]:
     """构建野孩子榜样事件载荷。"""
-    return {"idol": idol}
+    return {"idol": idol, "wild_child_model": idol}
 
 
 def apply_cupid_pair(players: Dict[int, Any], pair: List[int]) -> bool:

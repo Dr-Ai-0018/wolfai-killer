@@ -178,6 +178,7 @@ class Player:
             data["can_vote"] = self.can_vote
         if self.role == Role.WILD_CHILD:
             data["idol"] = self.idol
+            data["wild_child_model"] = self.idol
             data["wild_child_awakened"] = self.wild_child_awakened
         if self.role == Role.MASON:
             data["mason_peers"] = list(self.mason_peers)

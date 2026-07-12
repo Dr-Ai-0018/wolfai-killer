@@ -107,3 +107,4 @@ async def run_wild_child_action(engine: Any) -> None:
         payload = build_wild_child_action_log(wild_child.seat, idol)
         engine.add_log(payload["type"], payload["content"], seat=payload["seat"], is_public=False, meta=payload["meta"])
         await engine.emit("wild_child_info", build_wild_child_info_payload(idol), to_seat=wild_child.seat)
+        await engine.emit_private_role_update(wild_child.seat)

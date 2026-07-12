@@ -113,7 +113,16 @@ class GameFirstNightTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(engine.players[4].idol, 2)
         self.assertTrue(any(log["type"] == "wild_child_action" for log in engine.logs))
-        self.assertEqual(engine.emits[0], {"event": "wild_child_info", "data": {"idol": 2}, "to_seat": 4})
+        self.assertEqual(
+            engine.emits[0],
+            {
+                "event": "wild_child_info",
+                "data": {"idol": 2, "wild_child_model": 2},
+                "to_seat": 4,
+            },
+        )
+        self.assertEqual(engine.emits[1]["event"], "private_role_update")
+        self.assertEqual(engine.emits[1]["data"]["wild_child_model"], 2)
 
     async def test_run_wild_child_action_skips_when_idol_already_set(self):
         engine = FirstNightEngineStub()
