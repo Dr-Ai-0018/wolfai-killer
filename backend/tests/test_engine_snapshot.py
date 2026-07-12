@@ -53,6 +53,7 @@ def _build_engine() -> GameEngine:
     engine.night_healed = True
     engine.night_poisoned = 6
     engine.night_guarded = 7
+    engine.seat_secrets = {2: "SEAT02", 4: "SEAT04"}
     engine.players = {
         1: Player(
             seat=1,
@@ -126,6 +127,7 @@ class EngineSnapshotTests(unittest.TestCase):
 
         self.assertNotIn("god_mode_password", snapshot)
         self.assertIsNone(restored.god_mode_password)
+        self.assertEqual(restored.seat_secrets, {2: "SEAT02", 4: "SEAT04"})
         self.assertEqual(restored.to_snapshot(), engine.to_snapshot())
         self.assertEqual(restored.players[1].role, Role.WOLF_KING)
         self.assertEqual(restored.players[2].has_heal, False)

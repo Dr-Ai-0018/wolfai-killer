@@ -94,6 +94,7 @@ class ApiSmokeTests(unittest.TestCase):
         created = self.client.post("/api/game/create", json=payload)
         self.assertEqual(created.status_code, 200)
         game_id = created.json()["game_id"]
+        seat_secret = created.json()["seat_secrets"]["1"]
 
         status = self.client.get(f"/api/game/{game_id}/status")
         self.assertEqual(status.status_code, 200)
@@ -104,6 +105,16 @@ class ApiSmokeTests(unittest.TestCase):
         self.assertEqual(len(players.json()), 5)
 
         player_view = self.client.get(f"/api/game/{game_id}/player/1")
+        self.assertEqual(player_view.status_code, 401)
+        player_view = self.client.get(
+            f"/api/game/{game_id}/player/1",
+            headers={"X-Seat-Secret": "wrong-seat-secret"},
+        )
+        self.assertEqual(player_view.status_code, 403)
+        player_view = self.client.get(
+            f"/api/game/{game_id}/player/1",
+            headers={"X-Seat-Secret": seat_secret},
+        )
         self.assertEqual(player_view.status_code, 200)
         self.assertEqual(player_view.json()["seat"], 1)
         self.assertIn("role", player_view.json())
@@ -397,6 +408,7 @@ class ApiSmokeTests(unittest.TestCase):
         created = self.client.post("/api/game/create", json=payload)
         self.assertEqual(created.status_code, 200)
         game_id = created.json()["game_id"]
+        seat_secret = created.json()["seat_secrets"]["1"]
         engine = get_game_manager().get_game(game_id)
         assert engine is not None
 
@@ -411,7 +423,7 @@ class ApiSmokeTests(unittest.TestCase):
         engine.human_action_options = {"candidates": [2, 3]}
         engine.submit_human_action = fake_submit_human_action
 
-        with self.client.websocket_connect(f"/ws/{game_id}/1") as websocket:
+        with self.client.websocket_connect(f"/ws/{game_id}/1?seat_secret={seat_secret}") as websocket:
             connected = websocket.receive_json()
             self.assertEqual(connected["event"], "connected")
             self.assertEqual(connected["data"]["seat"], 1)

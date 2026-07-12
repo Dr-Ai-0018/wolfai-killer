@@ -13,6 +13,7 @@ import {
   buildGameCreationPayload, loadSetupResources, validateGameSetup,
 } from '@/gameSetupFlow'
 import { configApi, gameApi } from '@/api'
+import { storeSeatSecrets } from '@/gameSeatAccess'
 
 const router = useRouter()
 
@@ -171,6 +172,7 @@ async function submit() {
     const res = await gameApi.create(payload)
     const gameId = res.data?.game_id || res.data?.id
     if (!gameId) throw new Error('后端未返回 game_id')
+    storeSeatSecrets(gameId, res.data?.seat_secrets)
     const seatParam = config.humanSeats.length === 1 ? `/${config.humanSeats[0]}` : ''
     router.push(`/game/${gameId}${seatParam}`)
   } catch (e) {

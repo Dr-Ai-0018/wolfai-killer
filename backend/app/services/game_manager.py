@@ -18,6 +18,7 @@ from app.services.stats_facade import stats_manager
 from app.services.task_runner import spawn_engine_task
 from app.services.admin_config import ensure_gateway_config
 from app.services.rules import ensure_rules_config
+from app.services.seat_access import generate_seat_secrets
 
 
 def normalize_model_ids(raw_models: Any) -> List[str]:
@@ -155,6 +156,7 @@ class GameManager:
 
         game_id = f"game_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
         engine = GameEngine(game_id, self.config, god_mode_password=god_mode_password)
+        engine.seat_secrets = generate_seat_secrets(human_seats)
         engine.snapshot_repo = self.stats_manager.repo
 
         async def broadcast(event: str, data: Dict[str, Any], to_seat: Optional[int] = None):

@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { getSeatSecret } from '@/gameSeatAccess'
 
 // 默认指向本地开发后端；部署时通过 .env 设 VITE_API_BASE 覆盖。
 // WS_BASE 没显式设定时，自动把 API_BASE 的 http(s) 协议替换成 ws(s) —— 同主机同端口就够了。
@@ -23,7 +24,9 @@ export const gameApi = {
   create: (config) => api.post('/game/create', config),
   getStatus: (gameId) => api.get(`/game/${gameId}/status`),
   getPlayers: (gameId) => api.get(`/game/${gameId}/players`),
-  getPlayerView: (gameId, seat) => api.get(`/game/${gameId}/player/${seat}`),
+  getPlayerView: (gameId, seat) => api.get(`/game/${gameId}/player/${seat}`, {
+    headers: { 'X-Seat-Secret': getSeatSecret(gameId, seat) },
+  }),
   getLog: (gameId, offset = 0, limit = 100) => api.get(`/game/${gameId}/log`, { params: { offset, limit } }),
   start: (gameId) => api.post(`/game/${gameId}/start`),
   pause: (gameId) => api.post(`/game/${gameId}/pause`),
@@ -264,8 +267,10 @@ export class GameWebSocket {
   }
 
   connect() {
-    const url = `${WS_BASE}/ws/${this.gameId}/${this.seat}`
-    console.log('正在连接实时通道：', url)
+    const secret = getSeatSecret(this.gameId, this.seat)
+    const query = secret ? `?seat_secret=${encodeURIComponent(secret)}` : ''
+    const url = `${WS_BASE}/ws/${this.gameId}/${this.seat}${query}`
+    console.log('正在连接实时通道')
     
     this.ws = new WebSocket(url)
     

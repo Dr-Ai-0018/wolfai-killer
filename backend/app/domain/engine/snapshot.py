@@ -83,6 +83,7 @@ class _SnapshotMixin:
             "night_healed": self.night_healed,
             "night_poisoned": self.night_poisoned,
             "night_guarded": self.night_guarded,
+            "seat_secrets": dict(self.seat_secrets),
         }
 
     @classmethod
@@ -133,4 +134,5 @@ class _SnapshotMixin:
         engine.night_healed = bool(snap.get("night_healed", False))
         engine.night_poisoned = snap.get("night_poisoned")
         engine.night_guarded = snap.get("night_guarded")
+        engine.seat_secrets = _int_dict(snap.get("seat_secrets") or {})
         return engine

@@ -42,5 +42,6 @@ def build_create_game_response(engine: Any, preset: Optional[Dict[str, Any]] = N
         "players": [player.to_public_dict() for player in engine.players.values()],
         "status": engine.phase.value,
         "god_mode_enabled": engine.god_mode_password is not None,
+        "seat_secrets": dict(engine.seat_secrets),
         "preset": build_preset_response_payload(preset),
     }

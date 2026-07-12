@@ -65,9 +65,15 @@ async def get_players(game_id: str, game_manager = Depends(get_game_manager)):
 
 
 @router.get("/{game_id}/player/{seat}")
-async def get_player_view(game_id: str, seat: int, game_manager = Depends(get_game_manager)):
+async def get_player_view(
+    game_id: str,
+    seat: int,
+    x_seat_secret: str = Header(default="", alias="X-Seat-Secret"),
+    x_god_password: str = Header(default="", alias="X-God-Password"),
+    game_manager = Depends(get_game_manager),
+):
     """Get player's private view"""
-    return get_game_player_view_response(game_manager, game_id, seat)
+    return get_game_player_view_response(game_manager, game_id, seat, x_seat_secret, x_god_password)
 
 
 @router.get("/{game_id}/log")

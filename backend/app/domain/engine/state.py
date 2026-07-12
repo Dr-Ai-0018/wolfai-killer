@@ -209,6 +209,8 @@ class GameEngineBase:
         
         # 上帝模式
         self.god_mode_password: Optional[str] = god_mode_password
+        # 真人座位私密视角凭据；由 GameManager 创建对局时签发。
+        self.seat_secrets: Dict[int, str] = {}
         
         # 当前行动角色提示（用于前端展示"XXX请睁眼"）
         self.current_action_role: Optional[str] = None

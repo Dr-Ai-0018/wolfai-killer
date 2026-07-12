@@ -2,10 +2,11 @@
 WebSocket 路由。
 """
 
-from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 
 from app.core.runtime import get_game_manager
 from app.services.ws_messages import build_connected_payload, build_missing_game_payload, handle_websocket_message
+from app.services.seat_access import verify_player_view_access
 
 
 router = APIRouter()
@@ -20,6 +21,13 @@ async def websocket_endpoint(websocket: WebSocket, game_id: str, seat: int, game
     if not engine:
         await websocket.send_json(build_missing_game_payload())
         await websocket.close()
+        return
+
+    try:
+        verify_player_view_access(engine, seat, websocket.query_params.get("seat_secret", ""))
+    except HTTPException:
+        await websocket.send_json({"event": "error", "data": {"message": "座位凭据无效"}})
+        await websocket.close(code=1008)
         return
     
     # Register connection

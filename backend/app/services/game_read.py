@@ -10,6 +10,7 @@ from app.services.god_mode import (
     get_engine_or_404,
     get_player_or_404,
 )
+from app.services.seat_access import verify_player_view_access
 
 
 def get_game_status_response(game_manager: Any, game_id: str) -> Dict[str, Any]:
@@ -24,10 +25,17 @@ def get_game_players_response(game_manager: Any, game_id: str) -> list[Dict[str,
     return [player.to_public_dict() for player in engine.players.values()]
 
 
-def get_game_player_view_response(game_manager: Any, game_id: str, seat: int) -> Dict[str, Any]:
+def get_game_player_view_response(
+    game_manager: Any,
+    game_id: str,
+    seat: int,
+    seat_secret: str = "",
+    god_password: str = "",
+) -> Dict[str, Any]:
     """构建指定座位玩家私有视角响应。"""
     engine = get_engine_or_404(game_manager, game_id)
     player = get_player_or_404(engine, seat)
+    verify_player_view_access(engine, seat, seat_secret, god_password)
     return player.to_private_dict()
 
 

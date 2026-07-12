@@ -29,6 +29,7 @@ class DummyEngine:
         self.game_id = "game-1"
         self.phase = DummyPhase("waiting")
         self.god_mode_password = "gm-pass"
+        self.seat_secrets = {1: "SEAT01"}
         self.players = {1: DummyPlayer(1), 2: DummyPlayer(2)}
 
 
@@ -81,6 +82,7 @@ class AppCreateTests(unittest.TestCase):
                 "players": [{"seat": 1}, {"seat": 2}],
                 "status": "waiting",
                 "god_mode_enabled": True,
+                "seat_secrets": {1: "SEAT01"},
                 "preset": {"id": "standard_6p", "name": "标准六人局", "description": "desc"},
             },
         )

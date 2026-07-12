@@ -45,6 +45,8 @@ class DummyEngine:
         self.human_action_options = {}
         self.players = {1: DummyPlayer(1), 2: DummyPlayer(2)}
         self.logs = [{"type": "speech", "is_public": True, "content": "hello"}]
+        self.god_mode_password = "gm-pass"
+        self.seat_secrets = {1: "SEAT01", 2: "SEAT02"}
 
     def get_alive_seats(self):
         return [1, 2]
@@ -74,7 +76,7 @@ class AppGameReadTests(unittest.TestCase):
         self.assertEqual(payload, [{"seat": 1, "public": True}, {"seat": 2, "public": True}])
 
     def test_get_game_player_view_response(self):
-        payload = get_game_player_view_response(DummyGameManager(DummyEngine()), "game-1", 2)
+        payload = get_game_player_view_response(DummyGameManager(DummyEngine()), "game-1", 2, "SEAT02")
 
         self.assertEqual(payload, {"seat": 2, "private": True})
 
@@ -89,6 +91,19 @@ class AppGameReadTests(unittest.TestCase):
             get_game_status_response(DummyGameManager(None), "missing")
         with self.assertRaises(HTTPException):
             get_game_player_view_response(DummyGameManager(DummyEngine()), "game-1", 9)
+
+    def test_player_view_requires_matching_seat_secret_or_god_password(self):
+        manager = DummyGameManager(DummyEngine())
+        with self.assertRaises(HTTPException) as missing:
+            get_game_player_view_response(manager, "game-1", 2)
+        self.assertEqual(missing.exception.status_code, 401)
+
+        with self.assertRaises(HTTPException) as wrong:
+            get_game_player_view_response(manager, "game-1", 2, "SEAT01")
+        self.assertEqual(wrong.exception.status_code, 403)
+
+        payload = get_game_player_view_response(manager, "game-1", 2, god_password="gm-pass")
+        self.assertEqual(payload, {"seat": 2, "private": True})
 
 
 if __name__ == "__main__":
