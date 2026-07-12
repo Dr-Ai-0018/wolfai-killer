@@ -72,6 +72,18 @@ class EliminationEngineStub:
 
 
 class GameEliminationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_blessed_survive_repushes_consumed_shield_state(self):
+        engine = EliminationEngineStub()
+        engine.players = {
+            1: Player(seat=1, role=Role.BLESSED, camp=Camp.GOOD, is_human=True),
+        }
+
+        result = await resolve_immediate_elimination(engine, 1, "wolf_kill")
+
+        self.assertEqual(result, [])
+        self.assertEqual(engine.emitted[-1]["event"], "private_role_update")
+        self.assertFalse(engine.emitted[-1]["data"]["blessed_shield_active"])
+
     async def test_resolve_immediate_elimination_handles_cursed_turn_and_emits_private_notice(self):
         engine = EliminationEngineStub()
         engine.day_count = 2

@@ -186,6 +186,7 @@ class Player:
             data["cursed_turned"] = self.cursed_turned
         if self.role == Role.BLESSED:
             data["blessing_used"] = self.blessing_used
+            data["blessed_shield_active"] = not self.blessing_used
         if self.role == Role.BEAUTY:
             data["charm_target"] = self.charm_target
         if self.role == Role.WHITE_WOLF:

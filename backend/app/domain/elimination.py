@@ -47,6 +47,7 @@ async def resolve_immediate_elimination(engine: Any, seat: int, cause: str) -> O
             f"{seat}号受祝福者抵挡了第一次狼人袭击，侥幸存活。",
             meta={"seat": seat, "role": player.role.value, "cause": cause, "blessing_used": True},
         )
+        await engine.emit_private_role_update(seat)
         return []
 
     if immediate_effect.kind == "cursed_turn":
