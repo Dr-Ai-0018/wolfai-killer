@@ -39,6 +39,7 @@ async def resolve_immediate_elimination(engine: Any, seat: int, cause: str) -> O
             f"{seat}号长老承受了第一次狼人袭击，侥幸存活。",
             meta={"seat": seat, "role": player.role.value, "cause": cause, "elder_lives": player.elder_lives},
         )
+        await engine.emit_private_role_update(seat)
         return []
 
     if immediate_effect.kind == "blessed_survive":
