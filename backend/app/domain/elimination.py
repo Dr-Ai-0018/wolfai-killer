@@ -69,6 +69,7 @@ async def resolve_immediate_elimination(engine: Any, seat: int, cause: str) -> O
             f"{seat}号被票出时翻牌为白痴，免于出局，但此后失去投票权。",
             meta={"seat": seat, "role": player.role.value, "cause": cause, "can_vote": False},
         )
+        await engine.emit_private_role_update(seat)
         return []
 
     return None

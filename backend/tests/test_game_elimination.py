@@ -72,6 +72,20 @@ class EliminationEngineStub:
 
 
 class GameEliminationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_idiot_reveal_repushes_flipped_and_vote_state(self):
+        engine = EliminationEngineStub()
+        engine.day_count = 2
+        engine.players = {
+            1: Player(seat=1, role=Role.IDIOT, camp=Camp.GOOD, is_human=True),
+        }
+
+        result = await resolve_immediate_elimination(engine, 1, "vote")
+
+        self.assertEqual(result, [])
+        self.assertEqual(engine.emitted[-1]["event"], "private_role_update")
+        self.assertTrue(engine.emitted[-1]["data"]["idiot_flipped"])
+        self.assertFalse(engine.emitted[-1]["data"]["can_vote"])
+
     async def test_elder_survive_repushes_remaining_lives(self):
         engine = EliminationEngineStub()
         engine.players = {

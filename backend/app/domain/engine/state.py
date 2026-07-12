@@ -176,6 +176,8 @@ class Player:
             data["elder_lives"] = self.elder_lives
         if self.role == Role.IDIOT:
             data["can_vote"] = self.can_vote
+            data["idiot_revealed"] = self.idiot_revealed
+            data["idiot_flipped"] = self.idiot_revealed
         if self.role == Role.WILD_CHILD:
             data["idol"] = self.idol
             data["wild_child_model"] = self.idol
