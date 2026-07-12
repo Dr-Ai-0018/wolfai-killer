@@ -108,7 +108,8 @@ const isMyTurnAction = computed(() => (
 const needsTargetSelection = computed(() => {
   if (!pendingAction.value) return false
   const type = pendingAction.value.action_type
-  return ['guard', 'seer', 'fox', 'wolf', 'vote', 'witch_poison', 'beauty'].includes(type)
+  // wild_child 首夜选榜样 · 走这条通用 UI 就够(hunter/wolf_king 有独立开枪 UI · 不进这条)
+  return ['guard', 'seer', 'fox', 'wolf', 'vote', 'witch_poison', 'beauty', 'wild_child'].includes(type)
 })
 
 const canSkip = computed(() => {
