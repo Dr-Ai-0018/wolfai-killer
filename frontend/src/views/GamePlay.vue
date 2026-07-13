@@ -749,6 +749,24 @@ onUnmounted(() => {
           <div class="id-glyph" :class="`is-${campKind(myRole.camp)}`">{{ roleGlyph(myRole.role) }}</div>
         </div>
         <div class="id-notes">
+          <!-- § 4 密 · 事 · 相认信息(依赖后端 to_private_dict · 12 字段) -->
+          <div v-if="myRole.wolf_peers && myRole.wolf_peers.length" class="idn-row">
+            狼阵队友:<span v-for="seat in myRole.wolf_peers" :key="`wp-${seat}`" class="idn-chip is-wolf">座 {{ pad2(seat) }}</span>
+          </div>
+          <div v-if="myRole.lover" class="idn-row">
+            情侣:<span class="idn-chip is-gold">座 {{ pad2(myRole.lover) }}</span> · 共生共死
+          </div>
+          <div v-if="myRole.mason_peers && myRole.mason_peers.length" class="idn-row">
+            共济会兄弟:<span v-for="seat in myRole.mason_peers" :key="`mp-${seat}`" class="idn-chip is-good">座 {{ pad2(seat) }}</span>
+          </div>
+          <div v-if="myRole.role === '野孩子'" class="idn-row">
+            <template v-if="myRole.wild_child_awakened">已 转 狼 · 榜样已亡</template>
+            <template v-else-if="myRole.wild_child_model">
+              榜样:<span class="idn-chip is-gold">座 {{ pad2(myRole.wild_child_model) }}</span> · 榜样死则转狼
+            </template>
+            <template v-else>首夜请选一名榜样</template>
+          </div>
+
           <div v-if="myRole.role === '女巫'" class="idn-row">
             解药 {{ myRole.has_heal ? '尚存' : '已用' }} · 毒药 {{ myRole.has_poison ? '尚存' : '已用' }}
           </div>
@@ -769,6 +787,18 @@ onUnmounted(() => {
           </div>
           <div v-if="myRole.role === '狼美人'" class="idn-row">
             上次魅惑 {{ myRole.charm_target ? `座 ${myRole.charm_target}` : '无' }} · 不可连选同人
+          </div>
+          <div v-if="myRole.role === '守卫' && myRole.last_guard_target" class="idn-row">
+            上夜守 <span class="idn-chip is-good">座 {{ pad2(myRole.last_guard_target) }}</span> · 今夜不可再守
+          </div>
+          <div v-if="myRole.role === '受祝福者'" class="idn-row">
+            庇护 {{ myRole.blessed_shield_active ? '仍存 · 首夜免死' : '已消耗' }}
+          </div>
+          <div v-if="myRole.role === '被诅咒者'" class="idn-row">
+            {{ myRole.cursed_turned ? '已 转 狼 · 现属狼阵' : '未被咬 · 仍属好人' }}
+          </div>
+          <div v-if="myRole.role === '白痴'" class="idn-row">
+            {{ myRole.idiot_flipped ? '已 翻 牌 · 免于放逐但从此哑票' : '未翻牌 · 有投票权' }}
           </div>
         </div>
       </section>
@@ -1465,6 +1495,7 @@ onUnmounted(() => {
 }
 .idn-chip.is-wolf { color: var(--color-blood-hover); }
 .idn-chip.is-good { color: var(--color-text-2); }
+.idn-chip.is-gold { color: var(--color-gold); }
 
 /* 公开局势 */
 .sit-group { margin-bottom: var(--space-4); }
