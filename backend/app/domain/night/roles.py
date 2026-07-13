@@ -50,6 +50,7 @@ async def run_guard_action(engine: Any) -> None:
             guard.guard_last_target = target
             payload = build_guard_action_log(guard.seat, target)
             engine.add_log(payload["type"], payload["content"], seat=payload["seat"], is_public=False, meta=payload["meta"])
+            await engine.emit_private_role_update(guard.seat)
 
     async def run_dead_ai_phantom():
         candidates = [s for s in engine.get_alive_seats() if s != guard.guard_last_target]

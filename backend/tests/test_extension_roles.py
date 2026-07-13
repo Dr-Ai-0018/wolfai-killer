@@ -38,6 +38,34 @@ def make_engine(game_id: str) -> GameEngine:
 
 
 class ExtensionRoleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_guard_action_repushes_last_target(self):
+        engine = make_engine("test-guard-private-last-target")
+        emitted = []
+
+        async def capture(event, data, to_seat=None):
+            emitted.append({"event": event, "data": data, "to_seat": to_seat})
+
+        async def respond(seat, action_type, options, timeout=120):
+            self.assertEqual(action_type, "guard")
+            self.assertNotIn(2, options["candidates"])
+            return {"target": 3}
+
+        engine.set_broadcast(capture)
+        engine.wait_for_human = respond  # type: ignore[method-assign]
+        engine.players = {
+            1: Player(seat=1, role=Role.GUARD, camp=Camp.GOOD, is_human=True, guard_last_target=2),
+            2: Player(seat=2, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+            3: Player(seat=3, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+        }
+
+        await engine.guard_action_with_phantom()
+
+        self.assertEqual(engine.night_guarded, 3)
+        self.assertEqual(emitted[-1]["event"], "private_role_update")
+        self.assertEqual(emitted[-1]["to_seat"], 1)
+        self.assertEqual(emitted[-1]["data"]["guard_last_target"], 3)
+        self.assertEqual(emitted[-1]["data"]["last_guard_target"], 3)
+
     async def test_witch_potion_use_repushes_remaining_inventory(self):
         engine = make_engine("test-witch-private-inventory")
         emitted = []
