@@ -1,4 +1,5 @@
 import { buildPendingAction, buildPlayStateSnapshot } from '@/gamePlay'
+import { getSeatSecret } from '@/gameSeatAccess'
 
 export function buildConnectedSnapshot(data, mySeat) {
   const gameState = buildPlayStateSnapshot(data.game_state, { paused: false, winner: null })
@@ -66,9 +67,13 @@ export async function fetchInitialPlayerContext(api, gameId, seatHint = null) {
   const humanSeats = players.filter((p) => p.is_human).map((p) => p.seat)
 
   // 优先认 URL 上指定的座位；其次单真人时自动落到那一位（保留原 UX）
+  // 接管场景:public is_human 冻结为开局值 · 但本地有 seat_secret 就试
   let resolvedSeat = null
-  if (seatHint != null && humanSeats.includes(Number(seatHint))) {
-    resolvedSeat = Number(seatHint)
+  if (seatHint != null) {
+    const seatNum = Number(seatHint)
+    if (humanSeats.includes(seatNum) || getSeatSecret(gameId, seatNum)) {
+      resolvedSeat = seatNum
+    }
   } else if (humanSeats.length === 1) {
     resolvedSeat = humanSeats[0]
   }
@@ -78,11 +83,16 @@ export async function fetchInitialPlayerContext(api, gameId, seatHint = null) {
     return { players, mySeat: null, myRole: null, humanSeats }
   }
 
-  const viewRes = await api.getPlayerView(gameId, resolvedSeat)
-  return {
-    players,
-    mySeat: resolvedSeat,
-    myRole: viewRes.data,
-    humanSeats,
+  try {
+    const viewRes = await api.getPlayerView(gameId, resolvedSeat)
+    return {
+      players,
+      mySeat: resolvedSeat,
+      myRole: viewRes.data,
+      humanSeats,
+    }
+  } catch (_) {
+    // seat_secret 无效 · 回落观战
+    return { players, mySeat: null, myRole: null, humanSeats }
   }
 }

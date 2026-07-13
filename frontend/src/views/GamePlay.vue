@@ -20,6 +20,9 @@ import {
   scrollLogToBottom,
   toggleScapegoatSeatSelection,
 } from '@/gameSession'
+import IdentityNotes from '@/components/game/IdentityNotes.vue'
+import DeathTakeoverModal from '@/components/game/DeathTakeoverModal.vue'
+import { storeSeatSecret } from '@/gameSeatAccess'
 
 const route = useRoute()
 const router = useRouter()
@@ -52,9 +55,15 @@ const totalPlayers = ref(0)
 const gameLogs = ref([])
 const myRole = ref(null)
 const mySeat = ref(null)
+const myController = ref('ai')          // 'ai' | 'human' | 'takeover' | 'observer_dead'
 const pendingAction = ref(null)
 const timer = ref(120)
 const wsConnected = ref(false)
+
+/* ============ 死后接管 ============ */
+const showDeathTakeoverModal = ref(false)
+const deathTakeoverDismissed = ref(false)   // 点了"留在死者席"这局不再弹
+const takeoverBusy = ref(false)
 
 const showSeatPicker = computed(
   () => availableHumanSeats.value.length > 1 && mySeat.value == null,
@@ -164,6 +173,25 @@ const lastSpeech = computed(() => {
 })
 
 const wolfWinner = computed(() => Boolean(gameState.value.winner?.includes('狼')))
+
+/* ============ 死后接管 派生 ============ */
+const myPlayer = computed(() => (
+  mySeat.value == null ? null : players.value.find(p => p.seat === mySeat.value) || null
+))
+const isSelfDead = computed(() => myPlayer.value && myPlayer.value.alive === false)
+const isTakeoverActive = computed(() => myController.value === 'takeover')
+const shouldPromptDeathTakeover = computed(() => (
+  isSelfDead.value
+  && !gameState.value.winner
+  && !deathTakeoverDismissed.value
+  && !isTakeoverActive.value
+))
+const takeoverCandidatePlayers = computed(() => (
+  // 后端 public 不吐 controller · 用 is_human 冻结值倒推可接管:开局是 AI + 仍存活 · 排除自己刚死那座
+  players.value
+    .filter(p => p.alive && p.is_human === false && p.seat !== mySeat.value)
+    .map(p => ({ ...p, controller: 'ai' }))
+))
 
 /* ============ 座位显示 ============ */
 
@@ -331,6 +359,56 @@ const loadGodModeData = async () => {
   }
 }
 let godModeRefreshInterval = null
+watch(shouldPromptDeathTakeover, (v) => {
+  if (v && !showDeathTakeoverModal.value) showDeathTakeoverModal.value = true
+}, { immediate: true })
+
+function onDeathStay() {
+  deathTakeoverDismissed.value = true
+  showDeathTakeoverModal.value = false
+}
+
+async function onConfirmTakeover({ target_seat, password }) {
+  if (takeoverBusy.value) return
+  takeoverBusy.value = true
+  try {
+    const res = await gameApi.takeover(gameId.value, {
+      target_seat,
+      password,
+      my_dead_seat: mySeat.value,
+    })
+    if (!res.data?.ok) {
+      const msg = res.data?.detail || res.data?.code || '接管失败'
+      console.warn('接管拒绝:', msg)
+      alert(msg)
+      return
+    }
+    // 存 seat_secret · 硬 reload 到新 seat
+    storeSeatSecret(gameId.value, target_seat, res.data.seat_secret)
+    showDeathTakeoverModal.value = false
+    router.replace(`/game/${gameId.value}/${target_seat}`).then(() => window.location.reload())
+  } finally {
+    takeoverBusy.value = false
+  }
+}
+
+async function releaseSeat() {
+  if (takeoverBusy.value || !mySeat.value) return
+  takeoverBusy.value = true
+  try {
+    await gameApi.release(gameId.value, mySeat.value)
+    // 断 WS · 回观战 · 不硬 reload(spec § 5.5)
+    if (gameWs) { gameWs.close(); gameWs = null }
+    myController.value = 'ai'
+    mySeat.value = null
+    myRole.value = null
+    refreshObserver()
+    if (!observerPoll) observerPoll = setInterval(refreshObserver, 2500)
+  } finally {
+    takeoverBusy.value = false
+  }
+}
+
 watch(godModeActive, (active) => {
   if (active) {
     godModeRefreshInterval = setInterval(() => {
@@ -358,7 +436,7 @@ const loadAfterlifeReview = async () => {
 
 const handleWsConnected = (data) => {
   applyConnectedEvent(data, {
-    wsConnected, mySeat, myRole, gameState, players, gameLogs,
+    wsConnected, mySeat, myRole, myController, gameState, players, gameLogs,
     godModeEnabled, pendingAction, logContainer,
   })
 }
@@ -375,6 +453,9 @@ const handleWsActionRequired = (data) => {
 const handleWsRole = (data) => { myRole.value = data }
 const handleWsSeerResult = (data) => { myRole.value = applyRoleResult(myRole.value, data, 'seer') }
 const handleWsFoxResult = (data) => { myRole.value = applyRoleResult(myRole.value, data, 'fox') }
+const handleWsControllerChanged = (data) => {
+  if (data.seat === mySeat.value && data.controller) myController.value = data.controller
+}
 
 /* ============ 观战轮询 ============
  * 旁观者(无席位)没有 WS 通道 —— 每 2.5s 拉一次公开状态与增量日志,
@@ -444,6 +525,7 @@ onMounted(async () => {
       onRole: handleWsRole,
       onSeerResult: handleWsSeerResult,
       onFoxResult: handleWsFoxResult,
+      onControllerChanged: handleWsControllerChanged,
       onDisconnect: () => { wsConnected.value = false },
     })
     gameWs.connect()
@@ -469,6 +551,17 @@ onUnmounted(() => {
 
 <template>
   <div class="play" :class="{ 'is-night': isNight }">
+
+    <!-- ============ 死后接管入口 · Phase C ============ -->
+    <DeathTakeoverModal
+      :visible="showDeathTakeoverModal"
+      :game-id="gameId"
+      :my-dead-seat="mySeat"
+      :players="takeoverCandidatePlayers"
+      :god-mode-enabled="godModeEnabled"
+      @stay="onDeathStay"
+      @confirm-takeover="onConfirmTakeover"
+    />
 
     <!-- ============ 多真人选座 ============ -->
     <div v-if="showSeatPicker" class="veil veil-picker">
@@ -624,6 +717,10 @@ onUnmounted(() => {
         <div class="pb-rule"></div>
         <div class="pb-right">
           <span v-if="pendingAction" class="pb-timer">{{ formatCountdown(timer) }}</span>
+          <span v-if="isTakeoverActive" class="pb-takeover">
+            接 管 中 · 座 {{ pad2(mySeat) }}
+            <button type="button" class="pb-release" :disabled="takeoverBusy" @click="releaseSeat">松 手</button>
+          </span>
           <button v-if="godModeEnabled" type="button" class="pb-btn" :class="{ 'is-god': godModeActive }" @click="toggleGodMode">
             {{ godModeActive ? '闭 眼' : '上 帝' }}
           </button>
@@ -748,59 +845,7 @@ onUnmounted(() => {
           </div>
           <div class="id-glyph" :class="`is-${campKind(myRole.camp)}`">{{ roleGlyph(myRole.role) }}</div>
         </div>
-        <div class="id-notes">
-          <!-- § 4 密 · 事 · 相认信息(依赖后端 to_private_dict · 12 字段) -->
-          <div v-if="myRole.wolf_peers && myRole.wolf_peers.length" class="idn-row">
-            狼阵队友:<span v-for="seat in myRole.wolf_peers" :key="`wp-${seat}`" class="idn-chip is-wolf">座 {{ pad2(seat) }}</span>
-          </div>
-          <div v-if="myRole.lover" class="idn-row">
-            情侣:<span class="idn-chip is-gold">座 {{ pad2(myRole.lover) }}</span> · 共生共死
-          </div>
-          <div v-if="myRole.mason_peers && myRole.mason_peers.length" class="idn-row">
-            共济会兄弟:<span v-for="seat in myRole.mason_peers" :key="`mp-${seat}`" class="idn-chip is-good">座 {{ pad2(seat) }}</span>
-          </div>
-          <div v-if="myRole.role === '野孩子'" class="idn-row">
-            <template v-if="myRole.wild_child_awakened">已 转 狼 · 榜样已亡</template>
-            <template v-else-if="myRole.wild_child_model">
-              榜样:<span class="idn-chip is-gold">座 {{ pad2(myRole.wild_child_model) }}</span> · 榜样死则转狼
-            </template>
-            <template v-else>首夜请选一名榜样</template>
-          </div>
-
-          <div v-if="myRole.role === '女巫'" class="idn-row">
-            解药 {{ myRole.has_heal ? '尚存' : '已用' }} · 毒药 {{ myRole.has_poison ? '尚存' : '已用' }}
-          </div>
-          <div v-if="myRole.role === '预言家' && myRole.seer_results" class="idn-row">
-            查验:<span v-for="(result, seat) in myRole.seer_results" :key="seat" class="idn-chip" :class="result === '狼人' ? 'is-wolf' : 'is-good'">{{ seat }} · {{ result }}</span>
-          </div>
-          <div v-if="myRole.role === '狐狸'" class="idn-row">
-            嗅探 {{ myRole.fox_power_active ? '可用' : '已失效' }}
-            <template v-if="myRole.fox_checks && Object.keys(myRole.fox_checks).length">
-              ·<span v-for="(result, seat) in myRole.fox_checks" :key="seat" class="idn-chip" :class="result === '有狼人' ? 'is-wolf' : 'is-good'">绕 {{ seat }} · {{ result }}</span>
-            </template>
-          </div>
-          <div v-if="myRole.role === '天使'" class="idn-row">开局胜利条件 {{ myRole.angel_active ? '仍可触发' : '已失效' }}</div>
-          <div v-if="myRole.role === '长老'" class="idn-row">剩余生命层数 {{ myRole.elder_lives ?? 0 }}</div>
-          <div v-if="myRole.role === '狼王'" class="idn-row">被票出 / 被刀 / 被枪可开枪;被毒或作为最后一狼不可</div>
-          <div v-if="myRole.role === '白狼王'" class="idn-row">
-            {{ myRole.white_wolf_exploded ? '已自爆' : '可自爆(仅白天发言时,带走一人并提前入夜)' }}
-          </div>
-          <div v-if="myRole.role === '狼美人'" class="idn-row">
-            上次魅惑 {{ myRole.charm_target ? `座 ${myRole.charm_target}` : '无' }} · 不可连选同人
-          </div>
-          <div v-if="myRole.role === '守卫' && myRole.last_guard_target" class="idn-row">
-            上夜守 <span class="idn-chip is-good">座 {{ pad2(myRole.last_guard_target) }}</span> · 今夜不可再守
-          </div>
-          <div v-if="myRole.role === '受祝福者'" class="idn-row">
-            庇护 {{ myRole.blessed_shield_active ? '仍存 · 首夜免死' : '已消耗' }}
-          </div>
-          <div v-if="myRole.role === '被诅咒者'" class="idn-row">
-            {{ myRole.cursed_turned ? '已 转 狼 · 现属狼阵' : '未被咬 · 仍属好人' }}
-          </div>
-          <div v-if="myRole.role === '白痴'" class="idn-row">
-            {{ myRole.idiot_flipped ? '已 翻 牌 · 免于放逐但从此哑票' : '未翻牌 · 有投票权' }}
-          </div>
-        </div>
+        <IdentityNotes :my-role="myRole" />
       </section>
       <section class="cc-block" v-else>
         <div class="cc-head">
@@ -1201,6 +1246,32 @@ onUnmounted(() => {
 .pb-btn.is-god { color: var(--color-gold); }
 .pb-btn.is-danger:hover { color: var(--color-blood-hover); }
 
+.pb-takeover {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface-2);
+  box-shadow: inset 0 -2px 0 var(--color-gold);
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-sm);
+  color: var(--color-gold);
+  letter-spacing: 0.18em;
+}
+.pb-release {
+  padding: 2px var(--space-3);
+  background: transparent;
+  border: 1px solid var(--color-gold-dim);
+  color: var(--color-gold);
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-xs);
+  letter-spacing: 0.16em;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.pb-release:hover { background: var(--color-gold); color: var(--color-surface-1); }
+.pb-release:disabled { opacity: 0.4; cursor: not-allowed; }
+
 .arena-wrap {
   flex: 1;
   min-height: 0;
@@ -1477,26 +1548,6 @@ onUnmounted(() => {
 .id-glyph.is-wolf { color: var(--color-faction-wolf); text-shadow: 0 0 18px rgba(165,50,42,0.4); }
 .id-glyph.is-good { color: var(--color-text-muted); }
 .id-glyph.is-mid  { color: var(--color-faction-mid); }
-.id-notes { margin-top: var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); }
-.idn-row {
-  font-family: var(--font-sans);
-  font-size: var(--text-sm);
-  line-height: var(--leading-relaxed);
-  color: var(--color-text-2);
-}
-.idn-chip {
-  display: inline-block;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: var(--tracking-mono-sm);
-  padding: 1px 6px;
-  margin: 0 2px;
-  background: var(--color-surface-2);
-}
-.idn-chip.is-wolf { color: var(--color-blood-hover); }
-.idn-chip.is-good { color: var(--color-text-2); }
-.idn-chip.is-gold { color: var(--color-gold); }
-
 /* 公开局势 */
 .sit-group { margin-bottom: var(--space-4); }
 .sit-group:last-child { margin-bottom: 0; }

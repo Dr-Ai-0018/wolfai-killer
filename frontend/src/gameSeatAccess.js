@@ -9,6 +9,15 @@ export function storeSeatSecrets(gameId, seatSecrets) {
   }
 }
 
+export function storeSeatSecret(gameId, seat, secret) {
+  if (!gameId || seat == null || !secret) return
+  try {
+    const existing = JSON.parse(localStorage.getItem(storageKey(gameId)) || '{}')
+    existing[seat] = secret
+    localStorage.setItem(storageKey(gameId), JSON.stringify(existing))
+  } catch (_) {}
+}
+
 export function getSeatSecret(gameId, seat) {
   try {
     const values = JSON.parse(localStorage.getItem(storageKey(gameId)) || '{}')

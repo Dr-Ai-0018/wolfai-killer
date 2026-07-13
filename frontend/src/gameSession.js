@@ -43,10 +43,11 @@ export function closeGodModePanel(godModeActive, godModeLogs, godModePlayers, sh
 }
 
 export function applyConnectedEvent(data, refs) {
-  const { wsConnected, mySeat, myRole, gameState, players, gameLogs, godModeEnabled, pendingAction, logContainer } = refs
+  const { wsConnected, mySeat, myRole, myController, gameState, players, gameLogs, godModeEnabled, pendingAction, logContainer } = refs
   wsConnected.value = true
   mySeat.value = data.seat
   myRole.value = data.role
+  if (myController) myController.value = data.controller || 'ai'
 
   if (data.game_state) {
     const snapshot = buildConnectedSnapshot(data, mySeat.value)

@@ -49,6 +49,13 @@ export const gameApi = {
   
   // 冥界复盘 API
   getPhantomActions: (gameId) => api.get(`/game/${gameId}/phantom-actions`),
+
+  // 死后接管 · 400s 走 res.data.code 分支 · 不 throw
+  takeover: (gameId, { target_seat, password = '', my_dead_seat = null }) =>
+    api.post(`/game/${gameId}/takeover`, { target_seat, password, my_dead_seat }, {
+      validateStatus: (s) => s < 500,
+    }),
+  release: (gameId, seat) => api.post(`/game/${gameId}/release`, { seat }),
 }
 
 // Admin API with JWT Authentication
@@ -331,6 +338,9 @@ export class GameWebSocket {
         }
         if (message.event === 'fox_result' && this.callbacks.onFoxResult) {
           this.callbacks.onFoxResult(message.data)
+        }
+        if (message.event === 'controller_changed' && this.callbacks.onControllerChanged) {
+          this.callbacks.onControllerChanged(message.data)
         }
       } catch (e) {
         console.error('解析实时消息失败：', e)
