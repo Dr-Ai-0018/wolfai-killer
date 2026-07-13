@@ -177,6 +177,7 @@ async def run_fox_action(engine: Any) -> None:
                 fox.fox_power_active = False
                 payload = build_fox_lose_power_log(fox.seat, target, checked)
                 engine.add_log(payload["type"], payload["content"], seat=payload["seat"], is_public=False, meta=payload["meta"])
+                await engine.emit_private_role_update(fox.seat)
 
     async def run_dead_ai_phantom():
         if not fox.fox_power_active:

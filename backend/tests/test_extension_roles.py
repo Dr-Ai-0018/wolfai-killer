@@ -312,6 +312,7 @@ class ExtensionRoleTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(private_view["fox_checks"], {3: "有狼人"})
         self.assertFalse(private_view["fox_power_active"])
+        self.assertTrue(private_view["fox_disabled"])
 
     async def test_fox_neighbor_triplet_wraps_correctly(self):
         engine = make_engine("test-fox-neighbors")
@@ -327,6 +328,12 @@ class ExtensionRoleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_fox_loses_power_after_clean_sniff(self):
         engine = make_engine("test-fox-clean-sniff")
+        emitted = []
+
+        async def capture(event, data, to_seat=None):
+            emitted.append({"event": event, "data": data, "to_seat": to_seat})
+
+        engine.set_broadcast(capture)
         engine.players = {
             1: Player(seat=1, role=Role.FOX, camp=Camp.GOOD, is_human=False),
             2: Player(seat=2, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
@@ -345,6 +352,9 @@ class ExtensionRoleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(engine.players[1].fox_checks[2], "没有狼人")
         self.assertFalse(engine.players[1].fox_power_active)
         self.assertTrue(any("失去了后续嗅探能力" in log["content"] for log in engine.logs))
+        self.assertEqual(emitted[-1]["event"], "private_role_update")
+        self.assertEqual(emitted[-1]["to_seat"], 1)
+        self.assertTrue(emitted[-1]["data"]["fox_disabled"])
 
     async def test_angel_wins_if_voted_out_on_first_day(self):
         engine = make_engine("test-angel-vote-win")

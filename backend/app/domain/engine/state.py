@@ -168,6 +168,7 @@ class Player:
         if self.role == Role.FOX:
             data["fox_checks"] = self.fox_checks
             data["fox_power_active"] = self.fox_power_active
+            data["fox_disabled"] = not self.fox_power_active
         if self.role == Role.ANGEL:
             data["angel_active"] = self.angel_active
         if self.role == Role.SCAPEGOAT:
