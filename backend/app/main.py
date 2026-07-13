@@ -23,6 +23,7 @@ from app.routers.meta import router as meta_router  # noqa: E402
 from app.routers.stats import router as stats_router  # noqa: E402
 from app.routers.ws import router as ws_router  # noqa: E402
 from app.services.game_manager import GameManager  # noqa: E402
+from app.storage.paths import get_default_data_dir  # noqa: E402
 
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(__file__))
@@ -59,6 +60,10 @@ app.add_middleware(
 emojis_path = os.path.join(BACKEND_DIR, "Emojis")
 if os.path.exists(emojis_path):
     app.mount("/emojis", StaticFiles(directory=emojis_path), name="emojis")
+
+portraits_path = os.path.join(get_default_data_dir(), "portraits")
+os.makedirs(portraits_path, exist_ok=True)
+app.mount("/portraits", StaticFiles(directory=portraits_path), name="portraits")
 
 app.include_router(admin_router)
 app.include_router(game_router)
