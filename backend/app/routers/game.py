@@ -3,6 +3,7 @@
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Header
+from fastapi.responses import JSONResponse
 
 from app.routers.admin import build_god_mode_verify_response
 from app.core.runtime import get_game_manager
@@ -20,9 +21,17 @@ from app.services.game_read import (
     get_game_players_response,
     get_game_status_response,
 )
-from app.schemas.requests import ActionRequest, CreateGameRequest, GodModeVerifyRequest, validate_role_balance
+from app.schemas.requests import (
+    ActionRequest,
+    CreateGameRequest,
+    GodModeVerifyRequest,
+    ReleaseRequest,
+    TakeoverRequest,
+    validate_role_balance,
+)
 from app.domain.presets import apply_game_preset_to_request, get_game_preset
 from app.services.god_mode import build_phantom_actions_payload, get_engine_or_404, verify_god_mode_access
+from app.services.takeover_service import build_takeover_log_payload, release_seat, takeover_seat
 
 
 router = APIRouter(prefix="/api/game")
@@ -112,6 +121,33 @@ async def submit_action(game_id: str, request: ActionRequest, game_manager = Dep
     return submit_action_response(game_manager, game_id, request.data)
 
 
+@router.post("/{game_id}/takeover")
+async def takeover_game_seat(
+    game_id: str,
+    request: TakeoverRequest,
+    game_manager = Depends(get_game_manager),
+):
+    engine = get_engine_or_404(game_manager, game_id)
+    status_code, payload = await takeover_seat(
+        engine,
+        target_seat=request.target_seat,
+        password=request.password,
+        my_dead_seat=request.my_dead_seat,
+    )
+    return JSONResponse(status_code=status_code, content=payload)
+
+
+@router.post("/{game_id}/release")
+async def release_game_seat(
+    game_id: str,
+    request: ReleaseRequest,
+    game_manager = Depends(get_game_manager),
+):
+    engine = get_engine_or_404(game_manager, game_id)
+    status_code, payload = await release_seat(engine, request.seat)
+    return JSONResponse(status_code=status_code, content=payload)
+
+
 @router.post("/{game_id}/god-mode/verify")
 async def verify_god_mode(game_id: str, request: GodModeVerifyRequest, game_manager = Depends(get_game_manager)):
     """验证上帝模式密码"""
@@ -143,6 +179,19 @@ async def get_god_mode_players(
     engine = get_engine_or_404(game_manager, game_id)
     verify_god_mode_access(engine, x_god_password)
     return [p.to_private_dict(engine.players) for p in engine.players.values()]
+
+
+@router.get("/{game_id}/god-mode/takeover-log")
+async def get_god_mode_takeover_log(
+    game_id: str,
+    offset: int = 0,
+    limit: int = 100,
+    x_god_password: str = Header(default="", alias="X-God-Password"),
+    game_manager = Depends(get_game_manager),
+):
+    engine = get_engine_or_404(game_manager, game_id)
+    verify_god_mode_access(engine, x_god_password)
+    return build_takeover_log_payload(engine, offset, limit)
 
 
 @router.get("/{game_id}/phantom-actions")

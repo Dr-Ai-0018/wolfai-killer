@@ -37,6 +37,16 @@ class GodModeVerifyRequest(BaseModel):
     password: str
 
 
+class TakeoverRequest(BaseModel):
+    target_seat: int
+    password: str = ""
+    my_dead_seat: Optional[int] = None
+
+
+class ReleaseRequest(BaseModel):
+    seat: int
+
+
 class AdminConfigUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
     api_url: Optional[str] = None

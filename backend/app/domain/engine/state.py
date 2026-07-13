@@ -19,6 +19,7 @@ from app.domain.catalog import (
     WOLF_ROLES,
     normalize_model_ids,
 )
+from .controller import Controller
 
 
 def _utc_now_iso() -> str:
@@ -38,12 +39,13 @@ class GamePhase(Enum):
     ENDED = "ended"
 
 
-@dataclass
+@dataclass(init=False)
 class Player:
     seat: int
     role: Role
     camp: Camp
-    is_human: bool
+    controller: Controller = Controller.AI
+    initial_is_human: bool = False
     model_name: Optional[str] = None
     personality: Optional[Personality] = None
     avatar: str = "1f642.webp"
@@ -69,12 +71,88 @@ class Player:
     charm_target: Optional[int] = None  # 狼美人最近一次魅惑的玩家
     white_wolf_exploded: bool = False  # 白狼王是否已自爆
 
+    def __init__(
+        self,
+        seat: int,
+        role: Role,
+        camp: Camp,
+        is_human: Optional[bool] = None,
+        model_name: Optional[str] = None,
+        personality: Optional[Personality] = None,
+        avatar: str = "1f642.webp",
+        alive: bool = True,
+        has_heal: bool = True,
+        has_poison: bool = True,
+        seer_results: Optional[Dict[int, str]] = None,
+        guard_last_target: Optional[int] = None,
+        fox_checks: Optional[Dict[int, str]] = None,
+        fox_power_active: bool = True,
+        angel_active: bool = True,
+        scapegoat_allow_voters: Optional[List[int]] = None,
+        lover: Optional[int] = None,
+        idiot_revealed: bool = False,
+        elder_lives: int = 2,
+        can_vote: bool = True,
+        idol: Optional[int] = None,
+        wild_child_awakened: bool = False,
+        mason_peers: Optional[List[int]] = None,
+        cursed_turned: bool = False,
+        blessing_used: bool = False,
+        charm_target: Optional[int] = None,
+        white_wolf_exploded: bool = False,
+        controller: Optional[Controller] = None,
+        initial_is_human: Optional[bool] = None,
+    ) -> None:
+        legacy_is_human = bool(is_human) if is_human is not None else False
+        resolved_controller = Controller(controller) if controller is not None else (
+            Controller.HUMAN_ORIGINAL if legacy_is_human else Controller.AI
+        )
+        if initial_is_human is None:
+            resolved_initial = legacy_is_human or resolved_controller == Controller.HUMAN_ORIGINAL
+        else:
+            resolved_initial = bool(initial_is_human)
+
+        self.seat = int(seat)
+        self.role = Role(role)
+        self.camp = Camp(camp)
+        self.controller = resolved_controller
+        self.initial_is_human = resolved_initial
+        self.model_name = model_name
+        self.personality = personality
+        self.avatar = avatar
+        self.alive = bool(alive)
+        self.has_heal = bool(has_heal)
+        self.has_poison = bool(has_poison)
+        self.seer_results = dict(seer_results or {})
+        self.guard_last_target = guard_last_target
+        self.fox_checks = dict(fox_checks or {})
+        self.fox_power_active = bool(fox_power_active)
+        self.angel_active = bool(angel_active)
+        self.scapegoat_allow_voters = list(scapegoat_allow_voters or [])
+        self.lover = lover
+        self.idiot_revealed = bool(idiot_revealed)
+        self.elder_lives = int(elder_lives)
+        self.can_vote = bool(can_vote)
+        self.idol = idol
+        self.wild_child_awakened = bool(wild_child_awakened)
+        self.mason_peers = list(mason_peers or [])
+        self.cursed_turned = bool(cursed_turned)
+        self.blessing_used = bool(blessing_used)
+        self.charm_target = charm_target
+        self.white_wolf_exploded = bool(white_wolf_exploded)
+
+    @property
+    def is_human(self) -> bool:
+        return self.controller in (Controller.HUMAN_ORIGINAL, Controller.HUMAN_TAKEOVER)
+
     def to_snapshot_dict(self) -> Dict[str, Any]:
         return {
             "seat": self.seat,
             "role": self.role.value,
             "camp": self.camp.value,
-            "is_human": self.is_human,
+            "is_human": self.initial_is_human,
+            "controller": self.controller.value,
+            "initial_is_human": self.initial_is_human,
             "model_name": self.model_name,
             "personality": self.personality.code if self.personality else None,
             "avatar": self.avatar,
@@ -102,11 +180,19 @@ class Player:
 
     @classmethod
     def from_snapshot_dict(cls, data: Dict[str, Any], personality_map: Dict[str, Personality]) -> "Player":
+        initial_is_human = bool(data.get("initial_is_human", data.get("is_human", False)))
+        raw_controller = data.get("controller")
+        controller = (
+            Controller(raw_controller)
+            if raw_controller
+            else Controller.HUMAN_ORIGINAL if initial_is_human else Controller.AI
+        )
         return cls(
             seat=int(data["seat"]),
             role=Role(data["role"]),
             camp=Camp(data["camp"]),
-            is_human=bool(data["is_human"]),
+            controller=controller,
+            initial_is_human=initial_is_human,
             model_name=data.get("model_name"),
             personality=personality_map.get(data.get("personality")),
             avatar=data.get("avatar", "1f642.webp"),
@@ -136,10 +222,10 @@ class Player:
         """Public info visible to all"""
         data = {
             "seat": self.seat,
-            "is_human": self.is_human,
+            "is_human": self.initial_is_human,
             "avatar": self.avatar,
             "alive": self.alive,
-            "model_name": self.model_name if not self.is_human else None,
+            "model_name": self.model_name if not self.initial_is_human else None,
             "personality_name": self.personality.name if self.personality else None,
         }
         if self.idiot_revealed:
@@ -150,6 +236,8 @@ class Player:
     def to_private_dict(self, players: Optional[Dict[int, "Player"]] = None) -> Dict[str, Any]:
         """Private info for this player only"""
         data = self.to_public_dict()
+        data["is_human"] = self.is_human
+        data["controller"] = self.controller.value
         data["role"] = self.role.value
         data["camp"] = self.camp.value
         if self.camp == Camp.WOLF:
@@ -216,6 +304,9 @@ class GameEngineBase:
         self.paused = False
         self.winner: Optional[str] = None
         self.logs: List[Dict[str, Any]] = []
+        self.takeover_log: List[Dict[str, Any]] = []
+        self.observer_dead_seats: set[int] = set()
+        self.takeover_lock = asyncio.Lock()
         self.log_sequence = 0
         self.start_time: Optional[datetime] = None
         self.angel_victory_seat: Optional[int] = None

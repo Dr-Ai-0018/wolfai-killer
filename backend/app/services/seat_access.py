@@ -12,17 +12,20 @@ _SEAT_SECRET_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _SEAT_SECRET_LENGTH = 6
 
 
+def mint_seat_secret(existing_secrets: Iterable[str] = ()) -> str:
+    """签发一个不与本局现有凭据冲突的座位 secret。"""
+    used = {str(value) for value in existing_secrets if value}
+    while True:
+        value = "".join(secrets.choice(_SEAT_SECRET_ALPHABET) for _ in range(_SEAT_SECRET_LENGTH))
+        if value not in used:
+            return value
+
+
 def generate_seat_secrets(human_seats: Iterable[int]) -> Dict[int, str]:
     """为本局每个真人座位签发互不相同的短凭据。"""
     result: Dict[int, str] = {}
-    used: set[str] = set()
     for seat in sorted({int(value) for value in human_seats}):
-        while True:
-            value = "".join(secrets.choice(_SEAT_SECRET_ALPHABET) for _ in range(_SEAT_SECRET_LENGTH))
-            if value not in used:
-                used.add(value)
-                result[seat] = value
-                break
+        result[seat] = mint_seat_secret(result.values())
     return result
 
 

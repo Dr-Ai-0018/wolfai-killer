@@ -14,10 +14,17 @@ from typing import Any, Dict, Optional
 
 def build_connected_payload(engine: Any, seat: int, player: Any) -> Dict[str, Any]:
     """构建 websocket 连接成功后的初始化载荷。"""
+    controller = getattr(player, "controller", None)
+    controller_value = getattr(
+        controller,
+        "value",
+        "human" if getattr(player, "is_human", False) else "ai",
+    )
     return {
         "event": "connected",
         "data": {
             "seat": seat,
+            "controller": controller_value,
             "role": player.to_private_dict(engine.players),
             "game_state": {
                 "phase": engine.phase.value,

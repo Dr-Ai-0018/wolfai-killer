@@ -3,6 +3,7 @@
 from typing import Any, Dict, Optional
 
 from app.domain.catalog import Role
+from app.domain.engine.controller import Controller
 from app.domain.elimination import (
     apply_primary_elimination,
     resolve_hunter_chain,
@@ -16,6 +17,19 @@ from app.domain.night.roles import run_fox_action, run_guard_action, run_seer_ac
 
 
 class _ActionsMixin:
+    def _mark_eliminated_observers(self, eliminated: list[int]) -> None:
+        for eliminated_seat in eliminated:
+            eliminated_player = self.players.get(eliminated_seat)
+            if not eliminated_player:
+                continue
+            if eliminated_player.controller not in (
+                Controller.HUMAN_ORIGINAL,
+                Controller.HUMAN_TAKEOVER,
+            ):
+                continue
+            eliminated_player.controller = Controller.OBSERVER_DEAD
+            self.observer_dead_seats.add(eliminated_seat)
+
     async def eliminate_player(
         self,
         seat: int,
@@ -31,6 +45,9 @@ class _ActionsMixin:
 
         immediate_result = await resolve_immediate_elimination(self, seat, cause)
         if immediate_result is not None:
+            self._mark_eliminated_observers(
+                [eliminated_seat for eliminated_seat in immediate_result if not self.players[eliminated_seat].alive]
+            )
             await self._maybe_snapshot()
             return immediate_result
 
@@ -39,6 +56,7 @@ class _ActionsMixin:
         await resolve_super_saint_revenge(self, player, seat, cause, allow_hunter, context, eliminated)
         await resolve_hunter_chain(self, eliminated, allow_hunter, cause)
         await resolve_wolf_king_chain(self, seat, cause, eliminated, allow_wolf_king)
+        self._mark_eliminated_observers(eliminated)
 
         await self._maybe_snapshot()
         return eliminated
@@ -210,6 +228,9 @@ class _ActionsMixin:
             allow_hunter=True,
             allow_wolf_king=False,
             context={"shooter": white_wolf_seat},
+        )
+        self._mark_eliminated_observers(
+            [white_wolf_seat] + ([lover_seat] if lover_seat else [])
         )
 
         self.day_aborted = True

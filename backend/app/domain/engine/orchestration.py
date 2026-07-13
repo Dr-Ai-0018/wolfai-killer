@@ -16,6 +16,7 @@ from app.domain.vote_flow import collect_vote_round, resolve_vote_outcome
 from app.schemas.requests import CreateGameRequest
 from app.services.stats_facade import stats_manager
 from app.domain.human import submit_human_action_response, wait_for_human_action
+from .controller import Controller
 from .state import GamePhase, Player
 
 
@@ -49,7 +50,12 @@ class _OrchestrationMixin:
         )
 
         for spec in player_specs:
-            self.players[spec["seat"]] = Player(**spec)
+            initial_is_human = bool(spec.pop("is_human"))
+            self.players[spec["seat"]] = Player(
+                **spec,
+                controller=Controller.HUMAN_ORIGINAL if initial_is_human else Controller.AI,
+                initial_is_human=initial_is_human,
+            )
 
         assign_mason_peers(self.players)
         

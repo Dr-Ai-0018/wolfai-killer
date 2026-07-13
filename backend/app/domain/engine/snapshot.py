@@ -64,6 +64,8 @@ class _SnapshotMixin:
             "human_action_options": self.human_action_options,
             "players": {seat: player.to_snapshot_dict() for seat, player in self.players.items()},
             "logs": list(self.logs),
+            "takeover_log": list(self.takeover_log),
+            "observer_dead_seats": sorted(self.observer_dead_seats),
             "log_sequence": self.log_sequence,
             "phantom_actions": list(self.phantom_actions),
             "day_summary": dict(self.day_summary),
@@ -118,6 +120,8 @@ class _SnapshotMixin:
             for seat, player_data in (snap.get("players") or {}).items()
         }
         engine.logs = list(snap.get("logs") or [])
+        engine.takeover_log = list(snap.get("takeover_log") or [])
+        engine.observer_dead_seats = {int(seat) for seat in (snap.get("observer_dead_seats") or [])}
         engine.log_sequence = int(snap.get("log_sequence") or len(engine.logs))
         engine.phantom_actions = list(snap.get("phantom_actions") or [])
         engine.day_summary = dict(snap.get("day_summary") or {})

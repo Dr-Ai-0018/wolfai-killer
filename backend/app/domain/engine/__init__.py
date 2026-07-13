@@ -3,6 +3,7 @@
 import asyncio
 
 from .state import GameEngineBase, GamePhase, Player
+from .controller import Controller
 from .runtime import _WsGatewayMixin, _LoggingMixin
 from .queries import _QueriesMixin
 from .llm import _LLMMixin, _AIGeneratorsMixin
@@ -34,6 +35,7 @@ __all__ = [
     "Player",
     "GameEngineBase",
     "GamePhase",
+    "Controller",
     "Camp",
     "Role",
     "Personality",
