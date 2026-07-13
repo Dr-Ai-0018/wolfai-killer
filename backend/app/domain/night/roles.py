@@ -232,6 +232,7 @@ async def run_witch_action(engine: Any) -> None:
     witch = engine.get_player_by_role_any(Role.WITCH)
 
     async def run_live_action():
+        state_changed = False
         candidates = [s for s in engine.get_alive_seats() if s != witch.seat]
         if witch.has_heal and engine.night_kill_target:
             if witch.is_human:
@@ -246,6 +247,7 @@ async def run_witch_action(engine: Any) -> None:
 
             if use_heal:
                 witch.has_heal = False
+                state_changed = True
                 engine.night_healed = True
                 payload = build_witch_heal_log(witch.seat, engine.night_kill_target)
                 engine.add_log(payload["type"], payload["content"], seat=payload["seat"], is_public=False, meta=payload["meta"])
@@ -263,9 +265,13 @@ async def run_witch_action(engine: Any) -> None:
 
             if target and target in candidates:
                 witch.has_poison = False
+                state_changed = True
                 engine.night_poisoned = target
                 payload = build_witch_poison_log(witch.seat, target)
                 engine.add_log(payload["type"], payload["content"], seat=payload["seat"], is_public=False, meta=payload["meta"])
+
+        if state_changed:
+            await engine.emit_private_role_update(witch.seat)
 
     async def run_dead_ai_phantom():
         candidates = [s for s in engine.get_alive_seats() if s != witch.seat]

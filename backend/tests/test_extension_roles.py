@@ -38,6 +38,35 @@ def make_engine(game_id: str) -> GameEngine:
 
 
 class ExtensionRoleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_witch_potion_use_repushes_remaining_inventory(self):
+        engine = make_engine("test-witch-private-inventory")
+        emitted = []
+
+        async def capture(event, data, to_seat=None):
+            emitted.append({"event": event, "data": data, "to_seat": to_seat})
+
+        async def respond(seat, action_type, options, timeout=120):
+            if action_type == "witch_heal":
+                return {"use_heal": True}
+            if action_type == "witch_poison":
+                return {"target": 3}
+            return None
+
+        engine.set_broadcast(capture)
+        engine.wait_for_human = respond  # type: ignore[method-assign]
+        engine.night_kill_target = 2
+        engine.players = {
+            1: Player(seat=1, role=Role.WITCH, camp=Camp.GOOD, is_human=True),
+            2: Player(seat=2, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+            3: Player(seat=3, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+        }
+
+        await engine.witch_action_with_phantom()
+
+        self.assertEqual(emitted[-1]["event"], "private_role_update")
+        self.assertEqual(emitted[-1]["data"]["witch_antidote"], 0)
+        self.assertEqual(emitted[-1]["data"]["witch_poison"], 0)
+
     async def test_wolf_private_view_lists_only_living_wolf_peers(self):
         engine = make_engine("test-wolf-private-peers")
         engine.players = {

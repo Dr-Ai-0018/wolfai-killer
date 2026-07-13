@@ -161,6 +161,8 @@ class Player:
         if self.role == Role.WITCH:
             data["has_heal"] = self.has_heal
             data["has_poison"] = self.has_poison
+            data["witch_antidote"] = int(self.has_heal)
+            data["witch_poison"] = int(self.has_poison)
         if self.role == Role.SEER:
             data["seer_results"] = self.seer_results
         if self.role == Role.FOX:
