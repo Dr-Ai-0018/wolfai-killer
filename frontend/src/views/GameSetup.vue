@@ -13,6 +13,7 @@ import {
   buildGameCreationPayload, loadSetupResources, validateGameSetup,
 } from '@/gameSetupFlow'
 import { configApi, gameApi } from '@/api'
+import { rolePortraitUrl } from '@/utils/rolePortraits'
 import { storeSeatSecrets } from '@/gameSeatAccess'
 
 const router = useRouter()
@@ -273,7 +274,7 @@ function campLabel(kind) {
               class="role-card featured"
               :class="[`is-${campOf(r)}`, { 'is-picked': getRoleCount(config.roleConfig, r.code) > 0 }]"
             >
-              <img class="rc-bg" :src="`/roles/${r.code}.webp`" alt="" aria-hidden="true" loading="lazy" />
+              <img v-if="rolePortraitUrl(r.code, 'card')" class="rc-bg" :src="rolePortraitUrl(r.code, 'card')" alt="" aria-hidden="true" loading="lazy" />
               <div class="rc-head">
                 <span class="rc-glyph">{{ glyphOf(r) }}</span>
                 <div class="rc-title">

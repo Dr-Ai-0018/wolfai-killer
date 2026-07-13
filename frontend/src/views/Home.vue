@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
 import { statsApi, configApi } from '@/api'
+import { rolePortraitUrl } from '@/utils/rolePortraits'
 
 /* ============ 展示层本地表:短文案 · 单字 · 阵营映射
  * 数据源统一走后端 /api/config/roles(见 onMounted),
@@ -423,9 +424,10 @@ const donut = computed(() => {
             <span class="rd-camp">{{ campText[campOf(activeRole)] }}</span>
           </div>
           <img
+            v-if="rolePortraitUrl(activeRole.code, 'hero')"
             :key="activeRole.code"
             class="rd-portrait"
-            :src="`/roles/${activeRole.code}.webp`"
+            :src="rolePortraitUrl(activeRole.code, 'hero')"
             :alt="activeRole.name"
           />
           <div class="rd-title-row">
@@ -449,8 +451,9 @@ const donut = computed(() => {
             @click="activeRole = r"
           >
             <img
+              v-if="rolePortraitUrl(r.code, 'card')"
               class="cell-bg"
-              :src="`/roles/${r.code}.webp`"
+              :src="rolePortraitUrl(r.code, 'card')"
               alt=""
               aria-hidden="true"
               loading="lazy"

@@ -78,7 +78,9 @@ export function canSelectTarget(player, mySeat, pendingAction, needsTarget) {
   return true
 }
 
-/* 角色中文名 → 立绘 code(/roles/<CODE>.webp) */
+/* 角色中文名 → 立绘 code · 座位圆盘走 seat · manifest 缺则 fallback card / hero(见 rolePortraits.js) */
+import { rolePortraitUrl } from '@/utils/rolePortraits'
+
 export const ROLE_NAME_TO_CODE = {
   '狼人': 'WOLF', '狼王': 'WOLF_KING', '白狼王': 'WHITE_WOLF', '狼美人': 'BEAUTY',
   '村民': 'VILLAGER', '预言家': 'SEER', '女巫': 'WITCH', '猎人': 'HUNTER',
@@ -89,7 +91,7 @@ export const ROLE_NAME_TO_CODE = {
 
 export function rolePortrait(roleName) {
   const code = ROLE_NAME_TO_CODE[roleName]
-  return code ? `/roles/${code}.webp` : null
+  return code ? rolePortraitUrl(code, 'seat') : null
 }
 
 export const ROLE_NAME_TO_GLYPH = {
