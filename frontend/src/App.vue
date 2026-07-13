@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import AppToastStack from '@/components/AppToastStack.vue'
 import AppConfirm from '@/components/AppConfirm.vue'
 import { prefetchRoutes } from '@/router'
+import { ensureManifest } from '@/utils/rolePortraits'
 
 const route = useRoute()
 
@@ -49,6 +50,9 @@ onMounted(() => {
    *(某些浏览器 idleCallback 数秒才触发)。
    * 已 loaded 的 chunk 命中 module cache,重复调用无成本。 */
   setTimeout(() => prefetchRoutes(), 50)
+
+  /* v3 角色立绘 manifest 预热 · 让 rolePortraitUrl 在展示层 sync 取到值 · 无需每页 await */
+  ensureManifest()
 })
 onBeforeUnmount(() => window.removeEventListener('resize', updateGlider))
 /* 首次加载时路由异步解析,fullPath 不会再变 —— 必须盯 name 才能等到首个激活项 */

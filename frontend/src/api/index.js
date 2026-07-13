@@ -17,6 +17,7 @@ export const configApi = {
   getPersonalities: () => api.get('/config/personalities'),
   getModels: () => api.get('/config/models'),
   getPresets: () => api.get('/config/presets'),
+  getRolePortraitsManifest: () => api.get('/config/role-portraits/manifest'),
 }
 
 // Game API
@@ -158,6 +159,27 @@ export const adminApi = {
       api.get(`/admin/roles/${code}/prompt`, { headers: getAuthHeader() }),
     updatePrompt: (code, payload) =>
       api.put(`/admin/roles/${code}/prompt`, payload, { headers: getAuthHeader() }),
+  },
+
+  // ---- 司二·分册 · portraits(v3 角色档案 · 图库 CRUD + 生图 job)----
+  portraits: {
+    list: (code) =>
+      api.get(`/admin/roles/${code}/portraits`, { headers: getAuthHeader() }),
+    select: (code, portraitId, payload) =>
+      api.post(`/admin/roles/${code}/portraits/${portraitId}/select`, payload, { headers: getAuthHeader() }),
+    remove: (code, portraitId, payload = {}) =>
+      api.delete(`/admin/roles/${code}/portraits/${portraitId}`, {
+        headers: getAuthHeader(),
+        data: payload,
+      }),
+    generate: (code, payload) =>
+      api.post(`/admin/roles/${code}/portraits/generate`, payload, { headers: getAuthHeader() }),
+    getJob: (jobId) =>
+      api.get(`/admin/portrait-jobs/${jobId}`, { headers: getAuthHeader() }),
+    listJobs: (params = {}) =>
+      api.get('/admin/portrait-jobs', { headers: getAuthHeader(), params }),
+    cancelJob: (jobId) =>
+      api.post(`/admin/portrait-jobs/${jobId}/cancel`, {}, { headers: getAuthHeader() }),
   },
 
   // ---- 司三 · tempers ----
