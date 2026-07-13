@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, inject, nextTick } from 'vue'
 import { adminApi } from '@/api'
 import { getErrorMessage, isUnauthorizedError } from '@/adminRequests'
 import { useConfirm } from '@/composables/useConfirm'
+import { rolePortraitUrl, refreshManifest } from '@/utils/rolePortraits'
 
 const bus = inject('adminBus', null)
 const toast = (msg, type = 'info') => bus?.showToast?.(msg, type)
@@ -47,12 +48,8 @@ async function loadRoles() {
   }
 }
 
-/* ============ 立绘 · v2 目录 + 加载失败 fallback 到 emoji ============ */
-const PORTRAIT_BASE = '/roles-v2'
-const imgErrors = ref({})   // { WOLF: true } · true 表示该 code 的 webp 未落地 · 用 emoji 兜底
-function portraitUrl(code) {
-  return `${PORTRAIT_BASE}/${code}.webp`
-}
+/* ============ 立绘 · v3 · 走 rolePortraits manifest(卡片用 card 用途) · img @error 兜底 emoji ============ */
+const imgErrors = ref({})   // { WOLF: true } · manifest 说有图但实际加载失败(404/磁盘掉)时兜到 emoji
 function onPortraitError(code) {
   imgErrors.value = { ...imgErrors.value, [code]: true }
 }
@@ -71,9 +68,10 @@ const totalInactive = computed(() => roles.value.length - totalActive.value)
 function campCount(camp) { return rolesByCamp.value[camp].length }
 function campActiveCount(camp) { return rolesByCamp.value[camp].filter(r => r.active).length }
 
-// 按阵营卡数选列 · 让尾行满员 · 避免"3+1 / 1 卡占左格"这种落单
+// 按阵营卡数选列 · 尾行满员避免落单 · 撑满全宽
+// (立绘走 aspect-ratio 跟卡宽等比 · 不会因宽屏变扁)
 function gridColsFor(n) {
-  if (n <= 1) return 'minmax(220px, 320px)'
+  if (n <= 1) return '1fr'
   if (n === 2) return 'repeat(2, minmax(180px, 1fr))'
   if (n % 3 === 0) return 'repeat(3, minmax(180px, 1fr))'
   if (n % 2 === 0) return 'repeat(2, minmax(180px, 1fr))'
@@ -84,6 +82,7 @@ function gridColsFor(n) {
 const editor = reactive({
   open: false,
   mode: 'edit',      // 'edit' | 'create'
+  activeTab: 'catalog',  // 'catalog' | 'gallery'
   original: null,    // 编辑基线,用于取 updated_at
   code: '',
   name: '',
@@ -102,6 +101,182 @@ const editor = reactive({
 const saving = ref(false)
 const promptSaving = ref(false)
 
+/* ============ 图库 · v3 · 后端 /api/admin/roles/{code}/portraits ============ */
+const USE_TAGS = ['card', 'hero', 'seat']
+const USE_TAG_LABEL = { card: '卡片 · card', hero: '大立绘 · hero', seat: '座位 · seat' }
+const USE_TAG_HINT = {
+  card: '132 px 角色卡 · 首页索引 · Admin 卡',
+  hero: '首屏大立绘 · 高分辨率 · 全身/半身',
+  seat: '对局座位圆盘 · 头像圆 crop',
+}
+// portrait-styles.json 里的三个默认 style · 前端硬编下拉(styles 表本身很少变 · 后端目前也没暴露给前端)
+const PORTRAIT_STYLES = [
+  { id: 'cel-anime-v2', name: '月夜 anime cel · v2', description: 'cel-shading · 冷月 · 阵营 accent' },
+  { id: 'bas-relief-v1', name: '浮雕碑刻 · v1', description: '黑石雕刻 · 铜金 rim · 首页用' },
+  { id: 'custom', name: '自由 prompt', description: '不套 style lock · 完全自定义' },
+]
+const PORTRAIT_SIZES = ['1024x1024', '1024x1536', '1536x1024']
+const PORTRAIT_QUALITIES = ['low', 'medium', 'high', 'auto']
+
+const gallery = reactive({
+  loading: false,
+  data: null,          // { role_code, selected: {card, hero, seat}, candidates: [] }
+  jobs: [],            // active(pending/running) jobs
+  generating: false,
+  form: {
+    style_variant: 'cel-anime-v2',
+    size: '1024x1024',
+    quality: 'medium',
+    target_use_tag: 'card',
+    subject_override: '',
+  },
+})
+let _pollTimer = null
+let _prevActiveJobCount = 0
+
+async function loadGallery(code) {
+  if (!code) return
+  gallery.loading = true
+  try {
+    const res = await adminApi.portraits.list(code)
+    gallery.data = res.data
+  } catch (e) {
+    if (isUnauthorizedError(e)) bus?.handleUnauthorized?.()
+    else toast(`拉图库失败 · ${getErrorMessage(e)}`, 'error')
+  } finally {
+    gallery.loading = false
+  }
+  await refreshJobs(code)
+}
+
+async function refreshJobs(code) {
+  if (!code) return
+  try {
+    const res = await adminApi.portraits.listJobs({ role_code: code, limit: 20 })
+    const list = Array.isArray(res.data) ? res.data : (res.data?.jobs || [])
+    const active = list.filter(j => ['pending', 'running'].includes(j.status))
+    if (active.length < _prevActiveJobCount) {
+      // 有 job 从 pending/running 落地(done/failed/cancelled) · 静默刷图库 + manifest
+      _quietRefreshGallery(code)
+      refreshManifest()
+    }
+    gallery.jobs = active
+    _prevActiveJobCount = active.length
+  } catch (_) { /* silent · 下轮再试 */ }
+}
+
+async function _quietRefreshGallery(code) {
+  try {
+    const res = await adminApi.portraits.list(code)
+    gallery.data = res.data
+  } catch (_) {}
+}
+
+function startGalleryPolling(code) {
+  stopGalleryPolling()
+  _pollTimer = setInterval(() => refreshJobs(code), 2500)
+}
+function stopGalleryPolling() {
+  if (_pollTimer) { clearInterval(_pollTimer); _pollTimer = null }
+  _prevActiveJobCount = 0
+}
+
+function resetGallery() {
+  gallery.data = null
+  gallery.jobs = []
+  gallery.generating = false
+  Object.assign(gallery.form, {
+    style_variant: 'cel-anime-v2',
+    size: '1024x1024',
+    quality: 'medium',
+    target_use_tag: 'card',
+    subject_override: '',
+  })
+}
+
+async function submitGenerate() {
+  const code = editor.original?.code
+  if (!code) { toast('新增角色先入册后才能生图', 'info'); return }
+  if (gallery.jobs.length >= 3) { toast('该角色进行中的生图任务已达 3 · 稍等', 'info'); return }
+  gallery.generating = true
+  try {
+    const payload = {
+      style_variant: gallery.form.style_variant,
+      size: gallery.form.size,
+      quality: gallery.form.quality,
+      target_use_tag: gallery.form.target_use_tag,
+    }
+    const subj = gallery.form.subject_override?.trim()
+    if (subj) payload.subject_override = subj
+    const res = await adminApi.portraits.generate(code, payload)
+    toast(`生图入队 · #${String(res.data?.job_id || '').slice(0, 6)}`, 'success')
+    await refreshJobs(code)
+  } catch (e) {
+    if (isUnauthorizedError(e)) bus?.handleUnauthorized?.()
+    else toast(`生图失败 · ${getErrorMessage(e)}`, 'error')
+  } finally {
+    gallery.generating = false
+  }
+}
+
+async function selectPortrait(portraitId, useTag) {
+  const code = editor.original?.code
+  if (!code || !portraitId || !useTag) return
+  try {
+    await adminApi.portraits.select(code, portraitId, { use_tag: useTag })
+    toast(`已设为「${USE_TAG_LABEL[useTag] || useTag}」定妆`, 'success')
+    await Promise.all([_quietRefreshGallery(code), refreshManifest()])
+  } catch (e) {
+    if (isUnauthorizedError(e)) bus?.handleUnauthorized?.()
+    else toast(`选定失败 · ${getErrorMessage(e)}`, 'error')
+  }
+}
+
+async function deletePortrait(portrait) {
+  const code = editor.original?.code
+  if (!code || !portrait?.id) return
+  if (portrait.is_selected) {
+    const ok = await confirm({
+      title: '删除定妆图?',
+      body: `这是 ${USE_TAG_LABEL[portrait.use_tag] || portrait.use_tag} 的定妆图 · 删除后该用途会回落到 fallback 链 · 前端展示会跟着变。`,
+      confirmText: '仍要删',
+      cancelText: '取消',
+      variant: 'danger',
+    })
+    if (!ok) return
+  }
+  try {
+    await adminApi.portraits.remove(code, portrait.id, { confirm_selected: !!portrait.is_selected })
+    toast('已删除', 'success')
+    await Promise.all([_quietRefreshGallery(code), refreshManifest()])
+  } catch (e) {
+    if (isUnauthorizedError(e)) bus?.handleUnauthorized?.()
+    else toast(`删除失败 · ${getErrorMessage(e)}`, 'error')
+  }
+}
+
+async function cancelJob(jobId) {
+  const code = editor.original?.code
+  if (!code || !jobId) return
+  try {
+    await adminApi.portraits.cancelJob(jobId)
+    toast('任务已取消', 'success')
+    await refreshJobs(code)
+  } catch (e) {
+    if (isUnauthorizedError(e)) bus?.handleUnauthorized?.()
+    else toast(`取消失败 · ${getErrorMessage(e)}`, 'error')
+  }
+}
+
+function portraitFileUrl(filename) {
+  return filename ? `/roles/${filename}` : null
+}
+
+function fmtJobLabel(job) {
+  const short = (job.id || '').slice(0, 6)
+  return `#${short} · ${job.style_variant}`
+}
+
 function abilitiesToText(list) {
   return Array.isArray(list) ? list.join('\n') : String(list || '')
 }
@@ -116,6 +291,7 @@ function openEdit(role) {
   Object.assign(editor, {
     open: true,
     mode: 'edit',
+    activeTab: 'catalog',
     original: role,
     code: role.code,
     name: role.name || '',
@@ -131,6 +307,9 @@ function openEdit(role) {
     prompt_template: role.prompt_template || '',
     showPrompt: false,
   })
+  resetGallery()
+  loadGallery(role.code)
+  startGalleryPolling(role.code)
   nextTick(() => {
     document.querySelector('.editor-scroll-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   })
@@ -139,6 +318,7 @@ function openCreate() {
   Object.assign(editor, {
     open: true,
     mode: 'create',
+    activeTab: 'catalog',
     original: null,
     code: '',
     name: '',
@@ -154,11 +334,17 @@ function openCreate() {
     prompt_template: '',
     showPrompt: false,
   })
+  stopGalleryPolling()
+  resetGallery()
   nextTick(() => {
     document.querySelector('.editor-scroll-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   })
 }
-function closeEditor() { editor.open = false }
+function closeEditor() {
+  editor.open = false
+  stopGalleryPolling()
+  resetGallery()
+}
 
 function buildPayload() {
   return {
@@ -409,7 +595,32 @@ onMounted(loadRoles)
         </button>
       </div>
 
-      <div class="editor-body">
+      <!-- 抽屉 tab 切换 · 档案(元数据表单) / 图库(portraits + 生图) -->
+      <div class="editor-tabs" role="tablist">
+        <button
+          role="tab" type="button"
+          class="et-tab" :class="{ 'is-active': editor.activeTab === 'catalog' }"
+          :aria-selected="editor.activeTab === 'catalog'"
+          @click="editor.activeTab = 'catalog'"
+        >
+          <span class="et-tab-key">§ 档 案</span>
+          <span class="et-tab-sub">catalog · 字段与规则</span>
+        </button>
+        <button
+          role="tab" type="button"
+          class="et-tab" :class="{ 'is-active': editor.activeTab === 'gallery' }"
+          :aria-selected="editor.activeTab === 'gallery'"
+          :disabled="editor.mode === 'create'"
+          :title="editor.mode === 'create' ? '入册后可用' : ''"
+          @click="editor.activeTab = 'gallery'"
+        >
+          <span class="et-tab-key">§ 图 库</span>
+          <span class="et-tab-sub">portraits · card / hero / seat</span>
+          <span v-if="gallery.jobs.length" class="et-tab-badge">{{ gallery.jobs.length }}</span>
+        </button>
+      </div>
+
+      <div v-if="editor.activeTab === 'catalog'" class="editor-body">
         <!-- Row 1: code + name + icon + camp -->
         <div class="form-grid form-grid-4">
           <label class="fld" v-if="editor.mode === 'create'">
@@ -537,6 +748,147 @@ onMounted(loadRoles)
         </div>
       </div>
 
+      <!-- ============ 图库 tab · v3 ============ -->
+      <div v-else-if="editor.activeTab === 'gallery'" class="editor-body editor-body-gallery">
+        <!-- Selected · 3 use tags -->
+        <section class="gal-block">
+          <div class="gal-block-head">
+            <span class="gal-block-title">已 · 选 · 定</span>
+            <span class="gal-block-sub">by use tag · 一 code+use 只留 1 张 · 换 pick 老图入历史</span>
+          </div>
+          <div class="gal-selected-list">
+            <div v-for="use in USE_TAGS" :key="use" class="gal-selected-row" :data-empty="!gallery.data?.selected?.[use]">
+              <div class="gal-selected-thumb">
+                <!-- selected 走 manifest 里的定妆 hash 版 · candidate 池路径前端拿不到,直接绕开 -->
+                <img v-if="gallery.data?.selected?.[use] && rolePortraitUrl(editor.original?.code, use)"
+                     :src="rolePortraitUrl(editor.original?.code, use)"
+                     :alt="use" loading="lazy" />
+                <span v-else class="gal-empty">— 未 pick —</span>
+              </div>
+              <div class="gal-selected-body">
+                <div class="gal-selected-tag">{{ USE_TAG_LABEL[use] }}</div>
+                <div class="gal-selected-hint">{{ USE_TAG_HINT[use] }}</div>
+                <div v-if="gallery.data?.selected?.[use]" class="gal-selected-meta">
+                  <span>{{ gallery.data.selected[use].style_variant }}</span>
+                  <span class="gal-sep">·</span>
+                  <span>{{ gallery.data.selected[use].size }}</span>
+                </div>
+              </div>
+              <div class="gal-selected-actions">
+                <button v-if="gallery.data?.selected?.[use]"
+                        class="btn btn-warn btn-sm"
+                        @click="deletePortrait(gallery.data.selected[use])">清除</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 生 · 新 -->
+        <section class="gal-block">
+          <div class="gal-block-head">
+            <span class="gal-block-title">生 · 新</span>
+            <span class="gal-block-sub">异步入队 · 2.5 s 轮询 · 生完自动落候选池</span>
+          </div>
+          <div class="form-grid form-grid-4">
+            <label class="fld">
+              <span class="fk">风格</span>
+              <select v-model="gallery.form.style_variant" class="in">
+                <option v-for="s in PORTRAIT_STYLES" :key="s.id" :value="s.id">{{ s.name }}</option>
+              </select>
+              <span class="fh">{{ (PORTRAIT_STYLES.find(s => s.id === gallery.form.style_variant) || {}).description || '' }}</span>
+            </label>
+            <label class="fld">
+              <span class="fk">用途 hint</span>
+              <select v-model="gallery.form.target_use_tag" class="in">
+                <option v-for="u in USE_TAGS" :key="u" :value="u">{{ USE_TAG_LABEL[u] }}</option>
+              </select>
+              <span class="fh">仅命名参考 · 生完不自动 pick · 需 admin 手动</span>
+            </label>
+            <label class="fld">
+              <span class="fk">尺寸</span>
+              <select v-model="gallery.form.size" class="in">
+                <option v-for="s in PORTRAIT_SIZES" :key="s" :value="s">{{ s }}</option>
+              </select>
+            </label>
+            <label class="fld">
+              <span class="fk">质量</span>
+              <select v-model="gallery.form.quality" class="in">
+                <option v-for="q in PORTRAIT_QUALITIES" :key="q" :value="q">{{ q }}</option>
+              </select>
+            </label>
+          </div>
+          <label class="fld fld-full">
+            <span class="fk">Subject 覆盖 · 可选</span>
+            <textarea v-model="gallery.form.subject_override" class="in in-ta" rows="3"
+                      placeholder="留空 = 用 role.description 自动摘要;填了这里就替换 subject 部分,style_lock 仍会包在外层"></textarea>
+          </label>
+          <div class="gal-gen-actions">
+            <button class="btn btn-primary" :disabled="gallery.generating || editor.mode !== 'edit' || gallery.jobs.length >= 3"
+                    @click="submitGenerate">
+              {{ gallery.generating ? '入队中…' : '⚡ 生 · 图' }}
+            </button>
+            <span v-if="gallery.jobs.length >= 3" class="gal-hint">该角色进行中 3 张 · 满负载</span>
+            <span v-else-if="gallery.jobs.length" class="gal-hint">进行中 {{ gallery.jobs.length }} 张 · 2.5 s 后自动刷新</span>
+          </div>
+        </section>
+
+        <!-- 进 · 行 · 中 -->
+        <section v-if="gallery.jobs.length" class="gal-block">
+          <div class="gal-block-head">
+            <span class="gal-block-title">进 · 行 · 中</span>
+            <span class="gal-block-sub">{{ gallery.jobs.length }} 个 · pending 可取消 · running 需等成</span>
+          </div>
+          <div class="gal-jobs-list">
+            <div v-for="j in gallery.jobs" :key="j.id" class="gal-job-row" :data-status="j.status">
+              <span class="gal-job-status">
+                <span class="gal-job-dot"></span>
+                {{ j.status }}
+              </span>
+              <span class="gal-job-tag">{{ fmtJobLabel(j) }}</span>
+              <span class="gal-job-time">{{ j.started_at ? new Date(j.started_at).toLocaleTimeString() : '排队' }}</span>
+              <button v-if="j.status === 'pending'"
+                      class="btn btn-ghost btn-sm"
+                      @click="cancelJob(j.id)">取消</button>
+              <span v-else class="gal-hint">running · 不可中断</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 候 · 选 · 池 -->
+        <section class="gal-block">
+          <div class="gal-block-head">
+            <span class="gal-block-title">候 · 选 · 池</span>
+            <span class="gal-block-sub">
+              <span class="gal-count">{{ gallery.data?.candidates?.length || 0 }} 张</span>
+              · pick 一张 → 走 select · 定妆图落 /roles/{code}-{use}-{hash}.webp
+            </span>
+          </div>
+          <div v-if="gallery.loading" class="gal-empty-panel">拉取中…</div>
+          <div v-else-if="!gallery.data?.candidates?.length" class="gal-empty-panel">
+            候选池空 · 从上面「生 · 图」开始生几张 · 生完自动落到这里 · 你 pick 一张作为定妆
+          </div>
+          <div v-else class="gal-candidates-grid">
+            <div v-for="p in gallery.data.candidates" :key="p.id" class="gal-cand-card">
+              <div class="gal-cand-thumb">
+                <img :src="portraitFileUrl(p.filename)" :alt="p.style_variant" loading="lazy" />
+              </div>
+              <div class="gal-cand-meta">
+                <div class="gal-cand-style">{{ p.style_variant }}</div>
+                <div class="gal-cand-time">{{ new Date(p.generated_at).toLocaleString() }}</div>
+                <div class="gal-cand-size">{{ p.size }} · {{ p.quality }}</div>
+              </div>
+              <div class="gal-cand-actions">
+                <button v-for="u in USE_TAGS" :key="u"
+                        class="btn btn-ghost btn-sm gal-cand-set"
+                        :title="`设为 ${USE_TAG_LABEL[u]}`"
+                        @click="selectPortrait(p.id, u)">设 {{ u }}</button>
+                <button class="btn btn-warn btn-sm" @click="deletePortrait(p)">删</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
       <div class="editor-actions">
         <button class="btn btn-ghost btn-sm" @click="closeEditor">取消</button>
         <button v-if="editor.mode === 'edit' && editor.original?.active !== false"
@@ -587,8 +939,8 @@ onMounted(loadRoles)
             <div class="rc-badge" v-if="!role.active" aria-hidden="true">停用</div>
             <div class="rc-portrait" :aria-label="role.name">
               <img
-                v-if="!imgErrors[role.code]"
-                :src="portraitUrl(role.code)"
+                v-if="!imgErrors[role.code] && rolePortraitUrl(role.code, 'card')"
+                :src="rolePortraitUrl(role.code, 'card')"
                 :alt="role.name"
                 class="rc-img"
                 loading="lazy"
@@ -1062,7 +1414,7 @@ onMounted(loadRoles)
 .rc-portrait {
   position: relative;
   width: 100%;
-  height: 132px;
+  aspect-ratio: 5 / 3;  /* 立绘高度跟卡宽走 · 宽屏卡宽 → 立绘等比放大 · 不再固定 132 拉扁 */
   border-radius: 5px;
   overflow: hidden;
   background:
@@ -1607,10 +1959,287 @@ select.in {
 }
 .stub-err { color: var(--color-blood-hover); }
 
+/* ============ 编辑抽屉 · tab 切换器 ============ */
+.editor-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  padding: 0 var(--space-8);
+  border-bottom: var(--border-hair) solid var(--color-border);
+  background: var(--color-surface-3);
+}
+.et-tab {
+  position: relative;
+  padding: var(--space-4) var(--space-8);
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-serif-cjk);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-out),
+              background var(--duration-fast) var(--ease-out);
+}
+.et-tab:hover:not(:disabled) { color: var(--color-text-2); background: var(--color-surface-2); }
+.et-tab.is-active {
+  color: var(--color-gold);
+  background: var(--color-surface-2);
+  box-shadow: inset 0 -2px 0 var(--color-gold);
+}
+.et-tab:disabled { opacity: 0.35; cursor: not-allowed; }
+.et-tab-key {
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-wider);
+  font-weight: 500;
+}
+.et-tab-sub {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--tracking-mono-md);
+  color: var(--color-text-muted);
+}
+.et-tab.is-active .et-tab-sub { color: var(--color-gold-dim); }
+.et-tab-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  background: var(--color-blood);
+  color: var(--color-text);
+  border-radius: 8px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ============ 图库 tab pane ============ */
+.editor-body-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+.gal-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.gal-block-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  padding-bottom: var(--space-2);
+  border-bottom: var(--border-hair) solid var(--color-border);
+}
+.gal-block-title {
+  font-family: var(--font-serif-cjk);
+  font-weight: 500;
+  font-size: var(--text-lg);
+  letter-spacing: var(--tracking-wider);
+  color: var(--color-text);
+}
+.gal-block-sub {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-md);
+  color: var(--color-text-muted);
+}
+.gal-count { color: var(--color-gold); }
+
+/* Selected · by use 3 行 · thumb + body + actions */
+.gal-selected-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.gal-selected-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
+  gap: var(--space-5);
+  align-items: center;
+  padding: var(--space-3);
+  background: var(--color-surface-2);
+  border-bottom: var(--border-hair) solid var(--color-border);
+}
+.gal-selected-row[data-empty="true"] {
+  background: var(--color-surface-3);
+  opacity: 0.65;
+}
+.gal-selected-thumb {
+  width: 96px;
+  height: 96px;
+  border: var(--border-hair) solid var(--color-border);
+  background: var(--color-bg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.gal-selected-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 22%;
+}
+.gal-empty {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-md);
+  color: var(--color-text-muted);
+}
+.gal-selected-body { display: flex; flex-direction: column; gap: 2px; }
+.gal-selected-tag {
+  font-family: var(--font-serif-cjk);
+  font-weight: 500;
+  font-size: var(--text-base);
+  color: var(--color-text);
+}
+.gal-selected-hint {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-sm);
+  color: var(--color-text-muted);
+}
+.gal-selected-meta {
+  margin-top: 4px;
+  display: inline-flex;
+  gap: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--color-text-2);
+}
+.gal-sep { color: var(--color-gold-dim); }
+.gal-selected-actions { align-self: center; }
+
+/* 生 · 新:form-grid-4 复用 · 加底部 actions */
+.gal-gen-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin-top: var(--space-2);
+}
+.gal-hint {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-sm);
+  color: var(--color-text-muted);
+}
+
+/* 进 · 行 · 中:每 job 一行 */
+.gal-jobs-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.gal-job-row {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr) 100px auto;
+  gap: var(--space-4);
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: var(--tracking-mono-sm);
+}
+.gal-job-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-2);
+}
+.gal-job-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-gold);
+  animation: galPulse 1.5s ease-in-out infinite;
+}
+.gal-job-row[data-status="pending"] .gal-job-dot { background: var(--color-text-muted); }
+.gal-job-row[data-status="running"] .gal-job-dot { background: var(--color-gold); }
+@keyframes galPulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+.gal-job-tag { color: var(--color-text); }
+.gal-job-time { color: var(--color-text-muted); text-align: right; }
+
+/* 候 · 选 · 池:grid · 缩略图 + meta + actions */
+.gal-candidates-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: var(--space-4);
+}
+.gal-cand-card {
+  display: flex;
+  flex-direction: column;
+  background: var(--color-surface-2);
+  overflow: hidden;
+  transition: box-shadow var(--duration-fast) var(--ease-out);
+}
+.gal-cand-card:hover { box-shadow: var(--mat-edge-gold-hover); }
+.gal-cand-thumb {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  background: var(--color-bg);
+  overflow: hidden;
+}
+.gal-cand-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 22%;
+  display: block;
+}
+.gal-cand-meta {
+  padding: var(--space-2) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-top: var(--border-hair) solid var(--color-border);
+}
+.gal-cand-style {
+  font-family: var(--font-serif-cjk);
+  font-size: var(--text-sm);
+  color: var(--color-text);
+}
+.gal-cand-time, .gal-cand-size {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--tracking-mono-sm);
+  color: var(--color-text-muted);
+}
+.gal-cand-actions {
+  padding: var(--space-2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  border-top: var(--border-hair) solid var(--color-border);
+  background: var(--color-surface-3);
+}
+.gal-cand-set { flex: 1 1 auto; }
+
+.gal-empty-panel {
+  padding: var(--space-8);
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: var(--tracking-mono-md);
+  color: var(--color-text-muted);
+  background: var(--color-surface-3);
+  border: var(--border-hair) dashed var(--color-border-strong);
+}
+
 /* ============ 响应式 · 主战场 ~975 px 分屏 · role-grid 走 :style 动态列 ============ */
 @media (max-width: 900px) {
   .form-grid-2, .form-grid-3, .form-grid-4 { grid-template-columns: 1fr; }
-  .rc-portrait { height: 108px; }
+  .rc-portrait { aspect-ratio: 5 / 3; }
   .rc-emoji { font-size: 36px; }
   .panel-hint { display: none; }
 }
