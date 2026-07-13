@@ -268,8 +268,12 @@ async function cancelJob(jobId) {
   }
 }
 
-function portraitFileUrl(filename) {
-  return filename ? `/roles/${filename}` : null
+// 候选池图片走后端 mount 的 /portraits/{code}/{filename} 静态路由(codex 1dadc3d)· 有鉴权
+function candidatePortraitUrl(p) {
+  if (!p?.filename) return null
+  const code = p.role_code || editor.original?.code
+  if (!code) return null
+  return `/portraits/${code}/${p.filename}`
 }
 
 function fmtJobLabel(job) {
@@ -870,7 +874,7 @@ onMounted(loadRoles)
           <div v-else class="gal-candidates-grid">
             <div v-for="p in gallery.data.candidates" :key="p.id" class="gal-cand-card">
               <div class="gal-cand-thumb">
-                <img :src="portraitFileUrl(p.filename)" :alt="p.style_variant" loading="lazy" />
+                <img :src="candidatePortraitUrl(p)" :alt="p.style_variant" loading="lazy" />
               </div>
               <div class="gal-cand-meta">
                 <div class="gal-cand-style">{{ p.style_variant }}</div>
