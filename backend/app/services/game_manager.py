@@ -7,18 +7,125 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 
 import yaml
 from fastapi import WebSocket
 
 from app.domain.engine import GameEngine, GamePhase
-from app.domain.loop import run_game_round
+from app.domain.loop import run_game_round, wait_if_paused
 from app.services.stats_facade import stats_manager
 from app.services.task_runner import spawn_engine_task
 from app.services.admin_config import ensure_gateway_config
 from app.services.rules import ensure_rules_config
 from app.services.seat_access import generate_seat_secrets
+
+
+DEFAULT_RECOVERY_POLICY = {
+    "auto_resume": True,
+    "auto_resume_max_age_minutes": 30,
+    "max_auto_resume_games": 1,
+    "auto_resume_phases": ["day", "night", "vote"],
+}
+
+
+class RecoveryAction(str, Enum):
+    LOAD_ONLY = "load_only"
+    AUTO_RESUME = "auto_resume"
+    PAUSED_STALE = "paused_stale"
+    SKIP_ENDED = "skip_ended"
+    REJECT_INVALID = "reject_invalid"
+
+
+@dataclass(frozen=True)
+class RecoveryDecision:
+    action: RecoveryAction
+    reason: str
+
+
+def normalize_recovery_policy(raw_policy: Any) -> Dict[str, Any]:
+    """Normalize startup recovery settings into safe, bounded values."""
+    source = raw_policy if isinstance(raw_policy, dict) else {}
+
+    try:
+        max_age_minutes = max(0, int(source.get(
+            "auto_resume_max_age_minutes",
+            DEFAULT_RECOVERY_POLICY["auto_resume_max_age_minutes"],
+        )))
+    except (TypeError, ValueError):
+        max_age_minutes = DEFAULT_RECOVERY_POLICY["auto_resume_max_age_minutes"]
+
+    try:
+        max_auto_resume_games = max(0, int(source.get(
+            "max_auto_resume_games",
+            DEFAULT_RECOVERY_POLICY["max_auto_resume_games"],
+        )))
+    except (TypeError, ValueError):
+        max_auto_resume_games = DEFAULT_RECOVERY_POLICY["max_auto_resume_games"]
+
+    raw_phases = source.get("auto_resume_phases", DEFAULT_RECOVERY_POLICY["auto_resume_phases"])
+    if not isinstance(raw_phases, list):
+        raw_phases = DEFAULT_RECOVERY_POLICY["auto_resume_phases"]
+    phases: List[str] = []
+    for item in raw_phases:
+        phase = str(item).strip().lower()
+        if phase in {GamePhase.DAY.value, GamePhase.NIGHT.value, GamePhase.VOTE.value} and phase not in phases:
+            phases.append(phase)
+
+    return {
+        "auto_resume": bool(source.get("auto_resume", DEFAULT_RECOVERY_POLICY["auto_resume"])),
+        "auto_resume_max_age_minutes": max_age_minutes,
+        "max_auto_resume_games": max_auto_resume_games,
+        "auto_resume_phases": phases,
+    }
+
+
+def decide_recovery_action(
+    snapshot: Any,
+    snapshot_at: Optional[datetime],
+    policy: Any,
+    *,
+    auto_resumed_count: int = 0,
+    now: Optional[datetime] = None,
+) -> RecoveryDecision:
+    """Choose whether a persisted snapshot is loaded, resumed, paused, or rejected."""
+    if not isinstance(snapshot, dict):
+        return RecoveryDecision(RecoveryAction.REJECT_INVALID, "snapshot_not_object")
+
+    raw_phase = snapshot.get("phase", GamePhase.WAITING.value)
+    try:
+        phase = GamePhase(str(raw_phase))
+    except ValueError:
+        return RecoveryDecision(RecoveryAction.REJECT_INVALID, f"invalid_phase:{raw_phase}")
+
+    if phase == GamePhase.ENDED:
+        return RecoveryDecision(RecoveryAction.SKIP_ENDED, "snapshot_ended")
+    if phase == GamePhase.WAITING:
+        return RecoveryDecision(RecoveryAction.LOAD_ONLY, "waiting_requires_explicit_start")
+
+    normalized = normalize_recovery_policy(policy)
+    if bool(snapshot.get("paused", False)):
+        return RecoveryDecision(RecoveryAction.PAUSED_STALE, "snapshot_already_paused")
+    if not normalized["auto_resume"]:
+        return RecoveryDecision(RecoveryAction.PAUSED_STALE, "auto_resume_disabled")
+    if phase.value not in normalized["auto_resume_phases"]:
+        return RecoveryDecision(RecoveryAction.PAUSED_STALE, "phase_not_auto_resumable")
+    if snapshot_at is None:
+        return RecoveryDecision(RecoveryAction.PAUSED_STALE, "missing_snapshot_at")
+
+    normalized_at = snapshot_at.replace(tzinfo=UTC) if snapshot_at.tzinfo is None else snapshot_at.astimezone(UTC)
+    current_time = now or datetime.now(UTC)
+    current_time = current_time.replace(tzinfo=UTC) if current_time.tzinfo is None else current_time.astimezone(UTC)
+    max_age = timedelta(minutes=normalized["auto_resume_max_age_minutes"])
+    if current_time - normalized_at > max_age:
+        return RecoveryDecision(RecoveryAction.PAUSED_STALE, "snapshot_too_old")
+    if auto_resumed_count >= normalized["max_auto_resume_games"]:
+        return RecoveryDecision(RecoveryAction.PAUSED_STALE, "auto_resume_limit_reached")
+
+    return RecoveryDecision(RecoveryAction.AUTO_RESUME, "recent_active_snapshot")
 
 
 def normalize_model_ids(raw_models: Any) -> List[str]:
@@ -111,6 +218,7 @@ def load_game_manager_config(base_dir: str) -> Dict[str, Any]:
         config["api"]["model_timeout_map"] = {**existing, **model_timeout_overrides}
 
     config["models"] = normalize_model_ids(config.get("models", []))
+    config["recovery"] = normalize_recovery_policy(config.get("recovery"))
     ensure_gateway_config(config)
     ensure_rules_config(config)
     return config
@@ -201,9 +309,22 @@ class GameManager:
 
     async def recover_active_games(self, broadcast: Optional[Callable] = None) -> int:
         recovered = 0
+        auto_resumed = 0
+        recovery_policy = normalize_recovery_policy(self.config.get("recovery"))
         for item in self.stats_manager.repo.load_active_snapshots():
             game_id = item["game_id"]
             try:
+                decision = decide_recovery_action(
+                    item.get("snapshot"),
+                    item.get("at"),
+                    recovery_policy,
+                    auto_resumed_count=auto_resumed,
+                )
+                if decision.action == RecoveryAction.SKIP_ENDED:
+                    continue
+                if decision.action == RecoveryAction.REJECT_INVALID:
+                    raise ValueError(decision.reason)
+
                 engine = GameEngine.from_snapshot(
                     item["snapshot"],
                     self.config,
@@ -217,7 +338,12 @@ class GameManager:
                     engine.set_broadcast(recovered_broadcast)
                 self.games[engine.game_id] = engine
                 self.connections.setdefault(engine.game_id, {})
-                spawn_engine_task(self._resume_recovered_game(engine), engine, label="game_recover")
+                if decision.action == RecoveryAction.PAUSED_STALE:
+                    engine.paused = True
+                if decision.action in {RecoveryAction.AUTO_RESUME, RecoveryAction.PAUSED_STALE}:
+                    spawn_engine_task(self._resume_recovered_game(engine), engine, label="game_recover")
+                if decision.action == RecoveryAction.AUTO_RESUME:
+                    auto_resumed += 1
                 recovered += 1
             except Exception as exc:
                 self.stats_manager.repo.mark_recovery_failed(game_id, str(exc))
@@ -225,6 +351,9 @@ class GameManager:
 
     async def _resume_recovered_game(self, engine: GameEngine) -> None:
         while engine.phase != GamePhase.ENDED:
+            await wait_if_paused(engine)
+            if engine.phase == GamePhase.ENDED:
+                return
             if engine.phase == GamePhase.DAY:
                 await engine.run_day()
                 winner = engine.check_winner()

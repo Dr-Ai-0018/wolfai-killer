@@ -33,6 +33,15 @@ models:  # Configured model id pool used for random/manual AI assignment
   - gpt-5.3-codex
   - gpt-5.2
 
+recovery:
+  auto_resume: true
+  auto_resume_max_age_minutes: 30
+  max_auto_resume_games: 1
+  auto_resume_phases:
+    - day
+    - night
+    - vote
+
 game:
   default_players: 12
   default_wolves: 3
