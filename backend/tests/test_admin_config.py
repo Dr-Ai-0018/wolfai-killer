@@ -1,7 +1,9 @@
 import pathlib
+import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -14,6 +16,8 @@ from app.services.admin_config import (
     extract_model_ids_from_payload,
     fetch_remote_model_ids,
     normalize_openai_v1_base_url,
+    resolve_api_key,
+    resolve_endpoint_base_url,
     update_admin_config_state,
 )
 
@@ -82,11 +86,43 @@ class AdminConfigTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(api_config["circuit_breaker"]["cooldown_seconds"], 30.0)
         self.assertEqual(api_config["circuit_breaker"]["half_open_max_probes"], 1)
         self.assertEqual(api_config["retry_policy"]["max_attempts_per_endpoint"], 3)
+        self.assertEqual(api_config["retry_policy"]["realtime_max_attempts_per_endpoint"], 3)
+        self.assertEqual(api_config["retry_policy"]["background_max_attempts_per_endpoint"], 1)
+        self.assertEqual(api_config["retry_policy"]["jitter_ratio"], 0.2)
         payload = build_gateway_payload(config, ["m1"])
         self.assertEqual(payload["primary"]["api_key_masked"], "***-old")
         self.assertEqual(payload["models"], ["m1"])
         self.assertEqual(payload["max_concurrent_requests"], 4)
         self.assertEqual(payload["circuit_breaker"]["failure_threshold"], 2)
+
+    def test_environment_referenced_fallback_resolves_without_persisting_secret(self):
+        config = {
+            "api": {
+                "fallbacks": [{
+                    "id": "secondary",
+                    "base_url_ref": "TEST_SECONDARY_URL",
+                    "api_key_ref": "TEST_SECONDARY_KEY",
+                    "active": True,
+                }]
+            }
+        }
+        with mock.patch.dict(
+            os.environ,
+            {
+                "TEST_SECONDARY_URL": "https://secondary.example/v1",
+                "TEST_SECONDARY_KEY": "sk-secondary",
+            },
+            clear=False,
+        ):
+            api_config = ensure_gateway_config(config)
+            fallback = api_config["fallbacks"][0]
+            payload = build_gateway_payload(config, ["m1"])["fallbacks"][0]
+
+            self.assertEqual(resolve_endpoint_base_url(fallback), "https://secondary.example/v1")
+            self.assertEqual(resolve_api_key(api_config, fallback), "sk-secondary")
+            self.assertNotIn("sk-secondary", repr(fallback))
+            self.assertEqual(payload["api_key_masked"], "***dary")
+            self.assertTrue(payload["base_url_configured"])
 
     async def test_fetch_remote_model_ids_uses_existing_key_and_parses_payload(self):
         class FakeResponse:

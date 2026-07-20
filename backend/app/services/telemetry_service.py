@@ -13,6 +13,7 @@ import sqlalchemy as sa
 from sqlmodel import Session
 
 from app.services.stats_facade import GameStatsManager
+from app.services.llm_client import peek_process_llm_runtime
 
 STARTED_AT = time.monotonic()
 
@@ -31,12 +32,14 @@ def build_health_payload(stats: GameStatsManager) -> Dict[str, Any]:
     except Exception:
         disk_free_mb = 0
 
+    runtime = peek_process_llm_runtime()
     return {
         "api_reachable": True,
         "db_writable": db_writable,
         "disk_free_mb": disk_free_mb,
         "uptime_seconds": int(time.monotonic() - STARTED_AT),
         "last_error": stats.repo.get_latest_error(),
+        "llm_runtime": runtime.snapshot_all() if runtime is not None else {"endpoints": {}, "aggregates": []},
         "checked_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
     }
 

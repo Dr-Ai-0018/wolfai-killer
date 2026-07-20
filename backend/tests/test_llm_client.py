@@ -23,6 +23,7 @@ from app.services.llm_client import (  # noqa: E402
     LLMProtocolError,
     LLMRuntime,
     LLMTimeoutError,
+    parse_retry_after,
 )
 
 
@@ -50,6 +51,10 @@ def _make_client(
     max_attempts: int = 3,
     runtime: LLMRuntime | None = None,
     should_abort=None,
+    attempt_budgets=None,
+    jitter_ratio: float = 0.0,
+    sleep_fn=asyncio.sleep,
+    random_fn=lambda: 0.0,
 ) -> LLMClient:
     transport = httpx.MockTransport(handler)
     return LLMClient(
@@ -57,10 +62,14 @@ def _make_client(
         api_key="sk-test",
         default_timeout=5.0,
         max_attempts=max_attempts,
+        attempt_budgets=attempt_budgets,
         backoff_schedule=backoff_schedule,
+        jitter_ratio=jitter_ratio,
         http_client_factory=lambda: httpx.AsyncClient(transport=transport),
         runtime=runtime or LLMRuntime(circuit_failure_threshold=99),
         should_abort=should_abort,
+        sleep_fn=sleep_fn,
+        random_fn=random_fn,
     )
 
 
@@ -168,6 +177,119 @@ class LLMClientRetryTests(unittest.TestCase):
         self.assertEqual(cm.exception.status_code, 400)
         self.assertEqual(attempts["n"], 1, "4xx 必须立即放弃，不应重试")
 
+    def test_401_and_403_never_retry(self):
+        for status_code in (401, 403):
+            with self.subTest(status_code=status_code):
+                attempts = {"n": 0}
+
+                async def handler(request: httpx.Request) -> httpx.Response:
+                    attempts["n"] += 1
+                    return httpx.Response(status_code, text="denied")
+
+                client = _make_client(handler, max_attempts=3)
+                with self.assertRaises(LLMHttpError) as cm:
+                    _run(client.complete_with_retry(
+                        model="m1",
+                        instructions="",
+                        input_messages=[{"role": "user", "content": "?"}],
+                        prompt_cache_key="k",
+                    ))
+                self.assertEqual(cm.exception.status_code, status_code)
+                self.assertEqual(attempts["n"], 1)
+
+    def test_retry_after_takes_priority_over_backoff_and_jitter(self):
+        attempts = {"n": 0}
+        sleeps = []
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            attempts["n"] += 1
+            if attempts["n"] == 1:
+                return httpx.Response(429, text="slow down", headers={"Retry-After": "2.5"})
+            return httpx.Response(200, content=_sse_completed("ok"))
+
+        async def fake_sleep(delay: float):
+            sleeps.append(delay)
+
+        client = _make_client(
+            handler,
+            max_attempts=2,
+            backoff_schedule=(1.0,),
+            jitter_ratio=0.5,
+            random_fn=lambda: 1.0,
+            sleep_fn=fake_sleep,
+        )
+        result = _run(client.complete_with_retry(
+            model="m1",
+            instructions="",
+            input_messages=[{"role": "user", "content": "?"}],
+            prompt_cache_key="k",
+        ))
+
+        self.assertEqual(result.text, "ok")
+        self.assertEqual(sleeps, [2.5])
+
+    def test_jitter_is_applied_deterministically(self):
+        attempts = {"n": 0}
+        sleeps = []
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            attempts["n"] += 1
+            if attempts["n"] == 1:
+                raise httpx.ReadTimeout("slow", request=request)
+            return httpx.Response(200, content=_sse_completed("ok"))
+
+        async def fake_sleep(delay: float):
+            sleeps.append(delay)
+
+        client = _make_client(
+            handler,
+            max_attempts=2,
+            backoff_schedule=(2.0,),
+            jitter_ratio=0.4,
+            random_fn=lambda: 0.5,
+            sleep_fn=fake_sleep,
+        )
+        _run(client.complete_with_retry(
+            model="m1",
+            instructions="",
+            input_messages=[{"role": "user", "content": "?"}],
+            prompt_cache_key="k",
+        ))
+
+        self.assertEqual(sleeps, [2.4])
+
+    def test_background_and_realtime_use_distinct_attempt_budgets(self):
+        attempts = {"background": 0, "realtime": 0}
+
+        def build_handler(kind):
+            async def handler(request: httpx.Request) -> httpx.Response:
+                attempts[kind] += 1
+                return httpx.Response(500, text="broken")
+            return handler
+
+        budgets = {"realtime": 3, "background": 1}
+        background = _make_client(build_handler("background"), attempt_budgets=budgets)
+        realtime = _make_client(build_handler("realtime"), attempt_budgets=budgets)
+
+        with self.assertRaises(LLMHttpError):
+            _run(background.complete_with_retry(
+                model="m1",
+                instructions="",
+                input_messages=[{"role": "user", "content": "?"}],
+                prompt_cache_key="k",
+                request_class="background",
+            ))
+        with self.assertRaises(LLMHttpError):
+            _run(realtime.complete_with_retry(
+                model="m1",
+                instructions="",
+                input_messages=[{"role": "user", "content": "?"}],
+                prompt_cache_key="k",
+                request_class="realtime",
+            ))
+
+        self.assertEqual(attempts, {"background": 1, "realtime": 3})
+
     def test_protocol_error_when_no_completed_event(self):
         # 只发 created，不发 completed —— 应抛 LLMProtocolError
         broken_sse = (
@@ -199,6 +321,7 @@ class LLMClientRetryTests(unittest.TestCase):
             return httpx.Response(200, content=_sse_completed("fallback-ok"))
 
         transport = httpx.MockTransport(handler)
+        runtime = LLMRuntime(circuit_failure_threshold=2)
         client = LLMClient(
             endpoints=[
                 Endpoint(id="primary", label="Primary", base_url="https://primary.test/v1", api_key="sk-primary", priority=0),
@@ -208,7 +331,7 @@ class LLMClientRetryTests(unittest.TestCase):
             backoff_schedule=(0.0, 0.0),
             add_log=lambda *args, **kwargs: logs.append((args, kwargs)),
             http_client_factory=lambda: httpx.AsyncClient(transport=transport),
-            runtime=LLMRuntime(circuit_failure_threshold=2),
+            runtime=runtime,
         )
 
         result = _run(client.complete_with_retry(
@@ -218,9 +341,13 @@ class LLMClientRetryTests(unittest.TestCase):
 
         self.assertEqual(result.text, "fallback-ok")
         self.assertEqual(attempts, {"primary": 2, "fallback": 1})
-        self.assertEqual(logs[0][0][0], "llm_failure")
+        self.assertEqual(logs[0][0][0], "llm_trace")
         self.assertEqual(logs[0][1]["meta"]["from_endpoint"], "primary")
         self.assertEqual(logs[0][1]["meta"]["to_endpoint"], "backup")
+        self.assertEqual(logs[0][1]["meta"]["event"], "endpoint_failover")
+        aggregates = {item["endpoint_id"]: item for item in runtime.snapshot_all()["aggregates"]}
+        self.assertEqual(aggregates["primary"]["fallback_switches"], 1)
+        self.assertEqual(aggregates["backup"]["successes"], 1)
 
     def test_all_endpoints_fail_raises_original_timeout_error(self):
         attempts = {"n": 0}
@@ -320,6 +447,12 @@ class LLMSharedRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshot["state"], "open")
         self.assertEqual(snapshot["circuit_opened"], 1)
         self.assertGreaterEqual(snapshot["circuit_rejected"], 3)
+        aggregate = runtime.snapshot_all()["aggregates"][0]
+        self.assertEqual(aggregate["endpoint_id"], "primary")
+        self.assertEqual(aggregate["model"], "m1")
+        self.assertEqual(aggregate["cache_namespace"], "generic")
+        self.assertEqual(aggregate["http_statuses"], {"503": 2})
+        self.assertEqual(aggregate["success_rate"], 0.0)
 
     async def test_cooldown_allows_one_half_open_probe_and_success_closes_circuit(self):
         now = [100.0]
@@ -387,6 +520,10 @@ class LLMSharedRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
 
 class LLMClientConfigTests(unittest.TestCase):
+    def test_parse_retry_after_numeric_and_invalid_values(self):
+        self.assertEqual(parse_retry_after("3.5"), 3.5)
+        self.assertIsNone(parse_retry_after("not-a-date"))
+
     def test_is_configured_false_without_key(self):
         client = LLMClient(api_base_url="https://x.example", api_key="")
         self.assertFalse(client.is_configured)

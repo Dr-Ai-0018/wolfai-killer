@@ -6,7 +6,13 @@ api:
   primary:
     base_url: "https://api.killerbest.com/v1"
     api_key_ref: WEREWOLF_API_KEY
-  fallbacks: []
+  fallbacks:
+    - id: secondary
+      label: Environment Secondary
+      base_url_ref: WEREWOLF_API_FALLBACK_SECONDARY_URL
+      api_key_ref: WEREWOLF_API_FALLBACK_SECONDARY_KEY
+      priority: 10
+      active: true
   max_concurrent_requests: 4
   circuit_breaker:
     failure_threshold: 2
@@ -14,6 +20,9 @@ api:
     half_open_max_probes: 1
   retry_policy:
     max_attempts_per_endpoint: 3
+    realtime_max_attempts_per_endpoint: 3
+    background_max_attempts_per_endpoint: 1
+    jitter_ratio: 0.2
     backoff_seconds:
       - 0.6
       - 1.8

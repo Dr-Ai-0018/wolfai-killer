@@ -6,7 +6,7 @@ from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 from datetime import UTC, datetime
 
-from app.services.admin_config import ensure_gateway_config, resolve_api_key
+from app.services.admin_config import ensure_gateway_config, resolve_api_key, resolve_endpoint_base_url
 from app.services.llm_client import Endpoint, LLMClient, get_process_llm_runtime
 from app.services.rules import ensure_rules_config
 from app.domain.catalog import (
@@ -384,12 +384,16 @@ class GameEngineBase:
         for item in api_config.get("fallbacks", []):
             if not item.get("active", True):
                 continue
+            fallback_base_url = resolve_endpoint_base_url(item)
+            fallback_api_key = resolve_api_key(api_config, item)
+            if not fallback_base_url or not fallback_api_key:
+                continue
             endpoints.append(
                 Endpoint(
                     id=str(item.get("id", "")),
                     label=str(item.get("label") or item.get("id") or "Fallback"),
-                    base_url=str(item.get("base_url") or ""),
-                    api_key=resolve_api_key(api_config, item),
+                    base_url=fallback_base_url,
+                    api_key=fallback_api_key,
                     priority=int(item.get("priority", 0) or 0),
                     active=bool(item.get("active", True)),
                 )
@@ -401,7 +405,12 @@ class GameEngineBase:
             default_timeout=self.default_timeout,
             model_timeout_map=self.model_timeout_map,
             max_attempts_per_endpoint=retry_policy.get("max_attempts_per_endpoint", 3),
+            attempt_budgets={
+                "realtime": retry_policy.get("realtime_max_attempts_per_endpoint", 3),
+                "background": retry_policy.get("background_max_attempts_per_endpoint", 1),
+            },
             backoff_schedule=retry_policy.get("backoff_seconds", (0.6, 1.8)),
+            jitter_ratio=retry_policy.get("jitter_ratio", 0.2),
             retryable_http=retry_policy.get("retryable_http"),
             add_log=self.add_log,
             runtime=llm_runtime,

@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional
 
 from app.domain import catalog
 from app.services.admin_config import ensure_gateway_config, resolve_api_key
-from app.services.llm_client import Endpoint, LLMClient
+from app.services.llm_client import Endpoint, LLMClient, get_process_llm_runtime
 
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
@@ -185,7 +185,26 @@ def build_primary_llm_client(game_config: Dict[str, Any]) -> tuple[LLMClient, st
     )
     models = catalog.normalize_model_ids(game_config.get("models", []))
     model = models[0] if models else catalog.DEFAULT_MODEL_POOL[0]
-    return LLMClient(endpoints=[endpoint], max_attempts_per_endpoint=1), model
+    retry_policy = api_config.get("retry_policy", {})
+    circuit_breaker = api_config.get("circuit_breaker", {})
+    runtime = get_process_llm_runtime(
+        max_concurrent_requests=api_config.get("max_concurrent_requests", 4),
+        circuit_failure_threshold=circuit_breaker.get("failure_threshold", 2),
+        circuit_cooldown_seconds=circuit_breaker.get("cooldown_seconds", 30.0),
+        half_open_max_probes=circuit_breaker.get("half_open_max_probes", 1),
+    )
+    return LLMClient(
+        endpoints=[endpoint],
+        max_attempts_per_endpoint=retry_policy.get("realtime_max_attempts_per_endpoint", 3),
+        attempt_budgets={
+            "realtime": retry_policy.get("realtime_max_attempts_per_endpoint", 3),
+            "background": retry_policy.get("background_max_attempts_per_endpoint", 1),
+        },
+        backoff_schedule=retry_policy.get("backoff_seconds", (0.6, 1.8)),
+        jitter_ratio=retry_policy.get("jitter_ratio", 0.2),
+        retryable_http=retry_policy.get("retryable_http"),
+        runtime=runtime,
+    ), model
 
 
 async def preview_temper_with_role(game_config: Dict[str, Any], temper_code: str, role_code: str, scene: str) -> Dict[str, Any]:
@@ -213,6 +232,8 @@ async def preview_temper_with_role(game_config: Dict[str, Any], temper_code: str
         input_messages=input_messages,
         prompt_cache_key=f"temper-preview-{temper_code}-{role_code}",
         temperature=0.8,
+        request_class="background",
+        cache_namespace="admin-temper-preview",
     )
     return {
         "temper": temper,

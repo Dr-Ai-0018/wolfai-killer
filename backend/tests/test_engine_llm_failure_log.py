@@ -10,6 +10,7 @@ import asyncio
 import os
 import sys
 import unittest
+from unittest import mock
 from unittest.mock import AsyncMock
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -53,6 +54,34 @@ class EngineLLMFailureLogTests(unittest.TestCase):
         self.assertIs(first.llm_client.runtime, second.llm_client.runtime)
         self.assertEqual(first.llm_client.runtime.max_concurrent_requests, 2)
         self.assertEqual(first.llm_client.runtime.circuit_failure_threshold, 3)
+
+    def test_environment_fallback_is_active_only_when_url_and_key_are_available(self):
+        config = {
+            "api": {
+                "api_key": "sk-primary",
+                "fallbacks": [{
+                    "id": "secondary",
+                    "label": "Secondary",
+                    "base_url_ref": "TEST_GAME_FALLBACK_URL",
+                    "api_key_ref": "TEST_GAME_FALLBACK_KEY",
+                    "priority": 10,
+                    "active": True,
+                }],
+            }
+        }
+        with mock.patch.dict(
+            os.environ,
+            {
+                "TEST_GAME_FALLBACK_URL": "https://secondary.example/v1",
+                "TEST_GAME_FALLBACK_KEY": "sk-secondary",
+            },
+            clear=False,
+        ):
+            engine = GameEngine("fallback-enabled", config)
+
+        self.assertEqual([endpoint.id for endpoint in engine.llm_client.endpoints], ["primary", "secondary"])
+        self.assertEqual(engine.llm_client.endpoints[1].base_url, "https://secondary.example/v1")
+        self.assertNotIn("sk-secondary", repr(config))
 
     def test_timeout_writes_llm_failure_log(self):
         engine = _build_engine()

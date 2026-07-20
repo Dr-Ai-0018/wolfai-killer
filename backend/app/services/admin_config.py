@@ -17,7 +17,10 @@ DEFAULT_PRIMARY_API_KEY_REF = "WEREWOLF_API_KEY"
 DEFAULT_API_BASE_URL = "https://api.killerbest.com/v1"
 DEFAULT_RETRY_POLICY = {
     "max_attempts_per_endpoint": 3,
+    "realtime_max_attempts_per_endpoint": 3,
+    "background_max_attempts_per_endpoint": 1,
     "backoff_seconds": [0.6, 1.8],
+    "jitter_ratio": 0.2,
     "retryable_http": [408, 425, 429, 500, 502, 503, 504],
 }
 DEFAULT_MAX_CONCURRENT_REQUESTS = 4
@@ -71,6 +74,19 @@ def normalize_retry_policy(raw: Any) -> Dict[str, Any]:
 
     try:
         policy["max_attempts_per_endpoint"] = max(1, int(source.get("max_attempts_per_endpoint", policy["max_attempts_per_endpoint"])))
+    except (TypeError, ValueError):
+        pass
+    for key, fallback in (
+        ("realtime_max_attempts_per_endpoint", policy["max_attempts_per_endpoint"]),
+        ("background_max_attempts_per_endpoint", 1),
+    ):
+        try:
+            policy[key] = max(1, int(source.get(key, fallback)))
+        except (TypeError, ValueError):
+            policy[key] = fallback
+
+    try:
+        policy["jitter_ratio"] = max(0.0, float(source.get("jitter_ratio", policy["jitter_ratio"])))
     except (TypeError, ValueError):
         pass
 
@@ -144,12 +160,13 @@ def ensure_gateway_config(config: Dict[str, Any]) -> Dict[str, Any]:
             "id": fallback_id,
             "label": str(item.get("label") or fallback_id),
             "base_url": normalize_openai_v1_base_url(str(item.get("base_url") or "")),
+            "base_url_ref": str(item.get("base_url_ref") or ""),
             "api_key_ref": item.get("api_key_ref") or fallback_api_key_ref(fallback_id),
             "priority": int(item.get("priority", len(normalized_fallbacks) + 1) or 0),
             "active": bool(item.get("active", True)),
             "updated_at": item.get("updated_at") or api_config.get("updated_at") or utc_now_iso(),
         }
-        if normalized["base_url"]:
+        if normalized["base_url"] or normalized["base_url_ref"]:
             normalized_fallbacks.append(normalized)
     api_config["fallbacks"] = normalized_fallbacks
 
@@ -184,9 +201,22 @@ def resolve_api_key(api_config: Dict[str, Any], endpoint: Dict[str, Any]) -> str
     return str(endpoint.get("api_key") or "")
 
 
+def resolve_endpoint_base_url(endpoint: Dict[str, Any]) -> str:
+    ref = str(endpoint.get("base_url_ref") or "")
+    if ref:
+        value = os.getenv(ref, "").strip()
+        if value:
+            return normalize_openai_v1_base_url(value)
+    return normalize_openai_v1_base_url(str(endpoint.get("base_url") or ""))
+
+
 def gateway_endpoint_payload(api_config: Dict[str, Any], endpoint: Dict[str, Any]) -> Dict[str, Any]:
     api_key = resolve_api_key(api_config, endpoint)
     payload = {key: endpoint.get(key) for key in endpoint.keys() if key != "api_key"}
+    resolved_base_url = resolve_endpoint_base_url(endpoint)
+    if resolved_base_url:
+        payload["base_url"] = resolved_base_url
+    payload["base_url_configured"] = bool(resolved_base_url)
     payload["api_key_masked"] = mask_api_key(api_key)
     payload["api_key_configured"] = bool(api_key)
     return payload
@@ -311,6 +341,7 @@ def upsert_fallback_gateway(
             "updated_at": utc_now_iso(),
         }
     )
+    target.pop("base_url_ref", None)
     target["api_key_ref"] = target.get("api_key_ref") or fallback_api_key_ref(str(target["id"]))
     if api_key:
         set_key_fn(env_path, target["api_key_ref"], api_key)

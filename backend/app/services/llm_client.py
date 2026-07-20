@@ -14,9 +14,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import httpx
@@ -42,9 +45,16 @@ class LLMNetworkError(LLMError):
 class LLMHttpError(LLMError):
     """HTTP 响应非 2xx。"""
 
-    def __init__(self, status_code: int, message: str = "") -> None:
+    def __init__(
+        self,
+        status_code: int,
+        message: str = "",
+        *,
+        retry_after_seconds: Optional[float] = None,
+    ) -> None:
         super().__init__(message or f"HTTP {status_code}")
         self.status_code = status_code
+        self.retry_after_seconds = retry_after_seconds
 
 
 class LLMProtocolError(LLMError):
@@ -116,6 +126,21 @@ class _RuntimeMetrics:
     circuit_rejected: int = 0
 
 
+@dataclass
+class _AggregateMetrics:
+    endpoint_id: str
+    model: str
+    cache_namespace: str
+    attempts: int = 0
+    successes: int = 0
+    failures: int = 0
+    retries: int = 0
+    circuit_rejections: int = 0
+    circuit_opened: int = 0
+    fallback_switches: int = 0
+    http_statuses: Dict[str, int] = field(default_factory=dict)
+
+
 class _SlotLease:
     def __init__(self, runtime: "LLMRuntime", semaphore: asyncio.Semaphore, endpoint_key: str, queue_wait: float) -> None:
         self.runtime = runtime
@@ -152,6 +177,7 @@ class LLMRuntime:
         self._semaphores: Dict[asyncio.AbstractEventLoop, asyncio.Semaphore] = {}
         self._circuits: Dict[str, _CircuitState] = {}
         self._metrics: Dict[str, _RuntimeMetrics] = {}
+        self._aggregates: Dict[tuple[str, str, str], _AggregateMetrics] = {}
 
     def configure(
         self,
@@ -239,7 +265,7 @@ class LLMRuntime:
             circuit.opened_at = 0.0
             circuit.half_open_in_flight = 0
 
-    def record_failure(self, endpoint_key: str) -> None:
+    def record_failure(self, endpoint_key: str) -> bool:
         now = self._clock()
         with self._lock:
             circuit = self._circuits.setdefault(endpoint_key, _CircuitState())
@@ -249,15 +275,17 @@ class LLMRuntime:
                 circuit.opened_at = now
                 circuit.half_open_in_flight = 0
                 metrics.circuit_opened += 1
-                return
+                return True
             if circuit.state == "open":
-                return
+                return False
             circuit.consecutive_failures += 1
             if circuit.consecutive_failures >= self.circuit_failure_threshold:
                 circuit.state = "open"
                 circuit.opened_at = now
                 circuit.half_open_in_flight = 0
                 metrics.circuit_opened += 1
+                return True
+            return False
 
     def record_inconclusive_probe(self, endpoint_key: str) -> None:
         """取消或非熔断类错误不能把 half-open 卡在探测占用态。"""
@@ -278,6 +306,63 @@ class LLMRuntime:
                 "half_open_in_flight": circuit.half_open_in_flight,
                 **vars(metrics),
             }
+
+    def record_event(
+        self,
+        endpoint: Endpoint,
+        model: str,
+        cache_namespace: str,
+        event: str,
+        *,
+        status_code: Optional[int] = None,
+    ) -> None:
+        key = (endpoint.runtime_key, model, cache_namespace)
+        with self._lock:
+            aggregate = self._aggregates.get(key)
+            if aggregate is None:
+                aggregate = _AggregateMetrics(
+                    endpoint_id=endpoint.id,
+                    model=model,
+                    cache_namespace=cache_namespace,
+                )
+                self._aggregates[key] = aggregate
+            field_name = {
+                "attempt": "attempts",
+                "success": "successes",
+                "failure": "failures",
+                "retry": "retries",
+                "circuit_rejected": "circuit_rejections",
+                "circuit_opened": "circuit_opened",
+                "fallback": "fallback_switches",
+            }.get(event)
+            if field_name:
+                setattr(aggregate, field_name, getattr(aggregate, field_name) + 1)
+            if status_code is not None:
+                status_key = str(status_code)
+                aggregate.http_statuses[status_key] = aggregate.http_statuses.get(status_key, 0) + 1
+
+    def snapshot_all(self) -> Dict[str, Any]:
+        with self._lock:
+            endpoints = {}
+            for endpoint_key, metrics in self._metrics.items():
+                circuit = self._circuits.setdefault(endpoint_key, _CircuitState())
+                endpoints[endpoint_key] = {
+                    "state": circuit.state,
+                    "consecutive_failures": circuit.consecutive_failures,
+                    **vars(metrics),
+                }
+            aggregates = []
+            for metrics in self._aggregates.values():
+                row = vars(metrics).copy()
+                row["http_statuses"] = dict(metrics.http_statuses)
+                row["success_rate"] = (
+                    metrics.successes / metrics.attempts
+                    if metrics.attempts
+                    else 0.0
+                )
+                aggregates.append(row)
+            aggregates.sort(key=lambda item: (item["endpoint_id"], item["model"], item["cache_namespace"]))
+            return {"endpoints": endpoints, "aggregates": aggregates}
 
 
 _PROCESS_LLM_RUNTIME: Optional[LLMRuntime] = None
@@ -308,6 +393,10 @@ def get_process_llm_runtime(
                 half_open_max_probes=half_open_max_probes,
             )
         return _PROCESS_LLM_RUNTIME
+
+
+def peek_process_llm_runtime() -> Optional[LLMRuntime]:
+    return _PROCESS_LLM_RUNTIME
 
 
 # ========== 工具：拆 system / 非 system ==========
@@ -356,6 +445,24 @@ def extract_cached_tokens(response: Dict[str, Any]) -> int:
 _RETRYABLE_HTTP_STATUSES = {408, 425, 429, 500, 502, 503, 504}
 
 
+def parse_retry_after(value: Optional[str], *, now: Optional[datetime] = None) -> Optional[float]:
+    if not value:
+        return None
+    raw = value.strip()
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        pass
+    try:
+        retry_at = parsedate_to_datetime(raw)
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=UTC)
+        current = now or datetime.now(UTC)
+        return max(0.0, (retry_at - current).total_seconds())
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 class LLMClient:
     """对 Responses 风格流式接口的薄封装。"""
 
@@ -369,12 +476,16 @@ class LLMClient:
         model_timeout_map: Optional[Dict[str, float]] = None,
         max_attempts: int = 3,
         max_attempts_per_endpoint: Optional[int] = None,
+        attempt_budgets: Optional[Dict[str, int]] = None,
         backoff_schedule: Sequence[float] = (0.6, 1.8),
+        jitter_ratio: float = 0.2,
         retryable_http: Optional[Sequence[int]] = None,
         add_log: Optional[Callable[..., Any]] = None,
         http_client_factory=None,
         runtime: Optional[LLMRuntime] = None,
         should_abort: Optional[Callable[[], bool]] = None,
+        sleep_fn: Callable[[float], Any] = asyncio.sleep,
+        random_fn: Callable[[], float] = random.random,
     ) -> None:
         if endpoints is None:
             endpoints = [
@@ -405,13 +516,24 @@ class LLMClient:
         self.model_timeout_map = dict(model_timeout_map or {})
         configured_attempts = max_attempts_per_endpoint if max_attempts_per_endpoint is not None else max_attempts
         self.max_attempts = max(1, int(configured_attempts))
+        self.attempt_budgets = {
+            "realtime": self.max_attempts,
+            "background": 1,
+            **{
+                str(key): max(1, int(value))
+                for key, value in (attempt_budgets or {}).items()
+            },
+        }
         self.backoff_schedule = tuple(backoff_schedule)
+        self.jitter_ratio = max(0.0, float(jitter_ratio))
         self.retryable_http = set(int(status) for status in (retryable_http or _RETRYABLE_HTTP_STATUSES))
         self._add_log = add_log
         # 测试用：注入 httpx.AsyncClient 工厂（通常返回 AsyncClient(transport=MockTransport(...))).
         self._http_client_factory = http_client_factory or (lambda: httpx.AsyncClient())
         self.runtime = runtime or LLMRuntime()
         self._should_abort = should_abort
+        self._sleep = sleep_fn
+        self._random = random_fn
 
     def timeout_for(self, model: str) -> float:
         return float(self.model_timeout_map.get(model, self.default_timeout))
@@ -432,6 +554,7 @@ class LLMClient:
         response_format: Optional[str] = None,
         json_schema_name: Optional[str] = None,
         endpoint: Optional[Endpoint] = None,
+        cache_namespace: str = "generic",
     ) -> LLMResult:
         """单次调用；失败抛 LLMError 子类。"""
         selected_endpoint = endpoint or (self.endpoints[0] if self.endpoints else None)
@@ -465,8 +588,15 @@ class LLMClient:
         try:
             allowed, circuit_state = self.runtime.begin_endpoint_request(selected_endpoint.runtime_key)
             if not allowed:
+                self.runtime.record_event(
+                    selected_endpoint,
+                    model,
+                    cache_namespace,
+                    "circuit_rejected",
+                )
                 raise LLMCircuitOpenError(selected_endpoint.id, circuit_state)
             request_began = True
+            self.runtime.record_event(selected_endpoint, model, cache_namespace, "attempt")
             try:
                 async with self._http_client_factory() as client:
                     async with client.stream(
@@ -491,6 +621,7 @@ class LLMClient:
                             raise LLMHttpError(
                                 resp.status_code,
                                 f"HTTP {resp.status_code}: {body_snippet}".strip(),
+                                retry_after_seconds=parse_retry_after(resp.headers.get("Retry-After")),
                             )
                         completed, created = await self._consume_sse(resp)
             except httpx.TimeoutException as e:
@@ -515,13 +646,29 @@ class LLMClient:
             )
         except BaseException as exc:
             if request_began:
+                status_code = getattr(exc, "status_code", None)
+                self.runtime.record_event(
+                    selected_endpoint,
+                    model,
+                    cache_namespace,
+                    "failure",
+                    status_code=status_code,
+                )
                 if self._trips_circuit(exc):
-                    self.runtime.record_failure(selected_endpoint.runtime_key)
+                    opened = self.runtime.record_failure(selected_endpoint.runtime_key)
+                    if opened:
+                        self.runtime.record_event(
+                            selected_endpoint,
+                            model,
+                            cache_namespace,
+                            "circuit_opened",
+                        )
                 else:
                     self.runtime.record_inconclusive_probe(selected_endpoint.runtime_key)
             raise
         else:
             self.runtime.record_success(selected_endpoint.runtime_key)
+            self.runtime.record_event(selected_endpoint, model, cache_namespace, "success")
             return result
         finally:
             request_seconds = max(0.0, time.monotonic() - request_started) if request_began else 0.0
@@ -544,16 +691,17 @@ class LLMClient:
         max_output_tokens: Optional[int] = None,
         response_format: Optional[str] = None,
         json_schema_name: Optional[str] = None,
+        request_class: str = "realtime",
+        cache_namespace: str = "generic",
     ) -> LLMResult:
         """带端点级退避重试；当前端点耗尽后降级到下一端点。"""
         last_exc: Optional[LLMError] = None
+        max_attempts = self.attempt_budgets.get(request_class, self.max_attempts)
         for endpoint_index, endpoint in enumerate(self.endpoints):
-            for attempt in range(self.max_attempts):
+            retry_delay = 0.0
+            for attempt in range(max_attempts):
                 if attempt > 0:
-                    # backoff_schedule 长度不足时取最后一个值兜底
-                    delays = self.backoff_schedule or (0.6,)
-                    delay = delays[min(attempt - 1, len(delays) - 1)]
-                    await asyncio.sleep(delay)
+                    await self._sleep(retry_delay)
                 try:
                     return await self.complete(
                         model=model,
@@ -565,6 +713,7 @@ class LLMClient:
                         response_format=response_format,
                         json_schema_name=json_schema_name,
                         endpoint=endpoint,
+                        cache_namespace=cache_namespace,
                     )
                 except LLMCircuitOpenError as e:
                     last_exc = e
@@ -578,20 +727,19 @@ class LLMClient:
                     last_exc = e
                     if e.status_code not in self.retryable_http:
                         raise
-                    logger.warning(
-                        "llm endpoint=%s http %s, retrying (%d/%d): %s",
-                        endpoint.id, e.status_code, attempt + 1, self.max_attempts, e,
-                    )
+                    if attempt + 1 < max_attempts:
+                        retry_delay = self._retry_delay(attempt + 1, e)
+                        self._log_retry(endpoint, model, cache_namespace, attempt + 1, max_attempts, retry_delay, e)
                 except (LLMTimeoutError, LLMNetworkError, LLMProtocolError) as e:
                     last_exc = e
-                    logger.warning(
-                        "llm endpoint=%s %s, retrying (%d/%d): %s",
-                        endpoint.id, type(e).__name__, attempt + 1, self.max_attempts, e,
-                    )
+                    if attempt + 1 < max_attempts:
+                        retry_delay = self._retry_delay(attempt + 1, e)
+                        self._log_retry(endpoint, model, cache_namespace, attempt + 1, max_attempts, retry_delay, e)
 
             next_endpoint = self.endpoints[endpoint_index + 1] if endpoint_index + 1 < len(self.endpoints) else None
             if next_endpoint is not None:
-                self._log_endpoint_failure(endpoint, next_endpoint, model, last_exc)
+                self.runtime.record_event(endpoint, model, cache_namespace, "fallback")
+                self._log_endpoint_failure(endpoint, next_endpoint, model, cache_namespace, last_exc)
         assert last_exc is not None  # 进了循环就不可能没有异常
         raise last_exc
 
@@ -601,11 +749,55 @@ class LLMClient:
             return True
         return isinstance(error, LLMHttpError) and error.status_code in {502, 503, 504}
 
+    def _retry_delay(self, attempt: int, error: Optional[LLMError]) -> float:
+        delays = self.backoff_schedule or (0.6,)
+        base_delay = float(delays[min(attempt - 1, len(delays) - 1)])
+        jitter = base_delay * self.jitter_ratio * max(0.0, min(1.0, float(self._random())))
+        retry_after = getattr(error, "retry_after_seconds", None)
+        return max(base_delay + jitter, float(retry_after or 0.0))
+
+    def _log_retry(
+        self,
+        endpoint: Endpoint,
+        model: str,
+        cache_namespace: str,
+        attempt: int,
+        max_attempts: int,
+        delay: float,
+        error: LLMError,
+    ) -> None:
+        self.runtime.record_event(endpoint, model, cache_namespace, "retry")
+        logger.warning(
+            "llm_retry endpoint=%s model=%s namespace=%s attempt=%d/%d delay=%.3fs error=%s status=%s",
+            endpoint.id,
+            model,
+            cache_namespace,
+            attempt,
+            max_attempts,
+            delay,
+            type(error).__name__,
+            getattr(error, "status_code", None),
+            extra={
+                "llm_event": {
+                    "event": "retry",
+                    "endpoint": endpoint.id,
+                    "model": model,
+                    "cache_namespace": cache_namespace,
+                    "attempt": attempt,
+                    "max_attempts": max_attempts,
+                    "delay_seconds": delay,
+                    "error_type": type(error).__name__,
+                    "status_code": getattr(error, "status_code", None),
+                }
+            },
+        )
+
     def _log_endpoint_failure(
         self,
         from_endpoint: Endpoint,
         to_endpoint: Endpoint,
         model: str,
+        cache_namespace: str,
         error: Optional[LLMError],
     ) -> None:
         if self._add_log is None:
@@ -617,19 +809,20 @@ class LLMClient:
             "from_endpoint": from_endpoint.id,
             "to_endpoint": to_endpoint.id,
             "model": model,
+            "cache_namespace": cache_namespace,
             "error_type": error_type,
             "error": str(error) if error else "",
             "status_code": status_code,
         }
         try:
             self._add_log(
-                "llm_failure",
+                "llm_trace",
                 f"endpoint={from_endpoint.id} failed, failover to {to_endpoint.id}: {error_type}",
                 is_public=False,
                 meta=meta,
             )
         except TypeError:
-            self._add_log("llm_failure", meta["error"], meta=meta)
+            self._add_log("llm_trace", meta["error"], meta=meta)
 
     # ---------- SSE 解析 ----------
 

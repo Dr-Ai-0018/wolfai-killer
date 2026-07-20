@@ -332,6 +332,8 @@ class ApiSmokeTests(unittest.TestCase):
         self.assertEqual(health.status_code, 200)
         self.assertTrue(health.json()["api_reachable"])
         self.assertIn("db_writable", health.json())
+        self.assertIn("llm_runtime", health.json())
+        self.assertIn("aggregates", health.json()["llm_runtime"])
 
         logs = self.client.get("/api/admin/telemetry/logs?log_type=llm_failure&search=timeout", headers=headers)
         self.assertEqual(logs.status_code, 200)

@@ -71,6 +71,7 @@ class _LLMMixin:
                 instructions=instructions,
                 input_messages=input_messages,
                 prompt_cache_key=prompt_cache_key,
+                cache_namespace=cache_namespace,
                 **llm_params,
             )
         except LLMError as e:
