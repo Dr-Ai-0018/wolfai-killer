@@ -54,28 +54,36 @@ class DummyEngine:
 class DummyGameManager:
     def __init__(self, engine=None):
         self.engine = engine
+        self.start_calls = []
+        self.resume_calls = []
+        self.stop_calls = []
 
     def get_game(self, _game_id: str):
         return self.engine
+
+    def start_engine(self, engine):
+        self.start_calls.append(engine)
+        return True
+
+    def resume_engine(self, engine):
+        self.resume_calls.append(engine)
+        engine.resume()
+        return True
+
+    async def stop_engine_task(self, game_id):
+        self.stop_calls.append(game_id)
+        return True
 
 
 class AppGameControlTests(unittest.IsolatedAsyncioTestCase):
     async def test_start_game_response_schedules_engine_start(self):
         engine = DummyEngine()
-        scheduled = []
+        manager = DummyGameManager(engine)
 
-        def fake_spawn(coro, spawned_engine, *, label):
-            scheduled.append((coro, spawned_engine, label))
-            coro.close()
-            return object()
-
-        with mock.patch("app.services.game_control.spawn_engine_task", side_effect=fake_spawn):
-            payload = await start_game_response(DummyGameManager(engine), "game-1")
+        payload = await start_game_response(manager, "game-1")
 
         self.assertEqual(payload, {"success": True, "message": "Game started"})
-        self.assertEqual(len(scheduled), 1)
-        self.assertIs(scheduled[0][1], engine)
-        self.assertEqual(scheduled[0][2], "game_start")
+        self.assertEqual(manager.start_calls, [engine])
 
     async def test_pause_resume_and_submit_action_responses(self):
         engine = DummyEngine(waiting_for_human=3, submit_result=True)
@@ -87,6 +95,7 @@ class AppGameControlTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(engine.pause_called)
         self.assertTrue(engine.resume_called)
+        self.assertEqual(manager.resume_calls, [engine])
         self.assertEqual(engine.submit_calls, [(3, {"target": 5})])
         self.assertEqual(pause_payload, {"success": True, "message": "Game paused"})
         self.assertEqual(resume_payload, {"success": True, "message": "对局已继续"})
@@ -94,7 +103,8 @@ class AppGameControlTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_terminate_game_response_ends_game_and_clears_pending_action(self):
         engine = DummyEngine(waiting_for_human=3)
-        payload = await terminate_game_response(DummyGameManager(engine), "game-1")
+        manager = DummyGameManager(engine)
+        payload = await terminate_game_response(manager, "game-1")
 
         self.assertEqual(payload, {"success": True, "message": "对局已终止"})
         self.assertEqual(engine.end_calls, ["手动终止"])
@@ -102,15 +112,18 @@ class AppGameControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(engine.human_action_type)
         self.assertEqual(engine.human_action_options, {})
         engine.human_response_event.set.assert_called_once()
+        self.assertEqual(manager.stop_calls, ["game-1"])
 
     async def test_terminate_game_response_is_idempotent_for_ended_game(self):
         engine = DummyEngine()
         engine.phase.value = "ended"
+        manager = DummyGameManager(engine)
 
-        payload = await terminate_game_response(DummyGameManager(engine), "game-1")
+        payload = await terminate_game_response(manager, "game-1")
 
         self.assertEqual(payload, {"success": True, "message": "对局已结束"})
         self.assertEqual(engine.end_calls, [])
+        self.assertEqual(manager.stop_calls, ["game-1"])
 
     async def test_missing_game_still_raises_http_exception(self):
         with self.assertRaises(HTTPException):

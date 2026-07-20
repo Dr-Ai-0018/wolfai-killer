@@ -10,7 +10,7 @@ import os
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Coroutine, Dict, List, Optional
 
 import yaml
 from fastapi import WebSocket
@@ -237,6 +237,7 @@ class GameManager:
         self.base_dir = base_dir
         self.games: Dict[str, GameEngine] = {}
         self.connections: Dict[str, Dict[int, WebSocket]] = {}
+        self.game_tasks: Dict[str, asyncio.Task] = {}
         self.config: Dict[str, Any] = {}
         self.stats_manager = stats_manager
 
@@ -307,6 +308,72 @@ class GameManager:
         if game_id in self.connections and seat in self.connections[game_id]:
             del self.connections[game_id][seat]
 
+    def has_running_task(self, game_id: str) -> bool:
+        task = self.game_tasks.get(game_id)
+        return task is not None and not task.done()
+
+    def _ensure_game_task(
+        self,
+        engine: GameEngine,
+        *,
+        label: str,
+        coro_factory: Callable[[], Coroutine[Any, Any, Any]],
+    ) -> bool:
+        if self.has_running_task(engine.game_id):
+            return False
+        task = spawn_engine_task(coro_factory(), engine, label=label)
+        self.game_tasks[engine.game_id] = task
+        task.add_done_callback(
+            lambda completed, game_id=engine.game_id: self._clear_game_task(game_id, completed)
+        )
+        return True
+
+    def _clear_game_task(self, game_id: str, completed: asyncio.Task) -> None:
+        if self.game_tasks.get(game_id) is completed:
+            self.game_tasks.pop(game_id, None)
+
+    def start_engine(self, engine: GameEngine) -> bool:
+        phase = getattr(engine.phase, "value", engine.phase)
+        if phase != GamePhase.WAITING.value:
+            return False
+        return self._ensure_game_task(
+            engine,
+            label="game_start",
+            coro_factory=engine.start,
+        )
+
+    def resume_engine(self, engine: GameEngine) -> bool:
+        engine.resume()
+        phase = getattr(engine.phase, "value", engine.phase)
+        if phase in {GamePhase.WAITING.value, GamePhase.ENDED.value}:
+            return False
+        return self._ensure_game_task(
+            engine,
+            label="game_resume",
+            coro_factory=lambda: self._resume_recovered_game(engine),
+        )
+
+    async def stop_engine_task(self, game_id: str) -> bool:
+        task = self.game_tasks.get(game_id)
+        if task is None:
+            return False
+        if task.done():
+            self.game_tasks.pop(game_id, None)
+            return False
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        if self.game_tasks.get(game_id) is task:
+            self.game_tasks.pop(game_id, None)
+        return True
+
+    async def shutdown(self) -> None:
+        tasks = [task for task in self.game_tasks.values() if not task.done()]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self.game_tasks.clear()
+
     async def recover_active_games(self, broadcast: Optional[Callable] = None) -> int:
         recovered = 0
         auto_resumed = 0
@@ -340,8 +407,12 @@ class GameManager:
                 self.connections.setdefault(engine.game_id, {})
                 if decision.action == RecoveryAction.PAUSED_STALE:
                     engine.paused = True
-                if decision.action in {RecoveryAction.AUTO_RESUME, RecoveryAction.PAUSED_STALE}:
-                    spawn_engine_task(self._resume_recovered_game(engine), engine, label="game_recover")
+                if decision.action == RecoveryAction.AUTO_RESUME:
+                    self._ensure_game_task(
+                        engine,
+                        label="game_recover",
+                        coro_factory=lambda recovered_engine=engine: self._resume_recovered_game(recovered_engine),
+                    )
                 if decision.action == RecoveryAction.AUTO_RESUME:
                     auto_resumed += 1
                 recovered += 1

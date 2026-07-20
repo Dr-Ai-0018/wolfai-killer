@@ -1,3 +1,4 @@
+import asyncio
 import json
 import pathlib
 import sys
@@ -126,6 +127,75 @@ class AppManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(manager.connections["game-1"][1].messages), 2)
         self.assertEqual(len(manager.connections["game-1"][2].messages), 1)
 
+    async def test_game_task_registry_prevents_duplicates_and_clears_completion(self):
+        manager = GameManager(str(ROOT))
+        engine = GameEngine("task-owned", {"api": {"api_key": "sk-test"}})
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def controlled_start():
+            started.set()
+            await release.wait()
+
+        engine.start = controlled_start  # type: ignore[method-assign]
+
+        self.assertTrue(manager.start_engine(engine))
+        await started.wait()
+        self.assertTrue(manager.has_running_task(engine.game_id))
+        self.assertFalse(manager.start_engine(engine))
+
+        release.set()
+        await manager.game_tasks[engine.game_id]
+        await asyncio.sleep(0)
+        self.assertFalse(manager.has_running_task(engine.game_id))
+
+    async def test_stop_and_shutdown_cancel_owned_tasks(self):
+        manager = GameManager(str(ROOT))
+        engines = [
+            GameEngine("cancel-one", {"api": {"api_key": "sk-test"}}),
+            GameEngine("cancel-two", {"api": {"api_key": "sk-test"}}),
+        ]
+        releases = {engine.game_id: asyncio.Event() for engine in engines}
+
+        for engine in engines:
+            async def controlled_start(target=engine):
+                await releases[target.game_id].wait()
+
+            engine.start = controlled_start  # type: ignore[method-assign]
+            self.assertTrue(manager.start_engine(engine))
+
+        self.assertTrue(await manager.stop_engine_task("cancel-one"))
+        self.assertNotIn("cancel-one", manager.game_tasks)
+        self.assertIn("cancel-two", manager.game_tasks)
+
+        await manager.shutdown()
+        self.assertEqual(manager.game_tasks, {})
+
+    async def test_resume_engine_creates_one_task_for_loaded_paused_game(self):
+        manager = GameManager(str(ROOT))
+        engine = GameEngine("resume-loaded", {"api": {"api_key": "sk-test"}})
+        engine.phase = GamePhase.DAY
+        engine.paused = True
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def controlled_resume(target):
+            self.assertIs(target, engine)
+            started.set()
+            await release.wait()
+
+        manager._resume_recovered_game = controlled_resume  # type: ignore[method-assign]
+
+        self.assertTrue(manager.resume_engine(engine))
+        await started.wait()
+        self.assertFalse(engine.paused)
+        self.assertFalse(manager.resume_engine(engine))
+
+        release.set()
+        await manager.game_tasks[engine.game_id]
+        await asyncio.sleep(0)
+        self.assertFalse(manager.has_running_task(engine.game_id))
+
     async def test_recover_active_games_loads_waiting_without_scheduling(self):
         manager = GameManager(str(ROOT))
         manager.config = {"api": {"api_key": "sk-test"}}
@@ -153,7 +223,9 @@ class AppManagerTests(unittest.IsolatedAsyncioTestCase):
         def fake_spawn(coro, engine, *, label):
             scheduled.append((coro, engine.game_id, label))
             coro.close()
-            return object()
+            task = mock.Mock(spec=asyncio.Task)
+            task.done.return_value = False
+            return task
 
         with mock.patch("app.services.game_manager.spawn_engine_task", side_effect=fake_spawn):
             recovered = await manager.recover_active_games()
@@ -204,17 +276,15 @@ class AppManagerTests(unittest.IsolatedAsyncioTestCase):
         def fake_spawn(coro, engine, *, label):
             scheduled.append((engine, label))
             coro.close()
-            return object()
+            task = mock.Mock(spec=asyncio.Task)
+            task.done.return_value = False
+            return task
 
         with mock.patch("app.services.game_manager.spawn_engine_task", side_effect=fake_spawn):
             recovered = await manager.recover_active_games()
 
         self.assertEqual(recovered, 3)
-        self.assertEqual([engine.game_id for engine, _ in scheduled], [
-            "recover-recent",
-            "recover-stale",
-            "recover-over-limit",
-        ])
+        self.assertEqual([engine.game_id for engine, _ in scheduled], ["recover-recent"])
         self.assertFalse(manager.games["recover-recent"].paused)
         self.assertTrue(manager.games["recover-stale"].paused)
         self.assertTrue(manager.games["recover-over-limit"].paused)
@@ -244,7 +314,9 @@ class AppManagerTests(unittest.IsolatedAsyncioTestCase):
 
         def fake_spawn(coro, engine, *, label):
             coro.close()
-            return object()
+            task = mock.Mock(spec=asyncio.Task)
+            task.done.return_value = False
+            return task
 
         with mock.patch("app.services.game_manager.spawn_engine_task", side_effect=fake_spawn):
             recovered = await manager.recover_active_games()

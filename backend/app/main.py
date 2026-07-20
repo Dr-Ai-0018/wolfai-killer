@@ -39,8 +39,11 @@ async def lifespan(app: FastAPI):
     recovered = await game_manager.recover_active_games()
     print(f"恢复了 {recovered} 个对局")
     print("月夜狼人杀服务已启动")
-    yield
-    print("月夜狼人杀服务正在关闭...")
+    try:
+        yield
+    finally:
+        print("月夜狼人杀服务正在关闭...")
+        await game_manager.shutdown()
 
 
 app = FastAPI(

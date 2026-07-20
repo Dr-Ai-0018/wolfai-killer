@@ -6,26 +6,27 @@ from typing import Any, Dict
 
 from app.services.control import build_success_response, submit_waiting_human_action
 from app.services.god_mode import get_engine_or_404
-from app.services.task_runner import spawn_engine_task
 
 
 async def start_game_response(game_manager: Any, game_id: str) -> Dict[str, Any]:
     """启动对局并返回统一响应。"""
     engine = get_engine_or_404(game_manager, game_id)
-    spawn_engine_task(engine.start(), engine, label="game_start")
-    return build_success_response("Game started")
+    created = game_manager.start_engine(engine)
+    return build_success_response("Game started" if created else "对局已启动或当前状态不可重复启动")
 
 
 async def terminate_game_response(game_manager: Any, game_id: str) -> Dict[str, Any]:
     """手动终止对局并走统一结束广播/归档路径。"""
     engine = get_engine_or_404(game_manager, game_id)
     if getattr(engine.phase, "value", engine.phase) == "ended":
+        await game_manager.stop_engine_task(game_id)
         return build_success_response("对局已结束")
     engine.waiting_for_human = None
     engine.human_action_type = None
     engine.human_action_options = {}
-    await engine.end_game("手动终止")
     engine.human_response_event.set()
+    await game_manager.stop_engine_task(game_id)
+    await engine.end_game("手动终止")
     return build_success_response("对局已终止")
 
 
@@ -39,7 +40,7 @@ def pause_game_response(game_manager: Any, game_id: str) -> Dict[str, Any]:
 def resume_game_response(game_manager: Any, game_id: str) -> Dict[str, Any]:
     """继续对局并返回统一响应。"""
     engine = get_engine_or_404(game_manager, game_id)
-    engine.resume()
+    game_manager.resume_engine(engine)
     return build_success_response("对局已继续")
 
 
