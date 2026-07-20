@@ -169,6 +169,34 @@ class SqliteRepoBasicTests(unittest.TestCase):
                 self.assertFalse(game.is_active)
                 self.assertEqual(game.meta["recovery_failure"][0]["reason"], "boom")
 
+    def test_abandon_recovery_is_idempotent_and_preserves_snapshot_without_winner(self):
+        with _RepoCtx() as repo:
+            snapshot = {
+                "game_id": "stale-game",
+                "phase": "day",
+                "total_players": 7,
+                "day_count": 1,
+                "winner": None,
+            }
+            repo.save_snapshot("stale-game", snapshot, datetime(2026, 7, 13, 9, 15, tzinfo=UTC))
+
+            first = repo.abandon_recovery("stale-game", "stale_snapshot")
+            second = repo.abandon_recovery("stale-game", "ignored_second_reason")
+
+            self.assertTrue(first["changed"])
+            self.assertFalse(first["is_active"])
+            self.assertEqual(first["recovery_abandoned_reason"], "stale_snapshot")
+            self.assertFalse(second["changed"])
+            self.assertEqual(second["recovery_abandoned_at"], first["recovery_abandoned_at"])
+            self.assertEqual(second["recovery_abandoned_reason"], "stale_snapshot")
+            self.assertEqual(repo.load_active_snapshots(), [])
+            with Session(repo.engine) as session:
+                game = session.get(Game, "stale-game")
+                self.assertEqual(game.snapshot, snapshot)
+                self.assertIsNone(game.winner_camp)
+                self.assertIsNone(game.ended_at)
+                self.assertEqual(game.meta["recovery_abandoned_reason"], "stale_snapshot")
+
 
 class SqliteRepoAggregationTests(unittest.TestCase):
     def test_role_stats_counts_games_wins_deaths(self):

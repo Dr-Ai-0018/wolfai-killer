@@ -28,6 +28,7 @@ class GameRepository(Protocol):
     def save_snapshot(self, game_id: str, snapshot: Dict[str, Any], at: datetime) -> None: ...
     def load_active_snapshots(self) -> List[Dict[str, Any]]: ...
     def mark_recovery_failed(self, game_id: str, reason: str) -> None: ...
+    def abandon_recovery(self, game_id: str, reason: str) -> Optional[Dict[str, Any]]: ...
     def get_overview(self) -> Dict[str, Any]: ...
     def get_role_stats(self) -> Dict[str, Any]: ...
     def get_personality_stats(self) -> Dict[str, Any]: ...
@@ -356,6 +357,49 @@ class SqliteGameRepository:
             game.meta = meta
             game.is_active = False
             session.commit()
+
+    def abandon_recovery(self, game_id: str, reason: str) -> Optional[Dict[str, Any]]:
+        """Deactivate a recoverable snapshot without recording a fake winner or deleting evidence."""
+        cleaned_game_id = str(game_id or "").strip()
+        cleaned_reason = str(reason or "").strip()
+        if not cleaned_game_id:
+            raise ValueError("abandon_recovery 缺少 game_id")
+        if not cleaned_reason:
+            raise ValueError("abandon_recovery 缺少 reason")
+
+        with Session(self.engine) as session:
+            game = session.get(Game, cleaned_game_id)
+            if game is None:
+                return None
+            if game.snapshot is None:
+                raise ValueError("对局没有可放弃的恢复快照")
+
+            meta = dict(game.meta or {})
+            existing_at = meta.get("recovery_abandoned_at")
+            existing_reason = meta.get("recovery_abandoned_reason")
+            changed = bool(game.is_active)
+            if changed:
+                abandoned_at = _serialize_dt(datetime.now(UTC))
+                meta["recovery_abandoned_at"] = abandoned_at
+                meta["recovery_abandoned_reason"] = cleaned_reason
+                game.meta = meta
+                game.is_active = False
+                session.add(game)
+                session.commit()
+            else:
+                abandoned_at = existing_at
+
+            snapshot = dict(game.snapshot or {})
+            return {
+                "game_id": game.id,
+                "changed": changed,
+                "is_active": bool(game.is_active),
+                "phase": snapshot.get("phase"),
+                "snapshot_at": _serialize_dt(_ensure_utc(game.snapshot_at)),
+                "total_players": int(game.total_players or snapshot.get("total_players") or 0),
+                "recovery_abandoned_at": abandoned_at,
+                "recovery_abandoned_reason": cleaned_reason if changed else existing_reason,
+            }
 
     # ---------- 聚合查询 ----------
 
