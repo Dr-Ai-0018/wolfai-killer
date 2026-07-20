@@ -17,9 +17,11 @@ if BACKEND_DIR not in sys.path:
 
 from app.services.llm_client import (  # noqa: E402
     Endpoint,
+    LLMCircuitOpenError,
     LLMClient,
     LLMHttpError,
     LLMProtocolError,
+    LLMRuntime,
     LLMTimeoutError,
 )
 
@@ -41,7 +43,14 @@ def _sse_completed(text: str = "5") -> bytes:
     return ("".join(blocks)).encode("utf-8")
 
 
-def _make_client(handler, *, backoff_schedule=(0.0, 0.0), max_attempts: int = 3) -> LLMClient:
+def _make_client(
+    handler,
+    *,
+    backoff_schedule=(0.0, 0.0),
+    max_attempts: int = 3,
+    runtime: LLMRuntime | None = None,
+    should_abort=None,
+) -> LLMClient:
     transport = httpx.MockTransport(handler)
     return LLMClient(
         api_base_url="https://example.test/v1",
@@ -50,6 +59,8 @@ def _make_client(handler, *, backoff_schedule=(0.0, 0.0), max_attempts: int = 3)
         max_attempts=max_attempts,
         backoff_schedule=backoff_schedule,
         http_client_factory=lambda: httpx.AsyncClient(transport=transport),
+        runtime=runtime or LLMRuntime(circuit_failure_threshold=99),
+        should_abort=should_abort,
     )
 
 
@@ -176,7 +187,7 @@ class LLMClientRetryTests(unittest.TestCase):
                 prompt_cache_key="k",
             ))
 
-    def test_primary_three_failures_fails_over_to_fallback(self):
+    def test_primary_circuit_opens_then_fails_over_to_fallback(self):
         attempts = {"primary": 0, "fallback": 0}
         logs = []
 
@@ -197,6 +208,7 @@ class LLMClientRetryTests(unittest.TestCase):
             backoff_schedule=(0.0, 0.0),
             add_log=lambda *args, **kwargs: logs.append((args, kwargs)),
             http_client_factory=lambda: httpx.AsyncClient(transport=transport),
+            runtime=LLMRuntime(circuit_failure_threshold=2),
         )
 
         result = _run(client.complete_with_retry(
@@ -205,7 +217,7 @@ class LLMClientRetryTests(unittest.TestCase):
         ))
 
         self.assertEqual(result.text, "fallback-ok")
-        self.assertEqual(attempts, {"primary": 3, "fallback": 1})
+        self.assertEqual(attempts, {"primary": 2, "fallback": 1})
         self.assertEqual(logs[0][0][0], "llm_failure")
         self.assertEqual(logs[0][1]["meta"]["from_endpoint"], "primary")
         self.assertEqual(logs[0][1]["meta"]["to_endpoint"], "backup")
@@ -226,6 +238,7 @@ class LLMClientRetryTests(unittest.TestCase):
             max_attempts_per_endpoint=2,
             backoff_schedule=(0.0,),
             http_client_factory=lambda: httpx.AsyncClient(transport=transport),
+            runtime=LLMRuntime(circuit_failure_threshold=99),
         )
 
         with self.assertRaises(LLMTimeoutError) as cm:
@@ -235,6 +248,142 @@ class LLMClientRetryTests(unittest.TestCase):
             ))
         self.assertIn("still slow", str(cm.exception))
         self.assertEqual(attempts["n"], 4)
+
+
+class LLMSharedRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    @staticmethod
+    def _request(client: LLMClient):
+        return client.complete_with_retry(
+            model="m1",
+            instructions="",
+            input_messages=[{"role": "user", "content": "?"}],
+            prompt_cache_key="k",
+        )
+
+    async def test_shared_runtime_limits_outbound_concurrency_across_clients(self):
+        runtime = LLMRuntime(max_concurrent_requests=2, circuit_failure_threshold=99)
+        active = 0
+        max_active = 0
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal active, max_active
+            active += 1
+            max_active = max(max_active, active)
+            try:
+                await asyncio.sleep(0.03)
+                return httpx.Response(200, content=_sse_completed("ok"))
+            finally:
+                active -= 1
+
+        clients = [
+            _make_client(handler, max_attempts=1, runtime=runtime)
+            for _ in range(6)
+        ]
+        results = await asyncio.gather(*(self._request(client) for client in clients))
+
+        endpoint_key = clients[0].endpoints[0].runtime_key
+        snapshot = runtime.snapshot(endpoint_key)
+        self.assertEqual([result.text for result in results], ["ok"] * 6)
+        self.assertLessEqual(max_active, 2)
+        self.assertLessEqual(snapshot["max_active_requests"], 2)
+        self.assertEqual(snapshot["outbound_requests"], 6)
+        self.assertGreater(snapshot["queue_wait_seconds_total"], 0)
+        self.assertGreater(snapshot["request_seconds_total"], 0)
+
+    async def test_circuit_state_is_shared_and_stops_parallel_503_storm(self):
+        runtime = LLMRuntime(
+            max_concurrent_requests=1,
+            circuit_failure_threshold=2,
+            circuit_cooldown_seconds=60,
+        )
+        attempts = 0
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            await asyncio.sleep(0)
+            return httpx.Response(503, text="overloaded")
+
+        clients = [
+            _make_client(handler, max_attempts=3, runtime=runtime)
+            for _ in range(3)
+        ]
+        results = await asyncio.gather(
+            *(self._request(client) for client in clients),
+            return_exceptions=True,
+        )
+
+        endpoint_key = clients[0].endpoints[0].runtime_key
+        snapshot = runtime.snapshot(endpoint_key)
+        self.assertEqual(attempts, 2)
+        self.assertTrue(all(isinstance(result, LLMCircuitOpenError) for result in results))
+        self.assertEqual(snapshot["state"], "open")
+        self.assertEqual(snapshot["circuit_opened"], 1)
+        self.assertGreaterEqual(snapshot["circuit_rejected"], 3)
+
+    async def test_cooldown_allows_one_half_open_probe_and_success_closes_circuit(self):
+        now = [100.0]
+        runtime = LLMRuntime(
+            max_concurrent_requests=1,
+            circuit_failure_threshold=2,
+            circuit_cooldown_seconds=30,
+            clock=lambda: now[0],
+        )
+        attempts = 0
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            if attempts <= 2:
+                return httpx.Response(503, text="overloaded")
+            return httpx.Response(200, content=_sse_completed("recovered"))
+
+        client = _make_client(handler, max_attempts=3, runtime=runtime)
+        with self.assertRaises(LLMCircuitOpenError):
+            await self._request(client)
+
+        endpoint_key = client.endpoints[0].runtime_key
+        self.assertEqual(runtime.snapshot(endpoint_key)["state"], "open")
+        now[0] += 31
+
+        result = await self._request(client)
+        self.assertEqual(result.text, "recovered")
+        self.assertEqual(attempts, 3)
+        self.assertEqual(runtime.snapshot(endpoint_key)["state"], "closed")
+
+    async def test_paused_game_aborts_while_waiting_for_shared_slot(self):
+        runtime = LLMRuntime(max_concurrent_requests=1, circuit_failure_threshold=99)
+        first_started = asyncio.Event()
+        release_first = asyncio.Event()
+        paused = False
+        attempts = 0
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            first_started.set()
+            await release_first.wait()
+            return httpx.Response(200, content=_sse_completed("ok"))
+
+        first = _make_client(handler, max_attempts=1, runtime=runtime)
+        queued = _make_client(
+            handler,
+            max_attempts=1,
+            runtime=runtime,
+            should_abort=lambda: paused,
+        )
+
+        first_task = asyncio.create_task(self._request(first))
+        await first_started.wait()
+        queued_task = asyncio.create_task(self._request(queued))
+        await asyncio.sleep(0.01)
+        paused = True
+        with self.assertRaises(asyncio.CancelledError):
+            await queued_task
+
+        release_first.set()
+        self.assertEqual((await first_task).text, "ok")
+        self.assertEqual(attempts, 1)
 
 
 class LLMClientConfigTests(unittest.TestCase):

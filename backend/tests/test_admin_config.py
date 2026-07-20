@@ -77,10 +77,16 @@ class AdminConfigTests(unittest.IsolatedAsyncioTestCase):
             "api_key_ref": "WEREWOLF_API_KEY",
         })
         self.assertEqual(api_config["fallbacks"], [])
+        self.assertEqual(api_config["max_concurrent_requests"], 4)
+        self.assertEqual(api_config["circuit_breaker"]["failure_threshold"], 2)
+        self.assertEqual(api_config["circuit_breaker"]["cooldown_seconds"], 30.0)
+        self.assertEqual(api_config["circuit_breaker"]["half_open_max_probes"], 1)
         self.assertEqual(api_config["retry_policy"]["max_attempts_per_endpoint"], 3)
         payload = build_gateway_payload(config, ["m1"])
         self.assertEqual(payload["primary"]["api_key_masked"], "***-old")
         self.assertEqual(payload["models"], ["m1"])
+        self.assertEqual(payload["max_concurrent_requests"], 4)
+        self.assertEqual(payload["circuit_breaker"]["failure_threshold"], 2)
 
     async def test_fetch_remote_model_ids_uses_existing_key_and_parses_payload(self):
         class FakeResponse:

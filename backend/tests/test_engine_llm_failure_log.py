@@ -34,6 +34,26 @@ def _build_engine() -> GameEngine:
 
 
 class EngineLLMFailureLogTests(unittest.TestCase):
+    def test_engines_share_process_llm_runtime(self):
+        config = {
+            "api": {
+                "base_url": "https://example.test",
+                "api_key": "sk-test",
+                "max_concurrent_requests": 2,
+                "circuit_breaker": {
+                    "failure_threshold": 3,
+                    "cooldown_seconds": 12,
+                    "half_open_max_probes": 1,
+                },
+            }
+        }
+        first = GameEngine("shared-runtime-1", config)
+        second = GameEngine("shared-runtime-2", config)
+
+        self.assertIs(first.llm_client.runtime, second.llm_client.runtime)
+        self.assertEqual(first.llm_client.runtime.max_concurrent_requests, 2)
+        self.assertEqual(first.llm_client.runtime.circuit_failure_threshold, 3)
+
     def test_timeout_writes_llm_failure_log(self):
         engine = _build_engine()
         engine.llm_client.complete_with_retry = AsyncMock(

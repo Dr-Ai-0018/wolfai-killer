@@ -7,7 +7,7 @@ from typing import Any, Callable, Dict, List, Optional
 from datetime import UTC, datetime
 
 from app.services.admin_config import ensure_gateway_config, resolve_api_key
-from app.services.llm_client import Endpoint, LLMClient
+from app.services.llm_client import Endpoint, LLMClient, get_process_llm_runtime
 from app.services.rules import ensure_rules_config
 from app.domain.catalog import (
     Camp,
@@ -364,6 +364,13 @@ class GameEngineBase:
         } if isinstance(self.model_timeout_map, dict) else {}
         self.models_pool = normalize_model_ids(config.get("models", DEFAULT_MODEL_POOL))
         retry_policy = api_config.get("retry_policy", {})
+        circuit_breaker = api_config.get("circuit_breaker", {})
+        llm_runtime = get_process_llm_runtime(
+            max_concurrent_requests=api_config.get("max_concurrent_requests", 4),
+            circuit_failure_threshold=circuit_breaker.get("failure_threshold", 2),
+            circuit_cooldown_seconds=circuit_breaker.get("cooldown_seconds", 30.0),
+            half_open_max_probes=circuit_breaker.get("half_open_max_probes", 1),
+        )
         endpoints = [
             Endpoint(
                 id="primary",
@@ -397,4 +404,6 @@ class GameEngineBase:
             backoff_schedule=retry_policy.get("backoff_seconds", (0.6, 1.8)),
             retryable_http=retry_policy.get("retryable_http"),
             add_log=self.add_log,
+            runtime=llm_runtime,
+            should_abort=lambda: self.paused or self.phase == GamePhase.ENDED,
         )

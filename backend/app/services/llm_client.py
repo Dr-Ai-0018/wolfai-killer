@@ -14,6 +14,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
@@ -49,6 +51,19 @@ class LLMProtocolError(LLMError):
     """SSE 解析失败 / 缺少 response.completed / JSON 损坏。"""
 
 
+class LLMCircuitOpenError(LLMError):
+    """目标 endpoint 已熔断，本次调用未发出网络请求。"""
+
+    def __init__(self, endpoint_id: str, state: str = "open") -> None:
+        super().__init__(f"endpoint {endpoint_id} circuit is {state}")
+        self.endpoint_id = endpoint_id
+        self.state = state
+
+
+class LLMRequestAbortedError(asyncio.CancelledError):
+    """对局在等待共享并发槽位时已暂停或终止。"""
+
+
 # ========== 返回结构 ==========
 
 
@@ -75,6 +90,224 @@ class Endpoint:
     def api_v1_base_url(self) -> str:
         base = (self.base_url or "").rstrip("/")
         return base if base.endswith("/v1") else f"{base}/v1"
+
+    @property
+    def runtime_key(self) -> str:
+        return f"{self.id}|{self.api_v1_base_url}"
+
+
+@dataclass
+class _CircuitState:
+    state: str = "closed"
+    consecutive_failures: int = 0
+    opened_at: float = 0.0
+    half_open_in_flight: int = 0
+
+
+@dataclass
+class _RuntimeMetrics:
+    queue_wait_seconds_total: float = 0.0
+    request_seconds_total: float = 0.0
+    slot_acquisitions: int = 0
+    outbound_requests: int = 0
+    active_requests: int = 0
+    max_active_requests: int = 0
+    circuit_opened: int = 0
+    circuit_rejected: int = 0
+
+
+class _SlotLease:
+    def __init__(self, runtime: "LLMRuntime", semaphore: asyncio.Semaphore, endpoint_key: str, queue_wait: float) -> None:
+        self.runtime = runtime
+        self.semaphore = semaphore
+        self.endpoint_key = endpoint_key
+        self.queue_wait = queue_wait
+        self.released = False
+
+    def release(self, request_seconds: float = 0.0) -> None:
+        if self.released:
+            return
+        self.released = True
+        self.runtime._release_slot(self.semaphore, self.endpoint_key, request_seconds)
+
+
+class LLMRuntime:
+    """单进程内由所有对局共享的并发闸门与 endpoint 熔断状态。"""
+
+    def __init__(
+        self,
+        *,
+        max_concurrent_requests: int = 4,
+        circuit_failure_threshold: int = 2,
+        circuit_cooldown_seconds: float = 30.0,
+        half_open_max_probes: int = 1,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.max_concurrent_requests = max(1, int(max_concurrent_requests))
+        self.circuit_failure_threshold = max(1, int(circuit_failure_threshold))
+        self.circuit_cooldown_seconds = max(0.0, float(circuit_cooldown_seconds))
+        self.half_open_max_probes = max(1, int(half_open_max_probes))
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._semaphores: Dict[asyncio.AbstractEventLoop, asyncio.Semaphore] = {}
+        self._circuits: Dict[str, _CircuitState] = {}
+        self._metrics: Dict[str, _RuntimeMetrics] = {}
+
+    def configure(
+        self,
+        *,
+        max_concurrent_requests: int,
+        circuit_failure_threshold: int,
+        circuit_cooldown_seconds: float,
+        half_open_max_probes: int = 1,
+    ) -> None:
+        """启动阶段刷新策略；不会清空已经积累的熔断状态。"""
+        with self._lock:
+            self.max_concurrent_requests = max(1, int(max_concurrent_requests))
+            self.circuit_failure_threshold = max(1, int(circuit_failure_threshold))
+            self.circuit_cooldown_seconds = max(0.0, float(circuit_cooldown_seconds))
+            self.half_open_max_probes = max(1, int(half_open_max_probes))
+
+    def _semaphore_for_running_loop(self) -> asyncio.Semaphore:
+        loop = asyncio.get_running_loop()
+        with self._lock:
+            semaphore = self._semaphores.get(loop)
+            if semaphore is None:
+                semaphore = asyncio.Semaphore(self.max_concurrent_requests)
+                self._semaphores[loop] = semaphore
+            return semaphore
+
+    def _metrics_for(self, endpoint_key: str) -> _RuntimeMetrics:
+        return self._metrics.setdefault(endpoint_key, _RuntimeMetrics())
+
+    async def acquire_slot(
+        self,
+        endpoint_key: str,
+        should_abort: Optional[Callable[[], bool]] = None,
+    ) -> _SlotLease:
+        semaphore = self._semaphore_for_running_loop()
+        queued_at = self._clock()
+        while True:
+            if should_abort is not None and should_abort():
+                raise LLMRequestAbortedError("game paused or ended while waiting for LLM capacity")
+            try:
+                await asyncio.wait_for(semaphore.acquire(), timeout=0.05)
+                break
+            except TimeoutError:
+                continue
+
+        queue_wait = max(0.0, self._clock() - queued_at)
+        with self._lock:
+            metrics = self._metrics_for(endpoint_key)
+            metrics.queue_wait_seconds_total += queue_wait
+            metrics.slot_acquisitions += 1
+            metrics.active_requests += 1
+            metrics.max_active_requests = max(metrics.max_active_requests, metrics.active_requests)
+        return _SlotLease(self, semaphore, endpoint_key, queue_wait)
+
+    def _release_slot(self, semaphore: asyncio.Semaphore, endpoint_key: str, request_seconds: float) -> None:
+        with self._lock:
+            metrics = self._metrics_for(endpoint_key)
+            metrics.request_seconds_total += max(0.0, request_seconds)
+            metrics.active_requests = max(0, metrics.active_requests - 1)
+        semaphore.release()
+
+    def begin_endpoint_request(self, endpoint_key: str) -> tuple[bool, str]:
+        now = self._clock()
+        with self._lock:
+            circuit = self._circuits.setdefault(endpoint_key, _CircuitState())
+            metrics = self._metrics_for(endpoint_key)
+            if circuit.state == "open":
+                if now - circuit.opened_at < self.circuit_cooldown_seconds:
+                    metrics.circuit_rejected += 1
+                    return False, "open"
+                circuit.state = "half_open"
+                circuit.half_open_in_flight = 0
+            if circuit.state == "half_open":
+                if circuit.half_open_in_flight >= self.half_open_max_probes:
+                    metrics.circuit_rejected += 1
+                    return False, "half_open"
+                circuit.half_open_in_flight += 1
+            metrics.outbound_requests += 1
+            return True, circuit.state
+
+    def record_success(self, endpoint_key: str) -> None:
+        with self._lock:
+            circuit = self._circuits.setdefault(endpoint_key, _CircuitState())
+            circuit.state = "closed"
+            circuit.consecutive_failures = 0
+            circuit.opened_at = 0.0
+            circuit.half_open_in_flight = 0
+
+    def record_failure(self, endpoint_key: str) -> None:
+        now = self._clock()
+        with self._lock:
+            circuit = self._circuits.setdefault(endpoint_key, _CircuitState())
+            metrics = self._metrics_for(endpoint_key)
+            if circuit.state == "half_open":
+                circuit.state = "open"
+                circuit.opened_at = now
+                circuit.half_open_in_flight = 0
+                metrics.circuit_opened += 1
+                return
+            if circuit.state == "open":
+                return
+            circuit.consecutive_failures += 1
+            if circuit.consecutive_failures >= self.circuit_failure_threshold:
+                circuit.state = "open"
+                circuit.opened_at = now
+                circuit.half_open_in_flight = 0
+                metrics.circuit_opened += 1
+
+    def record_inconclusive_probe(self, endpoint_key: str) -> None:
+        """取消或非熔断类错误不能把 half-open 卡在探测占用态。"""
+        with self._lock:
+            circuit = self._circuits.setdefault(endpoint_key, _CircuitState())
+            if circuit.state == "half_open":
+                circuit.state = "open"
+                circuit.opened_at = self._clock()
+                circuit.half_open_in_flight = 0
+
+    def snapshot(self, endpoint_key: str) -> Dict[str, Any]:
+        with self._lock:
+            circuit = self._circuits.setdefault(endpoint_key, _CircuitState())
+            metrics = self._metrics_for(endpoint_key)
+            return {
+                "state": circuit.state,
+                "consecutive_failures": circuit.consecutive_failures,
+                "half_open_in_flight": circuit.half_open_in_flight,
+                **vars(metrics),
+            }
+
+
+_PROCESS_LLM_RUNTIME: Optional[LLMRuntime] = None
+_PROCESS_LLM_RUNTIME_LOCK = threading.Lock()
+
+
+def get_process_llm_runtime(
+    *,
+    max_concurrent_requests: int = 4,
+    circuit_failure_threshold: int = 2,
+    circuit_cooldown_seconds: float = 30.0,
+    half_open_max_probes: int = 1,
+) -> LLMRuntime:
+    global _PROCESS_LLM_RUNTIME
+    with _PROCESS_LLM_RUNTIME_LOCK:
+        if _PROCESS_LLM_RUNTIME is None:
+            _PROCESS_LLM_RUNTIME = LLMRuntime(
+                max_concurrent_requests=max_concurrent_requests,
+                circuit_failure_threshold=circuit_failure_threshold,
+                circuit_cooldown_seconds=circuit_cooldown_seconds,
+                half_open_max_probes=half_open_max_probes,
+            )
+        else:
+            _PROCESS_LLM_RUNTIME.configure(
+                max_concurrent_requests=max_concurrent_requests,
+                circuit_failure_threshold=circuit_failure_threshold,
+                circuit_cooldown_seconds=circuit_cooldown_seconds,
+                half_open_max_probes=half_open_max_probes,
+            )
+        return _PROCESS_LLM_RUNTIME
 
 
 # ========== 工具：拆 system / 非 system ==========
@@ -140,6 +373,8 @@ class LLMClient:
         retryable_http: Optional[Sequence[int]] = None,
         add_log: Optional[Callable[..., Any]] = None,
         http_client_factory=None,
+        runtime: Optional[LLMRuntime] = None,
+        should_abort: Optional[Callable[[], bool]] = None,
     ) -> None:
         if endpoints is None:
             endpoints = [
@@ -175,6 +410,8 @@ class LLMClient:
         self._add_log = add_log
         # 测试用：注入 httpx.AsyncClient 工厂（通常返回 AsyncClient(transport=MockTransport(...))).
         self._http_client_factory = http_client_factory or (lambda: httpx.AsyncClient())
+        self.runtime = runtime or LLMRuntime()
+        self._should_abort = should_abort
 
     def timeout_for(self, model: str) -> float:
         return float(self.model_timeout_map.get(model, self.default_timeout))
@@ -222,52 +459,79 @@ class LLMClient:
                 raise ValueError("response_format must be one of: text, json, json_schema")
 
         timeout = self.timeout_for(model)
+        lease = await self.runtime.acquire_slot(selected_endpoint.runtime_key, self._should_abort)
+        request_started = time.monotonic()
+        request_began = False
         try:
-            async with self._http_client_factory() as client:
-                async with client.stream(
-                    "POST",
-                    f"{selected_endpoint.api_v1_base_url}/responses",
-                    headers={
-                        "Authorization": f"Bearer {selected_endpoint.api_key}",
-                        "Content-Type": "application/json",
-                        "Accept": "text/event-stream",
-                    },
-                    json=payload,
-                    timeout=timeout,
-                ) as resp:
-                    if resp.status_code >= 400:
-                        # 把 body 读出来供日志，但不要因为读取再次抛。
-                        body_snippet = ""
-                        try:
-                            chunk = await resp.aread()
-                            body_snippet = chunk.decode("utf-8", errors="replace")[:500]
-                        except Exception:
-                            pass
-                        raise LLMHttpError(
-                            resp.status_code,
-                            f"HTTP {resp.status_code}: {body_snippet}".strip(),
-                        )
-                    completed, created = await self._consume_sse(resp)
-        except httpx.TimeoutException as e:
-            raise LLMTimeoutError(str(e) or "timeout") from e
-        except httpx.RequestError as e:
-            raise LLMNetworkError(str(e) or e.__class__.__name__) from e
+            allowed, circuit_state = self.runtime.begin_endpoint_request(selected_endpoint.runtime_key)
+            if not allowed:
+                raise LLMCircuitOpenError(selected_endpoint.id, circuit_state)
+            request_began = True
+            try:
+                async with self._http_client_factory() as client:
+                    async with client.stream(
+                        "POST",
+                        f"{selected_endpoint.api_v1_base_url}/responses",
+                        headers={
+                            "Authorization": f"Bearer {selected_endpoint.api_key}",
+                            "Content-Type": "application/json",
+                            "Accept": "text/event-stream",
+                        },
+                        json=payload,
+                        timeout=timeout,
+                    ) as resp:
+                        if resp.status_code >= 400:
+                            # 把 body 读出来供日志，但不要因为读取再次抛。
+                            body_snippet = ""
+                            try:
+                                chunk = await resp.aread()
+                                body_snippet = chunk.decode("utf-8", errors="replace")[:500]
+                            except Exception:
+                                pass
+                            raise LLMHttpError(
+                                resp.status_code,
+                                f"HTTP {resp.status_code}: {body_snippet}".strip(),
+                            )
+                        completed, created = await self._consume_sse(resp)
+            except httpx.TimeoutException as e:
+                raise LLMTimeoutError(str(e) or "timeout") from e
+            except httpx.RequestError as e:
+                raise LLMNetworkError(str(e) or e.__class__.__name__) from e
 
-        if completed is None:
-            raise LLMProtocolError("missing response.completed event")
+            if completed is None:
+                raise LLMProtocolError("missing response.completed event")
 
-        usage = completed.get("usage") or {}
-        return LLMResult(
-            text=extract_response_text(completed),
-            input_tokens=int(usage.get("input_tokens") or 0),
-            output_tokens=int(usage.get("output_tokens") or 0),
-            cached_tokens=extract_cached_tokens(completed),
-            prompt_cache_key=(
-                completed.get("prompt_cache_key")
-                or (created or {}).get("prompt_cache_key")
-            ),
-            raw_response=completed,
-        )
+            usage = completed.get("usage") or {}
+            result = LLMResult(
+                text=extract_response_text(completed),
+                input_tokens=int(usage.get("input_tokens") or 0),
+                output_tokens=int(usage.get("output_tokens") or 0),
+                cached_tokens=extract_cached_tokens(completed),
+                prompt_cache_key=(
+                    completed.get("prompt_cache_key")
+                    or (created or {}).get("prompt_cache_key")
+                ),
+                raw_response=completed,
+            )
+        except BaseException as exc:
+            if request_began:
+                if self._trips_circuit(exc):
+                    self.runtime.record_failure(selected_endpoint.runtime_key)
+                else:
+                    self.runtime.record_inconclusive_probe(selected_endpoint.runtime_key)
+            raise
+        else:
+            self.runtime.record_success(selected_endpoint.runtime_key)
+            return result
+        finally:
+            request_seconds = max(0.0, time.monotonic() - request_started) if request_began else 0.0
+            lease.release(request_seconds)
+            logger.debug(
+                "llm endpoint=%s queue_wait_ms=%.1f request_ms=%.1f",
+                selected_endpoint.id,
+                lease.queue_wait * 1000,
+                request_seconds * 1000,
+            )
 
     async def complete_with_retry(
         self,
@@ -302,6 +566,14 @@ class LLMClient:
                         json_schema_name=json_schema_name,
                         endpoint=endpoint,
                     )
+                except LLMCircuitOpenError as e:
+                    last_exc = e
+                    logger.warning(
+                        "llm endpoint=%s circuit=%s, skipping remaining attempts",
+                        endpoint.id,
+                        e.state,
+                    )
+                    break
                 except LLMHttpError as e:
                     last_exc = e
                     if e.status_code not in self.retryable_http:
@@ -322,6 +594,12 @@ class LLMClient:
                 self._log_endpoint_failure(endpoint, next_endpoint, model, last_exc)
         assert last_exc is not None  # 进了循环就不可能没有异常
         raise last_exc
+
+    @staticmethod
+    def _trips_circuit(error: BaseException) -> bool:
+        if isinstance(error, (LLMTimeoutError, LLMNetworkError)):
+            return True
+        return isinstance(error, LLMHttpError) and error.status_code in {502, 503, 504}
 
     def _log_endpoint_failure(
         self,

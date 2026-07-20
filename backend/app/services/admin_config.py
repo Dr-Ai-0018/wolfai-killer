@@ -20,6 +20,12 @@ DEFAULT_RETRY_POLICY = {
     "backoff_seconds": [0.6, 1.8],
     "retryable_http": [408, 425, 429, 500, 502, 503, 504],
 }
+DEFAULT_MAX_CONCURRENT_REQUESTS = 4
+DEFAULT_CIRCUIT_BREAKER = {
+    "failure_threshold": 2,
+    "cooldown_seconds": 30.0,
+    "half_open_max_probes": 1,
+}
 
 
 def utc_now_iso() -> str:
@@ -93,6 +99,24 @@ def normalize_retry_policy(raw: Any) -> Dict[str, Any]:
     return policy
 
 
+def normalize_circuit_breaker(raw: Any) -> Dict[str, Any]:
+    source = raw if isinstance(raw, dict) else {}
+    policy = dict(DEFAULT_CIRCUIT_BREAKER)
+    try:
+        policy["failure_threshold"] = max(1, int(source.get("failure_threshold", policy["failure_threshold"])))
+    except (TypeError, ValueError):
+        pass
+    try:
+        policy["cooldown_seconds"] = max(0.0, float(source.get("cooldown_seconds", policy["cooldown_seconds"])))
+    except (TypeError, ValueError):
+        pass
+    try:
+        policy["half_open_max_probes"] = max(1, int(source.get("half_open_max_probes", policy["half_open_max_probes"])))
+    except (TypeError, ValueError):
+        pass
+    return policy
+
+
 def ensure_gateway_config(config: Dict[str, Any]) -> Dict[str, Any]:
     """Migrate old api config in memory and return the normalized api section."""
     api_config = config.setdefault("api", {})
@@ -130,6 +154,14 @@ def ensure_gateway_config(config: Dict[str, Any]) -> Dict[str, Any]:
     api_config["fallbacks"] = normalized_fallbacks
 
     api_config["retry_policy"] = normalize_retry_policy(api_config.get("retry_policy"))
+    try:
+        api_config["max_concurrent_requests"] = max(
+            1,
+            int(api_config.get("max_concurrent_requests", DEFAULT_MAX_CONCURRENT_REQUESTS)),
+        )
+    except (TypeError, ValueError):
+        api_config["max_concurrent_requests"] = DEFAULT_MAX_CONCURRENT_REQUESTS
+    api_config["circuit_breaker"] = normalize_circuit_breaker(api_config.get("circuit_breaker"))
     api_config["updated_at"] = api_config.get("updated_at") or utc_now_iso()
 
     # Keep legacy fields populated for old call sites and tests.
@@ -172,6 +204,8 @@ def build_gateway_payload(game_config: Dict[str, Any], models: List[str]) -> Dic
         "models": models,
         "timeouts": timeouts,
         "retry_policy": api_config["retry_policy"],
+        "max_concurrent_requests": api_config["max_concurrent_requests"],
+        "circuit_breaker": api_config["circuit_breaker"],
         "updated_at": api_config["updated_at"],
     }
 
@@ -184,7 +218,17 @@ def write_gateway_config(config_path: str, api_config: Dict[str, Any], models: O
         yaml_config = {}
 
     yaml_api = dict(yaml_config.get("api") or {})
-    for key in ("primary", "fallbacks", "retry_policy", "updated_at", "base_url", "default_timeout", "model_timeout_map"):
+    for key in (
+        "primary",
+        "fallbacks",
+        "retry_policy",
+        "max_concurrent_requests",
+        "circuit_breaker",
+        "updated_at",
+        "base_url",
+        "default_timeout",
+        "model_timeout_map",
+    ):
         if key in api_config:
             yaml_api[key] = api_config[key]
     yaml_api["api_key"] = yaml_api.get("api_key", "")

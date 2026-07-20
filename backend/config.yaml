@@ -7,6 +7,11 @@ api:
     base_url: "https://api.killerbest.com/v1"
     api_key_ref: WEREWOLF_API_KEY
   fallbacks: []
+  max_concurrent_requests: 4
+  circuit_breaker:
+    failure_threshold: 2
+    cooldown_seconds: 30
+    half_open_max_probes: 1
   retry_policy:
     max_attempts_per_endpoint: 3
     backoff_seconds:
