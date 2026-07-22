@@ -568,6 +568,11 @@ onMounted(async () => {
       onControllerChanged: handleWsControllerChanged,
       onActionReceived: handleWsActionReceived,
       onDisconnect: () => { wsConnected.value = false },
+      // 握手失败（对局不存在 / 座位凭据无效）禁重连后给一句提示 · docs/ws-reconnect-checklist.md
+      onTerminalError: (data) => {
+        const msg = (data && data.message) ? String(data.message) : '实时通道无法建立'
+        _toast.error(msg)
+      },
     })
     gameWs.connect()
   } else {

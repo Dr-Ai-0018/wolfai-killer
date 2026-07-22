@@ -292,6 +292,9 @@ export const statsApi = {
 }
 
 // WebSocket connection class
+// 重连策略见 docs/ws-reconnect-checklist.md（chat #0030）:
+// - 仅 event===connected 后重置 reconnectAttempts（裸 onopen 不算会话建立）
+// - 握手级 terminal error / close 1008 禁用重连，避免旧局 404 无限 open/closed
 export class GameWebSocket {
   constructor(gameId, seat, callbacks = {}) {
     this.gameId = gameId
@@ -300,42 +303,112 @@ export class GameWebSocket {
     this.ws = null
     this.reconnectAttempts = 0
     this.maxReconnectAttempts = 5
+    this.reconnectEnabled = true
+    this.sessionEstablished = false
+    this._closedByUser = false
+    this._reconnectTimer = null
+    this.terminalReason = null
+  }
+
+  /** 握手级 terminal：对局不存在 / 座位凭据无效。运行中 schema error 不断连。 */
+  static isTerminalErrorPayload(data = {}) {
+    const code = data && data.code != null ? String(data.code) : ''
+    if (code === 'game_not_found' || code === 'invalid_seat_secret') return true
+    const msg = data && data.message != null ? String(data.message) : ''
+    return msg.includes('未找到该对局') || msg.includes('座位凭据无效')
+  }
+
+  _clearReconnectTimer() {
+    if (this._reconnectTimer != null) {
+      clearTimeout(this._reconnectTimer)
+      this._reconnectTimer = null
+    }
+  }
+
+  _disableReconnect(reason, detail) {
+    this.reconnectEnabled = false
+    this.terminalReason = { reason, detail: detail ?? null }
+    this._clearReconnectTimer()
+  }
+
+  _scheduleReconnect() {
+    if (!this.reconnectEnabled || this._closedByUser) return
+    if (this.reconnectAttempts >= this.maxReconnectAttempts) {
+      this._disableReconnect('max_attempts', this.reconnectAttempts)
+      console.warn('实时通道重连次数已用尽，停止重连')
+      return
+    }
+    this.reconnectAttempts += 1
+    const attempt = this.reconnectAttempts
+    console.log(`正在重连，第 ${attempt} 次尝试`)
+    this._clearReconnectTimer()
+    this._reconnectTimer = setTimeout(() => {
+      this._reconnectTimer = null
+      this.connect()
+    }, 2000)
   }
 
   connect() {
+    if (this._closedByUser || !this.reconnectEnabled) return
+
     const secret = getSeatSecret(this.gameId, this.seat)
     const query = secret ? `?seat_secret=${encodeURIComponent(secret)}` : ''
     const url = `${WS_BASE}/ws/${this.gameId}/${this.seat}${query}`
     console.log('正在连接实时通道')
-    
+
+    // 丢弃旧 socket 处理器，避免重叠 onclose 双触发重连
+    if (this.ws) {
+      this.ws.onopen = null
+      this.ws.onmessage = null
+      this.ws.onerror = null
+      this.ws.onclose = null
+      if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) {
+        try { this.ws.close() } catch { /* ignore */ }
+      }
+    }
+
     this.ws = new WebSocket(url)
-    
+
     this.ws.onopen = () => {
-      console.log('实时通道已连接')
-      this.reconnectAttempts = 0
+      // 仅 TCP/WS 打开：后端可能立刻 error+close（旧局 404）。禁止在此重置 attempts。
+      console.log('实时通道已打开（待会话）')
       if (this.callbacks.onConnect) {
         this.callbacks.onConnect()
       }
     }
-    
+
     this.ws.onmessage = (event) => {
       try {
         const message = JSON.parse(event.data)
         console.log('收到实时消息：', message)
-        
+
         if (this.callbacks.onMessage) {
           this.callbacks.onMessage(message)
         }
-        
-        // Handle specific events
+
+        if (message.event === 'connected') {
+          this.sessionEstablished = true
+          this.reconnectAttempts = 0
+          if (this.callbacks.onConnected) {
+            this.callbacks.onConnected(message.data)
+          }
+        }
+
+        if (message.event === 'error') {
+          const data = message.data || {}
+          if (GameWebSocket.isTerminalErrorPayload(data)) {
+            this._disableReconnect('terminal_error', data.message || data.code || null)
+            if (this.callbacks.onTerminalError) {
+              this.callbacks.onTerminalError(data)
+            }
+          }
+        }
+
         if (message.event === 'state' && this.callbacks.onState) {
           this.callbacks.onState(message.data)
         }
         if (message.event === 'action_required' && this.callbacks.onActionRequired) {
           this.callbacks.onActionRequired(message.data)
-        }
-        if (message.event === 'connected' && this.callbacks.onConnected) {
-          this.callbacks.onConnected(message.data)
         }
         if (message.event === 'your_role' && this.callbacks.onRole) {
           this.callbacks.onRole(message.data)
@@ -356,21 +429,27 @@ export class GameWebSocket {
         console.error('解析实时消息失败：', e)
       }
     }
-    
-    this.ws.onclose = () => {
-      console.log('实时通道已关闭')
+
+    this.ws.onclose = (event) => {
+      console.log('实时通道已关闭', event?.code)
       if (this.callbacks.onDisconnect) {
-        this.callbacks.onDisconnect()
+        this.callbacks.onDisconnect(event)
       }
-      
-      // Auto reconnect
-      if (this.reconnectAttempts < this.maxReconnectAttempts) {
-        this.reconnectAttempts++
-        console.log(`正在重连，第 ${this.reconnectAttempts} 次尝试`)
-        setTimeout(() => this.connect(), 2000)
+
+      if (this._closedByUser || !this.reconnectEnabled) return
+
+      // 1008 = 座位凭据无效（后端 ws.py）；与 message 判定双保险
+      if (event && event.code === 1008) {
+        this._disableReconnect('close_code', 1008)
+        if (this.callbacks.onTerminalError) {
+          this.callbacks.onTerminalError({ message: '座位凭据无效', code: 'invalid_seat_secret' })
+        }
+        return
       }
+
+      this._scheduleReconnect()
     }
-    
+
     this.ws.onerror = (error) => {
       console.error('实时通道发生错误：', error)
       if (this.callbacks.onError) {
@@ -378,7 +457,7 @@ export class GameWebSocket {
       }
     }
   }
-  
+
   // 统一 action 契约(docs/action-contract.md):
   // { type:'action', action_type, phase_id, actor_seat, data }
   // action_type / phase_id 来自当前 pending action(WS action_required 或 state.human_action_phase_id)
@@ -394,17 +473,23 @@ export class GameWebSocket {
     }))
     return true
   }
-  
+
   ping() {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'ping' }))
     }
   }
-  
+
   close() {
-    this.maxReconnectAttempts = 0  // Prevent reconnect
+    this._closedByUser = true
+    this.reconnectEnabled = false
+    this._clearReconnectTimer()
     if (this.ws) {
-      this.ws.close()
+      this.ws.onopen = null
+      this.ws.onmessage = null
+      this.ws.onerror = null
+      // 保留 onclose 走一遍 onDisconnect，但重连已被 _closedByUser 挡住
+      try { this.ws.close() } catch { /* ignore */ }
     }
   }
 }
