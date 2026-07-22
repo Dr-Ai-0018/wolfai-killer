@@ -356,6 +356,7 @@ class ExtensionRoleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_fox_loses_power_after_clean_sniff(self):
         engine = make_engine("test-fox-clean-sniff")
+        engine.phase = GamePhase.NIGHT
         emitted = []
 
         async def capture(event, data, to_seat=None):
@@ -624,6 +625,7 @@ class ExtensionRoleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_beauty_action_cannot_repeat_last_target(self):
         engine = make_engine("test-beauty-no-repeat")
+        engine.phase = GamePhase.NIGHT
         engine.players = {
             1: Player(seat=1, role=Role.BEAUTY, camp=Camp.WOLF, is_human=False, charm_target=2),
             2: Player(seat=2, role=Role.SEER, camp=Camp.GOOD, is_human=False),
@@ -659,6 +661,29 @@ class ExtensionRoleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(engine.players[1].white_wolf_exploded)
         self.assertTrue(engine.day_aborted)
         self.assertTrue(any(log["type"] == "white_wolf_explode" for log in engine.logs))
+
+    async def test_ai_white_wolf_invalid_explode_target_is_privately_rejected(self):
+        engine = make_engine("test-white-wolf-invalid-ai-explode")
+        engine.phase = GamePhase.DAY
+        engine.players = {
+            1: Player(seat=1, role=Role.WHITE_WOLF, camp=Camp.WOLF, is_human=False),
+            2: Player(seat=2, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+            3: Player(seat=3, role=Role.SEER, camp=Camp.GOOD, is_human=False),
+        }
+
+        async def invalid_target(_white_wolf, _candidates):
+            return 99
+
+        engine.generate_ai_white_wolf_explode = invalid_target  # type: ignore[method-assign]
+
+        exploded = await engine.maybe_white_wolf_self_explode(engine.players[1])
+
+        self.assertFalse(exploded)
+        self.assertTrue(engine.players[1].alive)
+        rejection = next(log for log in engine.logs if log["type"] == "action_rejected")
+        self.assertFalse(rejection["is_public"])
+        self.assertEqual(rejection["meta"]["action_type"], "white_wolf_explode")
+        self.assertNotIn("payload", rejection["meta"])
 
     async def test_hunter_poisoned_cannot_shoot(self):
         engine = make_engine("test-hunter-poison")
@@ -699,6 +724,29 @@ class ExtensionRoleTests(unittest.IsolatedAsyncioTestCase):
         await engine.eliminate_player(1, "vote")
 
         self.assertTrue(hunter_called["called"])
+
+    async def test_ai_hunter_invalid_shot_target_is_privately_rejected(self):
+        engine = make_engine("test-hunter-invalid-ai-shot")
+        engine.phase = GamePhase.VOTE
+        engine.players = {
+            1: Player(seat=1, role=Role.HUNTER, camp=Camp.GOOD, is_human=False, alive=False),
+            2: Player(seat=2, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+            3: Player(seat=3, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+        }
+
+        async def invalid_target(_hunter, _candidates):
+            return 99
+
+        engine.generate_ai_hunter_shot = invalid_target  # type: ignore[method-assign]
+
+        await engine.hunter_action(1)
+
+        self.assertTrue(engine.players[2].alive)
+        self.assertTrue(engine.players[3].alive)
+        rejection = next(log for log in engine.logs if log["type"] == "action_rejected")
+        self.assertFalse(rejection["is_public"])
+        self.assertEqual(rejection["meta"]["action_type"], "hunter")
+        self.assertNotIn("payload", rejection["meta"])
 
     async def test_white_wolf_non_explode_death_grants_no_skill(self):
         engine = make_engine("test-white-wolf-vote")

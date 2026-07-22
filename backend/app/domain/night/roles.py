@@ -124,7 +124,9 @@ async def run_beauty_action(engine: Any) -> None:
             )
             target = parse_human_target_response(response, candidates)
         else:
-            target = await engine.generate_ai_beauty_action(beauty, candidates)
+            generated_target = await engine.generate_ai_beauty_action(beauty, candidates)
+            validation = validate_automatic_payload(engine, beauty.seat, "beauty", {"target": generated_target})
+            target = validation.payload.get("target") if validation else None
 
         if target and target in candidates:
             beauty.charm_target = target
@@ -169,7 +171,9 @@ async def run_fox_action(engine: Any) -> None:
             )
             target = parse_human_target_response(response, candidates)
         else:
-            target = await engine.generate_ai_fox_action(fox, candidates)
+            generated_target = await engine.generate_ai_fox_action(fox, candidates)
+            validation = validate_automatic_payload(engine, fox.seat, "fox", {"target": generated_target})
+            target = validation.payload.get("target") if validation else None
 
         if target and target in candidates:
             checked = engine.get_neighbor_triplet(target)
@@ -209,7 +213,9 @@ async def run_seer_action(engine: Any) -> None:
             )
             target = parse_human_target_response(response, candidates)
         else:
-            target = await engine.generate_ai_seer_action(seer, candidates)
+            generated_target = await engine.generate_ai_seer_action(seer, candidates)
+            validation = validate_automatic_payload(engine, seer.seat, "seer", {"target": generated_target})
+            target = validation.payload.get("target") if validation else None
 
         if target and target in candidates:
             result = "狼人" if engine.players[target].camp == Camp.WOLF else "好人"

@@ -43,6 +43,10 @@ class DummyPlayer:
         self.guard_last_target = None
         self.has_heal = True
         self.has_poison = True
+        self.seer_results = {}
+        self.fox_power_active = True
+        self.charm_target = None
+        self.idol = None
 
 
 class DummyEngine:
@@ -229,6 +233,60 @@ class ActionPipelineTests(unittest.TestCase):
         engine.phase.value = "night"
         engine.players[3].role = Role.SEER
         self.assertEqual(validate_automatic_payload(engine, 3, "guard", {"target": 5}).code, "role_not_allowed")
+
+    def test_ai_night_role_actions_use_server_derived_abilities_and_candidates(self):
+        engine = DummyEngine("seer")
+        engine.phase.value = "night"
+        actor = DummyPlayer(3, is_human=False, role=Role.SEER)
+        actor.seer_results = {5: "好人"}
+        engine.players[3] = actor
+
+        self.assertEqual(validate_automatic_payload(engine, 3, "seer", {"target": 5}).code, "target_not_allowed")
+        self.assertTrue(validate_automatic_payload(engine, 3, "seer", {"target": 6}))
+
+        actor.role = Role.FOX
+        actor.fox_power_active = False
+        self.assertEqual(validate_automatic_payload(engine, 3, "fox", {"target": 5}).code, "ability_unavailable")
+        actor.fox_power_active = True
+        self.assertTrue(validate_automatic_payload(engine, 3, "fox", {"target": 5}))
+
+        actor.role = Role.BEAUTY
+        actor.charm_target = 5
+        self.assertEqual(validate_automatic_payload(engine, 3, "beauty", {"target": 5}).code, "target_not_allowed")
+        self.assertTrue(validate_automatic_payload(engine, 3, "beauty", {"target": 6}))
+
+        actor.role = Role.WILD_CHILD
+        self.assertTrue(validate_automatic_payload(engine, 3, "wild_child", {"target": 5}))
+        actor.idol = 5
+        self.assertEqual(validate_automatic_payload(engine, 3, "wild_child", {"target": 6}).code, "ability_unavailable")
+
+    def test_ai_death_actions_white_wolf_and_speech_use_typed_contracts(self):
+        engine = DummyEngine("hunter")
+        actor = DummyPlayer(3, alive=False, is_human=False, role=Role.HUNTER)
+        engine.players[3] = actor
+
+        engine.phase.value = "night"
+        self.assertTrue(validate_automatic_payload(engine, 3, "hunter", {"target": 5}))
+        self.assertEqual(validate_automatic_payload(engine, 3, "hunter", {"target": 9}).code, "target_not_allowed")
+
+        actor.role = Role.WOLF_KING
+        engine.phase.value = "vote"
+        self.assertTrue(validate_automatic_payload(engine, 3, "wolf_king", {"target": 6}))
+
+        actor.role = Role.WHITE_WOLF
+        actor.alive = True
+        engine.phase.value = "day"
+        self.assertEqual(
+            validate_automatic_payload(engine, 3, "white_wolf_explode", {"target": 3}).code,
+            "target_not_allowed",
+        )
+        self.assertTrue(validate_automatic_payload(engine, 3, "white_wolf_explode", {"target": 5}))
+
+        actor.role = Role.VILLAGER
+        self.assertEqual(validate_automatic_payload(engine, 3, "speech", {"content": None}).code, "content_required")
+        speech = validate_automatic_payload(engine, 3, "speech", {"content": "先听后置位"})
+        self.assertTrue(speech)
+        self.assertEqual(speech.payload, {"content": "先听后置位"})
 
 
 if __name__ == "__main__":

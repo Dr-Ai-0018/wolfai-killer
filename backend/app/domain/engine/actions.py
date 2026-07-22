@@ -3,6 +3,7 @@
 from typing import Any, Dict, Optional
 
 from app.domain.catalog import Role
+from app.domain.action_pipeline import validate_automatic_payload
 from app.domain.engine.controller import Controller
 from app.domain.elimination import (
     apply_primary_elimination,
@@ -144,7 +145,14 @@ class _ActionsMixin:
             })
             target = response.get("target") if response else None
         else:
-            target = await self.generate_ai_hunter_shot(hunter, candidates)
+            generated_target = await self.generate_ai_hunter_shot(hunter, candidates)
+            validation = validate_automatic_payload(
+                self,
+                hunter.seat,
+                "hunter",
+                {"target": generated_target},
+            )
+            target = validation.payload.get("target") if validation else None
 
         if target and target in candidates:
             self.players[target].alive = False
@@ -170,7 +178,14 @@ class _ActionsMixin:
             })
             target = response.get("target") if response else None
         else:
-            target = await self.generate_ai_wolf_king_shot(wolf_king, candidates, trigger_cause)
+            generated_target = await self.generate_ai_wolf_king_shot(wolf_king, candidates, trigger_cause)
+            validation = validate_automatic_payload(
+                self,
+                wolf_king.seat,
+                "wolf_king",
+                {"target": generated_target},
+            )
+            target = validation.payload.get("target") if validation else None
 
         if target and target in candidates:
             self.add_log(
@@ -252,4 +267,12 @@ class _ActionsMixin:
         target = await self.generate_ai_white_wolf_explode(white_wolf, candidates)
         if target is None:
             return False
-        return await self.white_wolf_self_explode(white_wolf.seat, target)
+        validation = validate_automatic_payload(
+            self,
+            white_wolf.seat,
+            "white_wolf_explode",
+            {"target": target},
+        )
+        if not validation:
+            return False
+        return await self.white_wolf_self_explode(white_wolf.seat, validation.payload["target"])

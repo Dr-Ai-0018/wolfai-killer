@@ -94,7 +94,16 @@ async def run_wild_child_action(engine: Any) -> None:
             )
             requested_idol = parse_wild_child_target_response(response, candidates)
         else:
-            requested_idol = choose_wild_child_idol(candidates)
+            generated_idol = choose_wild_child_idol(candidates)
+            validation = validate_automatic_payload(
+                engine,
+                wild_child.seat,
+                "wild_child",
+                {"target": generated_idol},
+            )
+            if not validation:
+                return
+            requested_idol = validation.payload.get("target")
     else:
         if not wild_child.is_human:
             idol = choose_wild_child_idol(candidates)
@@ -110,7 +119,10 @@ async def run_wild_child_action(engine: Any) -> None:
             await asyncio.sleep(random.uniform(2.0, 4.0))
         return
 
-    idol = choose_wild_child_idol(candidates, requested_idol)
+    # 真人超时/非法提交不再随机替其选择不可逆榜样；AI 结果已通过统一校验。
+    if requested_idol is None:
+        return
+    idol = requested_idol
     if apply_wild_child_idol(wild_child, idol):
         payload = build_wild_child_action_log(wild_child.seat, idol)
         engine.add_log(payload["type"], payload["content"], seat=payload["seat"], is_public=False, meta=payload["meta"])

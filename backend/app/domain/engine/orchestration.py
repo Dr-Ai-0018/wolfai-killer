@@ -16,7 +16,7 @@ from app.domain.vote_flow import collect_vote_round, resolve_vote_outcome
 from app.schemas.requests import CreateGameRequest
 from app.services.stats_facade import stats_manager
 from app.domain.human import submit_human_action_response, wait_for_human_action
-from app.domain.action_pipeline import ActionSource, ActionValidationResult
+from app.domain.action_pipeline import ActionSource, ActionValidationResult, validate_automatic_payload
 from .controller import Controller
 from .state import GamePhase, Player
 
@@ -158,7 +158,14 @@ class _OrchestrationMixin:
                         break
                 speech = resolve_human_speech(response)
             else:
-                speech = await self.generate_ai_speech(player)
+                generated_speech = await self.generate_ai_speech(player)
+                validation = validate_automatic_payload(
+                    self,
+                    seat,
+                    "speech",
+                    {"content": generated_speech},
+                )
+                speech = validation.payload.get("content") if validation else "（未发言）"
 
             payload = build_speech_log(seat, speech, self.extract_speech_meta)
             self.add_log(payload["type"], payload["content"], seat=payload["seat"], meta=payload["meta"])

@@ -58,14 +58,23 @@ _REQUIRED_TARGET_ACTIONS = {
     "wolf",
     "vote",
     "wild_child",
+    "white_wolf_explode",
 }
 _OPTIONAL_TARGET_ACTIONS = {"witch_poison", "beauty", "hunter", "wolf_king"}
 _AUTOMATIC_ACTION_PHASES = {
     "cupid": "night",
     "guard": "night",
+    "seer": "night",
+    "fox": "night",
     "wolf": "night",
+    "beauty": "night",
+    "wild_child": "night",
     "witch_heal": "night",
     "witch_poison": "night",
+    "hunter": {"night", "day", "vote"},
+    "wolf_king": {"night", "day", "vote"},
+    "white_wolf_explode": "day",
+    "speech": "day",
     "vote": "vote",
 }
 
@@ -220,7 +229,8 @@ def _automatic_action_options(engine: Any, action: GameAction, player: Any) -> A
     phase = getattr(getattr(engine, "phase", None), "value", getattr(engine, "phase", None))
     if expected_phase is None:
         return _reject("unsupported_automatic_action", "该自动行动尚未接入统一校验")
-    if phase != expected_phase:
+    expected_phases = {expected_phase} if isinstance(expected_phase, str) else set(expected_phase)
+    if phase not in expected_phases:
         return _reject("phase_mismatch", "行动类型与当前对局阶段不匹配")
 
     if action.action_type == "guard":
@@ -234,6 +244,64 @@ def _automatic_action_options(engine: Any, action: GameAction, player: Any) -> A
             return _reject("role_not_allowed", "只有狼人阵营可以提交狼刀行动")
         candidates = [seat for seat in engine.get_alive_seats() if engine.players[seat].camp != Camp.WOLF]
         return ActionValidationResult(True, "ok", payload={"candidates": candidates})
+
+    if action.action_type == "seer":
+        if player.role != Role.SEER:
+            return _reject("role_not_allowed", "只有预言家可以提交查验行动")
+        known_results = getattr(player, "seer_results", {}) or {}
+        candidates = [
+            seat
+            for seat in engine.get_alive_seats()
+            if seat != action.actor_seat and seat not in known_results
+        ]
+        return ActionValidationResult(True, "ok", payload={"candidates": candidates})
+
+    if action.action_type == "fox":
+        if player.role != Role.FOX:
+            return _reject("role_not_allowed", "只有狐狸可以提交嗅探行动")
+        if not bool(getattr(player, "fox_power_active", False)):
+            return _reject("ability_unavailable", "狐狸的嗅探能力当前不可用")
+        return ActionValidationResult(True, "ok", payload={"candidates": engine.get_alive_seats()})
+
+    if action.action_type == "beauty":
+        if player.role != Role.BEAUTY:
+            return _reject("role_not_allowed", "只有狼美人可以提交魅惑行动")
+        last_target = getattr(player, "charm_target", None)
+        candidates = [
+            seat
+            for seat in engine.get_alive_seats()
+            if seat != action.actor_seat and seat != last_target
+        ]
+        return ActionValidationResult(True, "ok", payload={"candidates": candidates})
+
+    if action.action_type == "wild_child":
+        if player.role != Role.WILD_CHILD:
+            return _reject("role_not_allowed", "只有野孩子可以选择榜样")
+        if getattr(player, "idol", None) is not None:
+            return _reject("ability_unavailable", "野孩子已经选择过榜样")
+        candidates = [seat for seat in engine.get_alive_seats() if seat != action.actor_seat]
+        return ActionValidationResult(True, "ok", payload={"candidates": candidates})
+
+    if action.action_type == "hunter":
+        if player.role != Role.HUNTER:
+            return _reject("role_not_allowed", "只有猎人可以提交开枪行动")
+        candidates = [seat for seat in engine.get_alive_seats() if seat != action.actor_seat]
+        return ActionValidationResult(True, "ok", payload={"candidates": candidates})
+
+    if action.action_type == "wolf_king":
+        if player.role != Role.WOLF_KING:
+            return _reject("role_not_allowed", "只有狼王可以提交开枪行动")
+        candidates = [seat for seat in engine.get_alive_seats() if seat != action.actor_seat]
+        return ActionValidationResult(True, "ok", payload={"candidates": candidates})
+
+    if action.action_type == "white_wolf_explode":
+        if player.role != Role.WHITE_WOLF:
+            return _reject("role_not_allowed", "只有白狼王可以提交自爆行动")
+        candidates = [seat for seat in engine.get_alive_seats() if seat != action.actor_seat]
+        return ActionValidationResult(True, "ok", payload={"candidates": candidates})
+
+    if action.action_type == "speech":
+        return ActionValidationResult(True, "ok", payload={})
 
     if action.action_type == "vote":
         if not bool(getattr(player, "can_vote", True)):

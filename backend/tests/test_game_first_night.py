@@ -1,6 +1,7 @@
 import pathlib
 import sys
 import unittest
+from unittest.mock import patch
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -153,6 +154,36 @@ class GameFirstNightTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(engine.emits[1]["event"], "private_role_update")
         self.assertEqual(engine.emits[1]["data"]["wild_child_model"], 2)
+
+    async def test_run_wild_child_action_does_not_randomly_choose_after_human_timeout(self):
+        engine = FirstNightEngineStub()
+        engine.players = {
+            4: Player(seat=4, role=Role.WILD_CHILD, camp=Camp.GOOD, is_human=True),
+            2: Player(seat=2, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+            3: Player(seat=3, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+        }
+
+        await run_wild_child_action(engine)
+
+        self.assertIsNone(engine.players[4].idol)
+        self.assertFalse(any(log["type"] == "wild_child_action" for log in engine.logs))
+
+    async def test_run_wild_child_action_rejects_invalid_ai_choice_before_applying(self):
+        engine = FirstNightEngineStub()
+        engine.players = {
+            4: Player(seat=4, role=Role.WILD_CHILD, camp=Camp.GOOD, is_human=False),
+            2: Player(seat=2, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+            3: Player(seat=3, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+        }
+
+        with patch("app.domain.first_night.choose_wild_child_idol", return_value=99):
+            await run_wild_child_action(engine)
+
+        self.assertIsNone(engine.players[4].idol)
+        rejection = next(log for log in engine.logs if log["type"] == "action_rejected")
+        self.assertFalse(rejection["is_public"])
+        self.assertEqual(rejection["meta"]["action_type"], "wild_child")
+        self.assertNotIn("payload", rejection["meta"])
 
     async def test_run_wild_child_action_skips_when_idol_already_set(self):
         engine = FirstNightEngineStub()
