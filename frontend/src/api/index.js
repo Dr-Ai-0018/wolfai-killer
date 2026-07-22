@@ -292,9 +292,10 @@ export const statsApi = {
 }
 
 // WebSocket connection class
-// 重连策略见 docs/ws-reconnect-checklist.md（chat #0030）:
-// - 仅 event===connected 后重置 reconnectAttempts（裸 onopen 不算会话建立）
-// - 握手级 terminal error / close 1008 禁用重连，避免旧局 404 无限 open/closed
+// 重连：docs/ws-reconnect-checklist.md · 座位鉴权：docs/ws-seat-auth-checklist.md
+// - URL 永不携带 seat_secret；onopen 发首帧 authenticate（重连新 socket 再鉴权）
+// - 仅 event===connected 后重置 reconnectAttempts
+// - 握手级 terminal（含 authentication_required）/ close 1008 禁用重连
 export class GameWebSocket {
   constructor(gameId, seat, callbacks = {}) {
     this.gameId = gameId
@@ -310,12 +311,25 @@ export class GameWebSocket {
     this.terminalReason = null
   }
 
-  /** 握手级 terminal：对局不存在 / 座位凭据无效。运行中 schema error 不断连。 */
+  /**
+   * 握手级 terminal：对局不存在 / 座位凭据无效 / 未完成鉴权。
+   * 运行中 schema error 不断连。payload 与 reason 不得含 secret。
+   */
   static isTerminalErrorPayload(data = {}) {
     const code = data && data.code != null ? String(data.code) : ''
-    if (code === 'game_not_found' || code === 'invalid_seat_secret') return true
+    if (
+      code === 'game_not_found'
+      || code === 'invalid_seat_secret'
+      || code === 'authentication_required'
+    ) {
+      return true
+    }
     const msg = data && data.message != null ? String(data.message) : ''
-    return msg.includes('未找到该对局') || msg.includes('座位凭据无效')
+    return (
+      msg.includes('未找到该对局')
+      || msg.includes('座位凭据无效')
+      || msg.includes('请先完成座位鉴权')
+    )
   }
 
   _clearReconnectTimer() {
@@ -326,6 +340,7 @@ export class GameWebSocket {
   }
 
   _disableReconnect(reason, detail) {
+    // detail 只允许 code/中文 message，禁止写入 seat_secret
     this.reconnectEnabled = false
     this.terminalReason = { reason, detail: detail ?? null }
     this._clearReconnectTimer()
@@ -348,12 +363,23 @@ export class GameWebSocket {
     }, 2000)
   }
 
+  /** 每个新 socket 在 onopen 发一次；重连新建 socket 会再走一遍。不 log secret。 */
+  _sendAuthenticate() {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false
+    const secret = getSeatSecret(this.gameId, this.seat)
+    // 无本地 secret 也不回退 query；空串交给后端 authentication_required
+    this.ws.send(JSON.stringify({
+      type: 'authenticate',
+      seat_secret: typeof secret === 'string' ? secret : '',
+    }))
+    return true
+  }
+
   connect() {
     if (this._closedByUser || !this.reconnectEnabled) return
 
-    const secret = getSeatSecret(this.gameId, this.seat)
-    const query = secret ? `?seat_secret=${encodeURIComponent(secret)}` : ''
-    const url = `${WS_BASE}/ws/${this.gameId}/${this.seat}${query}`
+    // URL 固定无 query，避免 seat_secret 进 access log（ws-seat-auth-checklist T1）
+    const url = `${WS_BASE}/ws/${this.gameId}/${this.seat}`
     console.log('正在连接实时通道')
 
     // 丢弃旧 socket 处理器，避免重叠 onclose 双触发重连
@@ -368,10 +394,12 @@ export class GameWebSocket {
     }
 
     this.ws = new WebSocket(url)
+    this.sessionEstablished = false
 
     this.ws.onopen = () => {
-      // 仅 TCP/WS 打开：后端可能立刻 error+close（旧局 404）。禁止在此重置 attempts。
-      console.log('实时通道已打开（待会话）')
+      // 仅 TCP/WS 打开：禁止在此重置 attempts；立刻鉴权首帧
+      console.log('实时通道已打开（待鉴权）')
+      this._sendAuthenticate()
       if (this.callbacks.onConnect) {
         this.callbacks.onConnect()
       }
@@ -380,6 +408,7 @@ export class GameWebSocket {
     this.ws.onmessage = (event) => {
       try {
         const message = JSON.parse(event.data)
+        // 不打印可能含敏感字段的整包时仍安全：服务端 error/connected 不含 secret
         console.log('收到实时消息：', message)
 
         if (this.callbacks.onMessage) {
@@ -397,9 +426,13 @@ export class GameWebSocket {
         if (message.event === 'error') {
           const data = message.data || {}
           if (GameWebSocket.isTerminalErrorPayload(data)) {
-            this._disableReconnect('terminal_error', data.message || data.code || null)
+            const safeDetail = data.code || data.message || null
+            this._disableReconnect('terminal_error', safeDetail)
             if (this.callbacks.onTerminalError) {
-              this.callbacks.onTerminalError(data)
+              this.callbacks.onTerminalError({
+                code: data.code || null,
+                message: data.message || null,
+              })
             }
           }
         }
@@ -438,11 +471,14 @@ export class GameWebSocket {
 
       if (this._closedByUser || !this.reconnectEnabled) return
 
-      // 1008 = 座位凭据无效（后端 ws.py）；与 message 判定双保险
+      // 1008 = 鉴权失败类（invalid_seat_secret / authentication_required）
       if (event && event.code === 1008) {
         this._disableReconnect('close_code', 1008)
         if (this.callbacks.onTerminalError) {
-          this.callbacks.onTerminalError({ message: '座位凭据无效', code: 'invalid_seat_secret' })
+          this.callbacks.onTerminalError({
+            message: '座位鉴权失败',
+            code: 'invalid_seat_secret',
+          })
         }
         return
       }
