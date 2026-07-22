@@ -1,3 +1,4 @@
+import asyncio
 import pathlib
 import sys
 import unittest
@@ -14,6 +15,8 @@ from app.services.ws_messages import (
     handle_websocket_message,
 )
 from app.domain.action_pipeline import ActionSource
+from app.domain.catalog import Camp, Role
+from app.domain.human import submit_human_action_response
 
 
 class DummyPhase:
@@ -24,6 +27,10 @@ class DummyPhase:
 class DummyPlayer:
     def __init__(self, seat: int):
         self.seat = seat
+        self.alive = True
+        self.is_human = True
+        self.role = Role.VILLAGER
+        self.camp = Camp.GOOD
 
     def to_private_dict(self, players=None):
         return {"seat": self.seat, "role": "村民"}
@@ -35,20 +42,23 @@ class DummyPlayer:
 class DummyEngine:
     def __init__(self):
         self.phase = DummyPhase("waiting")
+        self.paused = False
         self.day_count = 1
         self.night_count = 0
-        self.players = {1: DummyPlayer(1)}
+        self.players = {1: DummyPlayer(1), 2: DummyPlayer(2)}
         self.logs = [{"is_public": True, "content": "hello"}]
         self.waiting_for_human = 1
         self.human_action_type = "speech"
         self.human_action_options = {"candidates": [2, 3]}
         self.human_action_phase_id = "waiting:1:0:speech:1"
+        self.human_response = None
+        self.human_response_event = asyncio.Event()
         self.god_mode_password = "gm-pass"
         self.submitted = []
 
     def submit_human_action(self, seat, action_data, **kwargs):
         self.submitted.append((seat, action_data, kwargs))
-        return True
+        return submit_human_action_response(self, seat, action_data, **kwargs)
 
 
 class GameWsTests(unittest.TestCase):
@@ -66,14 +76,80 @@ class GameWsTests(unittest.TestCase):
         engine = DummyEngine()
 
         pong = handle_websocket_message(engine, 1, {"type": "ping"})
-        action = handle_websocket_message(engine, 1, {"type": "action", "data": {"content": "hi"}})
-        ignored = handle_websocket_message(engine, 2, {"type": "action", "data": {"content": "skip"}})
+        action = handle_websocket_message(
+            engine,
+            1,
+            {
+                "type": "action",
+                "action_type": "speech",
+                "phase_id": "waiting:1:0:speech:1",
+                "data": {"content": "hi"},
+            },
+        )
 
         self.assertEqual(pong, {"event": "pong", "data": {}})
         self.assertEqual(action, {"event": "action_received", "data": {"success": True}})
-        self.assertIsNone(ignored)
         self.assertEqual(engine.submitted[0][0:2], (1, {"content": "hi"}))
         self.assertEqual(engine.submitted[0][2]["source"], ActionSource.HUMAN_WS)
+        self.assertEqual(engine.submitted[0][2]["action_type"], "speech")
+        self.assertEqual(engine.submitted[0][2]["phase_id"], "waiting:1:0:speech:1")
+
+    def test_action_for_non_waiting_seat_reaches_validator_and_returns_rejection(self):
+        engine = DummyEngine()
+
+        result = handle_websocket_message(
+            engine,
+            2,
+            {"type": "action", "action_type": "speech", "data": {"content": "skip"}},
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "event": "action_received",
+                "data": {
+                    "success": False,
+                    "code": "actor_not_waiting",
+                    "message": "当前不是该座位的行动时机",
+                },
+            },
+        )
+        self.assertEqual(engine.submitted[0][0], 2)
+
+    def test_action_without_pending_reaches_validator_and_returns_no_pending(self):
+        engine = DummyEngine()
+        engine.waiting_for_human = None
+        engine.human_action_type = None
+        engine.human_action_phase_id = None
+
+        result = handle_websocket_message(
+            engine,
+            1,
+            {"type": "action", "action_type": "vote", "phase_id": "vote:old", "data": {"target": 2}},
+        )
+
+        self.assertEqual(result["event"], "action_received")
+        self.assertEqual(result["data"]["code"], "no_pending_action")
+        self.assertFalse(result["data"]["success"])
+        self.assertEqual(engine.submitted[0][2]["action_type"], "vote")
+        self.assertEqual(engine.submitted[0][2]["phase_id"], "vote:old")
+
+    def test_back_to_back_actions_in_same_pending_return_duplicate(self):
+        engine = DummyEngine()
+        message = {
+            "type": "action",
+            "action_type": "speech",
+            "phase_id": engine.human_action_phase_id,
+            "data": {"content": "first"},
+        }
+
+        first = handle_websocket_message(engine, 1, message)
+        second = handle_websocket_message(engine, 1, message)
+
+        self.assertTrue(first["data"]["success"])
+        self.assertFalse(second["data"]["success"])
+        self.assertEqual(second["data"]["code"], "duplicate_action")
+        self.assertEqual(len(engine.submitted), 2)
 
     # ---- schema 校验回归（#19）----
 
@@ -109,10 +185,12 @@ class GameWsTests(unittest.TestCase):
         self.assertEqual(engine.submitted, [], "校验失败不应进入 engine")
 
     def test_action_without_data_field_defaults_to_empty_dict(self):
-        # 兼容：缺 data 字段时按空 dict 处理，submit_human_action 仍会被调用
+        # 兼容：缺 data 字段时按空 dict 进入统一校验，由具体 action schema 拒绝。
         engine = DummyEngine()
         result = handle_websocket_message(engine, 1, {"type": "action"})
-        self.assertEqual(result, {"event": "action_received", "data": {"success": True}})
+        self.assertEqual(result["event"], "action_received")
+        self.assertEqual(result["data"]["code"], "content_required")
+        self.assertFalse(result["data"]["success"])
         self.assertEqual(engine.submitted[0][0:2], (1, {}))
 
     def test_build_error_payload_shape(self):

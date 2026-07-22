@@ -74,10 +74,9 @@ def handle_websocket_message(engine: Any, seat: int, data: Any) -> Optional[Dict
         action_data = data.get("data", {})
         if not isinstance(action_data, dict):
             return build_error_payload("action.data 必须是对象")
-        if engine.waiting_for_human != seat:
-            # 不是该座位的回合：静默忽略（不暴露 engine 当前在等谁，
-            # 也不让旁观者通过试探回执猜测对局状态）。保留旧行为。
-            return None
+        # 运输层只校验消息 schema，不根据当前待办状态预过滤。
+        # 所有格式合法的 action 都进入统一校验，确保 no_pending_action、
+        # actor_not_waiting、stale_phase、duplicate_action 等稳定回执可达。
         result = engine.submit_human_action(
             seat,
             action_data,
