@@ -5,14 +5,7 @@ from typing import Any, Dict, Optional
 from app.domain.catalog import Role
 from app.domain.action_pipeline import ActionSource, validate_automatic_payload
 from app.domain.engine.controller import Controller
-from app.domain.elimination import (
-    apply_primary_elimination,
-    resolve_hunter_chain,
-    resolve_immediate_elimination,
-    resolve_post_elimination_effects,
-    resolve_super_saint_revenge,
-    resolve_wolf_king_chain,
-)
+from app.domain.elimination import SettlementEvent, SettlementQueue, build_settlement_event
 from app.domain.first_night import run_cupid_action, run_wild_child_action
 from app.domain.night.roles import run_fox_action, run_guard_action, run_seer_action, run_witch_action, run_wolf_action
 
@@ -31,6 +24,25 @@ class _ActionsMixin:
             eliminated_player.controller = Controller.OBSERVER_DEAD
             self.observer_dead_seats.add(eliminated_seat)
 
+    async def settle_elimination_events(self, events: list[SettlementEvent]) -> list[int]:
+        """结算一批死亡事件；嵌套死亡只追加到当前队列，不递归改状态。"""
+        active_queue = getattr(self, "_active_settlement_queue", None)
+        if active_queue is not None:
+            active_queue.enqueue_followups(events)
+            return []
+
+        queue = SettlementQueue(self)
+        self._active_settlement_queue = queue
+        queue.enqueue_initial(events)
+        try:
+            eliminated = await queue.run()
+        finally:
+            self._active_settlement_queue = None
+
+        self._mark_eliminated_observers(eliminated)
+        await self._maybe_snapshot()
+        return eliminated
+
     async def eliminate_player(
         self,
         seat: int,
@@ -42,25 +54,15 @@ class _ActionsMixin:
         player = self.players[seat]
         if not player.alive:
             return []
-        context = context or {}
-
-        immediate_result = await resolve_immediate_elimination(self, seat, cause)
-        if immediate_result is not None:
-            self._mark_eliminated_observers(
-                [eliminated_seat for eliminated_seat in immediate_result if not self.players[eliminated_seat].alive]
-            )
-            await self._maybe_snapshot()
-            return immediate_result
-
-        eliminated = apply_primary_elimination(self, seat, cause)
-        await resolve_post_elimination_effects(self, eliminated)
-        await resolve_super_saint_revenge(self, player, seat, cause, allow_hunter, context, eliminated)
-        await resolve_hunter_chain(self, eliminated, allow_hunter, cause)
-        await resolve_wolf_king_chain(self, seat, cause, eliminated, allow_wolf_king)
-        self._mark_eliminated_observers(eliminated)
-
-        await self._maybe_snapshot()
-        return eliminated
+        event = build_settlement_event(
+            self,
+            seat,
+            cause,
+            allow_hunter=allow_hunter,
+            allow_wolf_king=allow_wolf_king,
+            context=context,
+        )
+        return await self.settle_elimination_events([event])
 
     async def scapegoat_choose_voters(self, scapegoat_seat: int) -> list[int]:
         scapegoat = self.players[scapegoat_seat]
@@ -164,14 +166,22 @@ class _ActionsMixin:
             target = validation.payload.get("target") if validation else None
 
         if target and target in candidates:
-            self.players[target].alive = False
+            settlement_active = getattr(self, "_active_settlement_queue", None) is not None
             self.add_log(
                 "hunter",
                 f"猎人{hunter_seat}号开枪带走了{target}号",
                 seat=hunter_seat,
                 meta={"hunter": hunter_seat, "target": target},
             )
-            await self.emit_state()
+            await self.eliminate_player(
+                target,
+                "hunter_shot",
+                allow_hunter=True,
+                allow_wolf_king=True,
+                context={"shooter": hunter_seat},
+            )
+            if not settlement_active:
+                await self.emit_state()
 
     async def wolf_king_action(self, wolf_king_seat: int, trigger_cause: str):
         """狼王出局时开枪带走一人。被毒/自爆/作为最后一狼出局等情况由调用方过滤。"""
@@ -197,6 +207,7 @@ class _ActionsMixin:
             target = validation.payload.get("target") if validation else None
 
         if target and target in candidates:
+            settlement_active = getattr(self, "_active_settlement_queue", None) is not None
             self.add_log(
                 "wolf_king",
                 f"狼王{wolf_king_seat}号开枪带走了{target}号",
@@ -210,7 +221,8 @@ class _ActionsMixin:
                 allow_wolf_king=True,
                 context={"shooter": wolf_king_seat},
             )
-            await self.emit_state()
+            if not settlement_active:
+                await self.emit_state()
 
     async def beauty_action(self):
         """狼美人夜间魅惑一名玩家（不能与上次相同）。"""
@@ -226,7 +238,6 @@ class _ActionsMixin:
             return False
 
         white_wolf.white_wolf_exploded = True
-        white_wolf.alive = False
 
         self.add_log(
             "white_wolf_explode",
@@ -235,26 +246,30 @@ class _ActionsMixin:
             meta={"seat": white_wolf_seat, "target": target, "action": "self_explode"},
         )
 
-        # 白狼王自身死亡同时处理情侣殉情等连锁；不触发狼王/猎人开枪。
-        lover_seat = self.players[white_wolf_seat].lover
-        if lover_seat and self.players.get(lover_seat) and self.players[lover_seat].alive:
-            self.players[lover_seat].alive = False
-            self.add_log(
-                "system",
-                f"{lover_seat}号因情侣殉情而死亡。",
-                meta={"seat": lover_seat, "cause": "lover_suicide", "lover_of": white_wolf_seat},
-            )
-
-        # 目标按 white_wolf_explode 死因处理；不再触发狼王开枪（同样不允许chained wolf_king_shot 形成循环）。
-        await self.eliminate_player(
-            target,
-            "white_wolf_explode",
-            allow_hunter=True,
-            allow_wolf_king=False,
-            context={"shooter": white_wolf_seat},
-        )
-        self._mark_eliminated_observers(
-            [white_wolf_seat] + ([lover_seat] if lover_seat else [])
+        # 自爆者、情侣殉情与被带走目标全部进入同一结算队列。
+        await self.settle_elimination_events(
+            [
+                SettlementEvent(
+                    target=white_wolf_seat,
+                    reason="white_wolf_self_explode",
+                    source_seat=white_wolf_seat,
+                    source_role=white_wolf.role.value,
+                    trigger_death_skill=False,
+                    allow_hunter=False,
+                    allow_wolf_king=False,
+                    context={"target": target},
+                ),
+                SettlementEvent(
+                    target=target,
+                    reason="white_wolf_explode",
+                    source_seat=white_wolf_seat,
+                    source_role=white_wolf.role.value,
+                    trigger_death_skill=True,
+                    allow_hunter=True,
+                    allow_wolf_king=False,
+                    context={"shooter": white_wolf_seat},
+                ),
+            ]
         )
 
         self.day_aborted = True

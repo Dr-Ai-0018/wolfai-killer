@@ -8,7 +8,7 @@ from app.domain.catalog import Role
 from app.domain.end import build_end_game_logs, build_game_record
 from app.domain.loop import emit_initial_roles, run_game_round
 from app.domain.night.flow import execute_night_phase
-from app.domain.night.resolution import append_unique_deaths, build_night_announcement, should_apply_wolf_kill
+from app.domain.night.resolution import build_night_announcement, build_night_settlement_events
 from app.domain.day import build_human_speech_options, build_speech_log, resolve_human_speech
 from app.domain.presets import apply_game_preset_to_request
 from app.domain.setup import assign_mason_peers, build_player_specs
@@ -97,17 +97,8 @@ class _OrchestrationMixin:
 
     async def resolve_night(self):
         """Resolve night actions and announce deaths"""
-        deaths = []
-        
-        # Wolf kill (unless healed or guarded)
-        if should_apply_wolf_kill(self.night_kill_target, self.night_healed, self.night_guarded):
-            eliminated = await self.eliminate_player(self.night_kill_target, "wolf_kill")
-            append_unique_deaths(deaths, eliminated)
-        
-        # Witch poison
-        if self.night_poisoned:
-            eliminated = await self.eliminate_player(self.night_poisoned, "poison")
-            append_unique_deaths(deaths, eliminated)
+        events = build_night_settlement_events(self)
+        deaths = await self.settle_elimination_events(events) if events else []
         
         # Announce
         self.day_count += 1

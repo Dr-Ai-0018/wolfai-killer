@@ -1,10 +1,10 @@
-"""
-玩家淘汰链流程辅助。
-"""
+"""统一死亡事件与结算队列。"""
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from collections import deque
+from dataclasses import dataclass, field, replace
+from typing import Any, Deque, Dict, Iterable, List, Optional, Union
 
 from app.domain.catalog import Camp, Role
 from app.domain.resolution import (
@@ -16,7 +16,97 @@ from app.domain.resolution import (
 from app.services.rules import get_rule_from_config
 
 
+# 猎人在以下死因下无法开枪；狼美人陪葬由事件本身关闭死亡技能。
+HUNTER_SHOOT_BLOCKED_CAUSES = {"poison"}
+
+
+@dataclass(frozen=True)
+class SettlementEvent:
+    """一条待结算的死亡事件；凭据和客户端原始 payload 不得进入 context。"""
+
+    target: int
+    reason: str
+    source_seat: Optional[int] = None
+    source_role: Optional[str] = None
+    trigger_death_skill: bool = True
+    allow_hunter: bool = True
+    allow_wolf_king: bool = True
+    context: Dict[str, Any] = field(default_factory=dict)
+    event_type: str = "death"
+
+    def to_meta(self) -> Dict[str, Any]:
+        meta: Dict[str, Any] = {
+            "event_type": self.event_type,
+            "target": self.target,
+            "reason": self.reason,
+            "source_seat": self.source_seat,
+            "source_role": self.source_role,
+            "trigger_death_skill": self.trigger_death_skill,
+            "allow_hunter": self.allow_hunter,
+            "allow_wolf_king": self.allow_wolf_king,
+        }
+        if self.context:
+            meta["context"] = dict(self.context)
+        return meta
+
+
+@dataclass(frozen=True)
+class _DeathSkillTrigger:
+    event: SettlementEvent
+
+
+SettlementQueueItem = Union[SettlementEvent, _DeathSkillTrigger]
+
+
+def build_settlement_event(
+    engine: Any,
+    seat: int,
+    cause: str,
+    *,
+    allow_hunter: bool = True,
+    allow_wolf_king: bool = True,
+    context: Optional[Dict[str, Any]] = None,
+) -> SettlementEvent:
+    """把旧 eliminate_player 参数规范化为显式死亡事件。"""
+
+    event_context = dict(context or {})
+    source_seat = next(
+        (
+            value
+            for value in (
+                event_context.get("shooter"),
+                event_context.get("triggered_by"),
+                event_context.get("source_seat"),
+            )
+            if isinstance(value, int)
+        ),
+        None,
+    )
+    source_role: Optional[str] = None
+    if source_seat is not None:
+        source = getattr(engine, "players", {}).get(source_seat)
+        if source is not None:
+            source_role = source.role.value
+    if source_role is None and cause == "wolf_kill":
+        source_role = Role.WOLF.value
+    if source_role is None and cause == "poison":
+        source_role = Role.WITCH.value
+
+    return SettlementEvent(
+        target=seat,
+        reason=cause,
+        source_seat=source_seat,
+        source_role=source_role,
+        trigger_death_skill=True,
+        allow_hunter=allow_hunter,
+        allow_wolf_king=allow_wolf_king,
+        context=event_context,
+    )
+
+
 async def resolve_immediate_elimination(engine: Any, seat: int, cause: str) -> Optional[List[int]]:
+    """处理免死、转化和天使即时胜利等淘汰前规则。"""
+
     player = engine.players[seat]
     engine_config = getattr(engine, "config", {})
     immediate_effect = resolve_immediate_elimination_rule(player, cause, engine.day_count, engine_config)
@@ -75,155 +165,206 @@ async def resolve_immediate_elimination(engine: Any, seat: int, cause: str) -> O
     return None
 
 
-def apply_primary_elimination(engine: Any, seat: int, cause: str) -> List[int]:
-    player = engine.players[seat]
-    player.alive = False
-    eliminated = [seat]
+class SettlementQueue:
+    """单局串行死亡结算队列；连锁死亡和死亡技能均追加到同一队列。"""
 
-    if player.role == Role.ELDER and engine.should_disable_powers_for_elder(cause):
-        engine.disable_good_powers()
+    def __init__(self, engine: Any) -> None:
+        self.engine = engine
+        self.pending: Deque[SettlementQueueItem] = deque()
+        self.eliminated: List[int] = []
+        self.events: List[SettlementEvent] = []
+        self.awakened_children: List[int] = []
 
-    lover_seat = find_lover_chain_target(engine.players, seat)
-    if lover_seat:
-        lover = engine.players[lover_seat]
-        lover.alive = False
-        eliminated.append(lover_seat)
-        engine.add_log(
-            "system",
-            f"{lover_seat}号因情侣殉情而死亡。",
-            meta={"seat": lover_seat, "cause": "lover_suicide", "lover_of": seat},
-        )
-        if lover.role == Role.ELDER and engine.should_disable_powers_for_elder("lover_suicide"):
-            engine.disable_good_powers()
+    def enqueue_initial(self, events: Iterable[SettlementEvent]) -> None:
+        self.pending.extend(events)
 
-    charm_seat = find_beauty_charm_chain_target(engine.players, seat, cause, getattr(engine, "config", {}))
-    if charm_seat and charm_seat not in eliminated:
-        charm = engine.players[charm_seat]
-        charm.alive = False
-        eliminated.append(charm_seat)
-        engine.add_log(
-            "beauty_charm_chain",
-            f"{charm_seat}号被狼美人魅惑，随{seat}号陪葬而死，无技能、无遗言。",
-            meta={"seat": charm_seat, "cause": "beauty_charm_chain", "beauty": seat},
-        )
+    def enqueue_followups(self, events: Iterable[SettlementEvent]) -> None:
+        """把技能产生的新死亡放到当前结算之前，保持旧链式语义。"""
 
-    return eliminated
+        items = list(events)
+        for event in reversed(items):
+            self.pending.appendleft(event)
 
-
-async def resolve_post_elimination_effects(engine: Any, eliminated: List[int]) -> None:
-    awakened_children: List[int] = []
-    for eliminated_seat in list(eliminated):
-        awakened_children.extend(await engine.awaken_wild_children_for_idol(eliminated_seat))
-    if awakened_children:
-        engine.add_log(
-            "system",
-            "有野孩子在榜样死亡后秘密转化为狼人。",
-            is_public=False,
-            meta={"awakened": awakened_children, "eliminated": list(eliminated)},
-        )
-
-
-async def resolve_super_saint_revenge(
-    engine: Any,
-    player: Any,
-    seat: int,
-    cause: str,
-    allow_hunter: bool,
-    context: Dict[str, Any],
-    eliminated: List[int],
-) -> None:
-    if cause != "vote" or player.role != Role.SUPER_SAINT:
-        return
-
-    last_voter = context.get("last_voter")
-    if not isinstance(last_voter, int):
-        return
-
-    target = engine.players.get(last_voter)
-    if not target or not target.alive:
-        return
-
-    eliminated.extend(
-        await engine.eliminate_player(
-            last_voter,
-            "super_saint",
-            allow_hunter=allow_hunter,
-            context={"triggered_by": seat},
-        )
-    )
-    engine.add_log(
-        "super_saint",
-        f"{seat}号圣徒被公投出局后发动反噬，带走了最后投票的{last_voter}号。",
-        seat=seat,
-        meta={"seat": seat, "target": last_voter, "cause": "vote"},
-    )
-
-
-# 猎人在以下死因下无法开枪：女巫毒杀（标准规则）、被狼美人魅惑陪葬（无技能无遗言）。
-HUNTER_SHOOT_BLOCKED_CAUSES = {"poison"}
-
-
-async def resolve_hunter_chain(
-    engine: Any,
-    eliminated: List[int],
-    allow_hunter: bool,
-    cause: str = "",
-) -> None:
-    if not allow_hunter:
-        return
-    if cause in HUNTER_SHOOT_BLOCKED_CAUSES:
-        return
-
-    primary_seat = eliminated[0] if eliminated else None
-    for eliminated_seat in list(eliminated):
-        eliminated_player = engine.players[eliminated_seat]
-        if eliminated_player.role != Role.HUNTER:
-            continue
-        if engine.powers_disabled:
-            continue
-        # 被狼美人陪葬带走的玩家无技能、无遗言，不触发猎人开枪。
-        if eliminated_seat != primary_seat:
-            charm_log = next(
-                (
-                    log for log in reversed(engine.logs)
-                    if log.get("type") == "beauty_charm_chain"
-                    and (log.get("meta") or {}).get("seat") == eliminated_seat
-                ),
-                None,
-            )
-            if charm_log:
+    async def run(self) -> List[int]:
+        while self.pending:
+            item = self.pending.popleft()
+            if isinstance(item, _DeathSkillTrigger):
+                await self._resolve_death_skill(item.event)
                 continue
-        await engine.hunter_action(eliminated_seat)
 
+            skill_events = await self._settle_death_tree(item)
+            for event in reversed(skill_events):
+                self.pending.appendleft(_DeathSkillTrigger(event))
 
-async def resolve_wolf_king_chain(
-    engine: Any,
-    primary_seat: int,
-    cause: str,
-    eliminated: List[int],
-    allow_wolf_king: bool,
-) -> None:
-    """狼王在被票/被刀/被枪带走时开枪。仅对本次直接出局者触发，殉情/陪葬等链式死亡不触发。"""
-    if not allow_wolf_king:
-        return
-    causes = set(get_rule_from_config(getattr(engine, "config", {}), "wolf_king_shoot_causes", WOLF_KING_SHOOT_CAUSES))
-    if cause not in causes:
-        return
-    if primary_seat not in eliminated:
-        return
+        if self.awakened_children:
+            self.engine.add_log(
+                "system",
+                "有野孩子在榜样死亡后秘密转化为狼人。",
+                is_public=False,
+                meta={
+                    "awakened": list(dict.fromkeys(self.awakened_children)),
+                    "eliminated": list(self.eliminated),
+                },
+            )
+        return list(self.eliminated)
 
-    player = engine.players.get(primary_seat)
-    if not player or player.role != Role.WOLF_KING:
-        return
-
-    # 作为最后一只狼出局时不再开枪。
-    if not engine.get_alive_wolves():
-        engine.add_log(
-            "wolf_king",
-            f"{primary_seat}号狼王作为场上最后一只狼出局，不再开枪。",
-            seat=primary_seat,
-            meta={"seat": primary_seat, "cause": cause, "action": "skip_last_wolf"},
+    def _record_death(self, event: SettlementEvent) -> None:
+        self.events.append(event)
+        if event.target not in self.eliminated:
+            self.eliminated.append(event.target)
+        self.engine.add_log(
+            "settlement",
+            f"结算死亡事件：{event.target}号，原因={event.reason}",
+            seat=event.target,
+            is_public=False,
+            meta=event.to_meta(),
         )
-        return
 
-    await engine.wolf_king_action(primary_seat, cause)
+        if event.reason == "lover_suicide":
+            self.engine.add_log(
+                "system",
+                f"{event.target}号因情侣殉情而死亡。",
+                meta={
+                    "seat": event.target,
+                    "cause": event.reason,
+                    "lover_of": event.context.get("lover_of"),
+                },
+            )
+        elif event.reason == "beauty_charm_chain":
+            self.engine.add_log(
+                "beauty_charm_chain",
+                f"{event.target}号被狼美人魅惑，随{event.source_seat}号陪葬而死，无技能、无遗言。",
+                meta={"seat": event.target, "cause": event.reason, "beauty": event.source_seat},
+            )
+
+    async def _settle_death_tree(self, event: SettlementEvent) -> List[SettlementEvent]:
+        player = self.engine.players.get(event.target)
+        if player is None or not player.alive:
+            return []
+
+        immediate_result = await resolve_immediate_elimination(self.engine, event.target, event.reason)
+        if immediate_result is not None:
+            if not player.alive:
+                self._record_death(
+                    replace(
+                        event,
+                        trigger_death_skill=False,
+                        allow_hunter=False,
+                        allow_wolf_king=False,
+                    )
+                )
+            return []
+
+        player.alive = False
+        self._record_death(event)
+
+        if player.role == Role.ELDER and self.engine.should_disable_powers_for_elder(event.reason):
+            self.engine.disable_good_powers()
+
+        awakened = await self.engine.awaken_wild_children_for_idol(event.target)
+        self.awakened_children.extend(awakened)
+
+        skill_events: List[SettlementEvent] = [event]
+        child_events: List[SettlementEvent] = []
+        lover_seat = find_lover_chain_target(self.engine.players, event.target)
+        if lover_seat:
+            child_events.append(
+                SettlementEvent(
+                    target=lover_seat,
+                    reason="lover_suicide",
+                    source_seat=event.target,
+                    source_role=player.role.value,
+                    trigger_death_skill=event.trigger_death_skill,
+                    allow_hunter=(
+                        event.allow_hunter and event.reason not in HUNTER_SHOOT_BLOCKED_CAUSES
+                    ),
+                    allow_wolf_king=False,
+                    context={"lover_of": event.target, "root_reason": event.reason},
+                )
+            )
+
+        charm_seat = find_beauty_charm_chain_target(
+            self.engine.players,
+            event.target,
+            event.reason,
+            getattr(self.engine, "config", {}),
+        )
+        if charm_seat and charm_seat != lover_seat:
+            child_events.append(
+                SettlementEvent(
+                    target=charm_seat,
+                    reason="beauty_charm_chain",
+                    source_seat=event.target,
+                    source_role=player.role.value,
+                    trigger_death_skill=False,
+                    allow_hunter=False,
+                    allow_wolf_king=False,
+                    context={"beauty": event.target, "root_reason": event.reason},
+                )
+            )
+
+        for child_event in child_events:
+            skill_events.extend(await self._settle_death_tree(child_event))
+
+        if event.reason == "vote" and player.role == Role.SUPER_SAINT:
+            last_voter = event.context.get("last_voter")
+            target = self.engine.players.get(last_voter) if isinstance(last_voter, int) else None
+            if target is not None and target.alive:
+                revenge_event = SettlementEvent(
+                    target=last_voter,
+                    reason="super_saint",
+                    source_seat=event.target,
+                    source_role=player.role.value,
+                    trigger_death_skill=event.trigger_death_skill,
+                    allow_hunter=event.allow_hunter,
+                    allow_wolf_king=event.allow_wolf_king,
+                    context={"triggered_by": event.target},
+                )
+                revenge_skill_events = await self._settle_death_tree(revenge_event)
+                if last_voter in self.eliminated:
+                    self.engine.add_log(
+                        "super_saint",
+                        f"{event.target}号圣徒被公投出局后发动反噬，带走了最后投票的{last_voter}号。",
+                        seat=event.target,
+                        meta={"seat": event.target, "target": last_voter, "cause": "vote"},
+                    )
+                # 旧语义中圣徒反噬完整结算后，才处理圣徒/情侣等开枪技能。
+                skill_events = revenge_skill_events + skill_events
+
+        return skill_events
+
+    async def _resolve_death_skill(self, event: SettlementEvent) -> None:
+        if not event.trigger_death_skill:
+            return
+
+        player = self.engine.players[event.target]
+        if player.role == Role.HUNTER:
+            if not event.allow_hunter:
+                return
+            if event.reason in HUNTER_SHOOT_BLOCKED_CAUSES:
+                return
+            if self.engine.powers_disabled:
+                return
+            await self.engine.hunter_action(event.target)
+            return
+
+        if player.role != Role.WOLF_KING or not event.allow_wolf_king:
+            return
+        causes = set(
+            get_rule_from_config(
+                getattr(self.engine, "config", {}),
+                "wolf_king_shoot_causes",
+                WOLF_KING_SHOOT_CAUSES,
+            )
+        )
+        if event.reason not in causes:
+            return
+        if not self.engine.get_alive_wolves():
+            self.engine.add_log(
+                "wolf_king",
+                f"{event.target}号狼王作为场上最后一只狼出局，不再开枪。",
+                seat=event.target,
+                meta={"seat": event.target, "cause": event.reason, "action": "skip_last_wolf"},
+            )
+            return
+        await self.engine.wolf_king_action(event.target, event.reason)
