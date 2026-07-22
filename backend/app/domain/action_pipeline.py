@@ -1,7 +1,7 @@
 """统一对局行动契约与校验入口。
 
-当前第一阶段先收口真人 REST / WebSocket 提交。AI、超时和系统行动沿用
-同一 schema/source 枚举，后续迁移时不再另造旁路。
+真人 REST / WebSocket 已统一接入；AI 与 timeout 按高风险行动分批迁移，
+尚未支持的自动行动会明确拒绝，避免另造可信旁路。
 """
 
 from __future__ import annotations
@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, Mapping, Optional
+
+from app.domain.catalog import Camp, Role
 
 
 class ActionSource(str, Enum):
@@ -47,6 +49,7 @@ class ActionValidationResult:
 
 
 _HUMAN_SOURCES = {ActionSource.HUMAN_WS, ActionSource.HUMAN_REST}
+_PENDING_SOURCES = {*_HUMAN_SOURCES, ActionSource.TIMEOUT}
 _DEAD_ACTOR_ACTIONS = {"hunter", "wolf_king", "scapegoat"}
 _REQUIRED_TARGET_ACTIONS = {
     "guard",
@@ -57,6 +60,14 @@ _REQUIRED_TARGET_ACTIONS = {
     "wild_child",
 }
 _OPTIONAL_TARGET_ACTIONS = {"witch_poison", "beauty", "hunter", "wolf_king"}
+_AUTOMATIC_ACTION_PHASES = {
+    "cupid": "night",
+    "guard": "night",
+    "wolf": "night",
+    "witch_heal": "night",
+    "witch_poison": "night",
+    "vote": "vote",
+}
 
 
 def begin_pending_human_action(engine: Any, action_type: str) -> str:
@@ -75,6 +86,23 @@ def begin_pending_human_action(engine: Any, action_type: str) -> str:
     )
     engine.human_action_phase_id = phase_id
     return phase_id
+
+
+def begin_automatic_action(engine: Any, actor_seat: int, action_type: str) -> str:
+    """为 AI / system 决策生成可审计的 phase id。"""
+    sequence = int(getattr(engine, "automatic_action_sequence", 0) or 0) + 1
+    engine.automatic_action_sequence = sequence
+    phase = getattr(getattr(engine, "phase", None), "value", getattr(engine, "phase", "unknown"))
+    return ":".join(
+        [
+            str(phase or "unknown"),
+            str(int(getattr(engine, "day_count", 0) or 0)),
+            str(int(getattr(engine, "night_count", 0) or 0)),
+            str(action_type),
+            str(int(actor_seat)),
+            str(sequence),
+        ]
+    )
 
 
 def _reject(code: str, message: str) -> ActionValidationResult:
@@ -135,7 +163,10 @@ def _validate_payload(
     action_type: str,
     payload: Dict[str, Any],
     options: Mapping[str, Any],
+    source: ActionSource,
 ) -> ActionValidationResult:
+    if source == ActionSource.TIMEOUT and not payload:
+        return ActionValidationResult(True, "ok", payload={})
     if action_type == "speech":
         if payload.get("self_explode") is True:
             target = _coerce_seat(payload.get("target"))
@@ -184,8 +215,58 @@ def _validate_payload(
     return _validate_target_payload(action_type, payload, options)
 
 
+def _automatic_action_options(engine: Any, action: GameAction, player: Any) -> ActionValidationResult:
+    expected_phase = _AUTOMATIC_ACTION_PHASES.get(action.action_type)
+    phase = getattr(getattr(engine, "phase", None), "value", getattr(engine, "phase", None))
+    if expected_phase is None:
+        return _reject("unsupported_automatic_action", "该自动行动尚未接入统一校验")
+    if phase != expected_phase:
+        return _reject("phase_mismatch", "行动类型与当前对局阶段不匹配")
+
+    if action.action_type == "guard":
+        if player.role != Role.GUARD:
+            return _reject("role_not_allowed", "只有守卫可以提交守护行动")
+        candidates = [seat for seat in engine.get_alive_seats() if seat != player.guard_last_target]
+        return ActionValidationResult(True, "ok", payload={"candidates": candidates})
+
+    if action.action_type == "wolf":
+        if player.camp != Camp.WOLF:
+            return _reject("role_not_allowed", "只有狼人阵营可以提交狼刀行动")
+        candidates = [seat for seat in engine.get_alive_seats() if engine.players[seat].camp != Camp.WOLF]
+        return ActionValidationResult(True, "ok", payload={"candidates": candidates})
+
+    if action.action_type == "vote":
+        if not bool(getattr(player, "can_vote", True)):
+            return _reject("actor_cannot_vote", "该座位当前没有投票权")
+        configured = getattr(engine, "current_vote_candidates", None)
+        candidates = list(configured) if configured is not None else [
+            seat for seat in engine.get_alive_seats() if seat != action.actor_seat
+        ]
+        return ActionValidationResult(True, "ok", payload={"candidates": candidates})
+
+    if action.action_type == "cupid":
+        if player.role != Role.CUPID:
+            return _reject("role_not_allowed", "只有丘比特可以提交配对行动")
+        return ActionValidationResult(True, "ok", payload={"candidates": engine.get_alive_seats()})
+
+    if action.action_type == "witch_heal":
+        if player.role != Role.WITCH or not bool(getattr(player, "has_heal", False)):
+            return _reject("ability_unavailable", "当前女巫没有可用解药")
+        if not getattr(engine, "night_kill_target", None):
+            return _reject("ability_unavailable", "当前没有可解救的狼刀目标")
+        return ActionValidationResult(True, "ok", payload={"victim": engine.night_kill_target})
+
+    if action.action_type == "witch_poison":
+        if player.role != Role.WITCH or not bool(getattr(player, "has_poison", False)):
+            return _reject("ability_unavailable", "当前女巫没有可用毒药")
+        candidates = [seat for seat in engine.get_alive_seats() if seat != player.seat]
+        return ActionValidationResult(True, "ok", payload={"candidates": candidates})
+
+    return _reject("unsupported_automatic_action", "该自动行动尚未接入统一校验")
+
+
 def validate_action(engine: Any, action: GameAction) -> ActionValidationResult:
-    """校验一次行动是否与当前真人等待契约一致。"""
+    """统一校验真人待办、AI 决策与 timeout fallback。"""
     phase = getattr(getattr(engine, "phase", None), "value", getattr(engine, "phase", None))
     if phase == "ended":
         return _reject("game_ended", "对局已经结束")
@@ -194,36 +275,50 @@ def validate_action(engine: Any, action: GameAction) -> ActionValidationResult:
     if not isinstance(action.payload, dict):
         return _reject("invalid_payload", "行动 payload 必须是对象")
 
-    waiting_seat = getattr(engine, "waiting_for_human", None)
-    pending_type = getattr(engine, "human_action_type", None)
-    if waiting_seat is None or not pending_type:
-        return _reject("no_pending_action", "当前没有待提交的玩家操作")
-    if int(waiting_seat) != int(action.actor_seat):
-        return _reject("actor_not_waiting", "当前不是该座位的行动时机")
-    if str(pending_type) != str(action.action_type):
-        return _reject("action_type_mismatch", "行动类型与当前待办不匹配")
-
-    expected_phase_id = getattr(engine, "human_action_phase_id", None)
-    if action.phase_id and expected_phase_id and action.phase_id != expected_phase_id:
-        return _reject("stale_phase", "该行动属于已经推进的旧阶段")
-
-    event = getattr(engine, "human_response_event", None)
-    if getattr(engine, "human_response", None) is not None or (
-        event is not None and callable(getattr(event, "is_set", None)) and event.is_set()
-    ):
-        return _reject("duplicate_action", "当前阶段已经提交过行动")
-
     players = getattr(engine, "players", None)
-    if isinstance(players, Mapping):
-        player = players.get(int(action.actor_seat))
-        if player is None:
-            return _reject("actor_not_found", "行动座位不存在")
+    player = players.get(int(action.actor_seat)) if isinstance(players, Mapping) else None
+    if isinstance(players, Mapping) and player is None:
+        return _reject("actor_not_found", "行动座位不存在")
+    if player is not None:
         if not bool(getattr(player, "alive", True)) and action.action_type not in _DEAD_ACTOR_ACTIONS:
             return _reject("actor_dead", "死亡玩家不能提交该行动")
         if action.source in _HUMAN_SOURCES and hasattr(player, "is_human") and not player.is_human:
             return _reject("actor_not_human", "该座位当前不由真人控制")
+        if action.source == ActionSource.AI and hasattr(player, "is_human") and player.is_human:
+            return _reject("actor_not_ai", "真人控制的座位不能伪装成 AI 行动")
 
-    return _validate_payload(action.action_type, dict(action.payload), getattr(engine, "human_action_options", {}) or {})
+    if action.source in _PENDING_SOURCES:
+        waiting_seat = getattr(engine, "waiting_for_human", None)
+        pending_type = getattr(engine, "human_action_type", None)
+        if waiting_seat is None or not pending_type:
+            return _reject("no_pending_action", "当前没有待提交的玩家操作")
+        if int(waiting_seat) != int(action.actor_seat):
+            return _reject("actor_not_waiting", "当前不是该座位的行动时机")
+        if str(pending_type) != str(action.action_type):
+            return _reject("action_type_mismatch", "行动类型与当前待办不匹配")
+
+        expected_phase_id = getattr(engine, "human_action_phase_id", None)
+        if action.phase_id and expected_phase_id and action.phase_id != expected_phase_id:
+            return _reject("stale_phase", "该行动属于已经推进的旧阶段")
+
+        event = getattr(engine, "human_response_event", None)
+        if action.source != ActionSource.TIMEOUT and (
+            getattr(engine, "human_response", None) is not None
+            or (event is not None and callable(getattr(event, "is_set", None)) and event.is_set())
+        ):
+            return _reject("duplicate_action", "当前阶段已经提交过行动")
+        options = getattr(engine, "human_action_options", {}) or {}
+    elif action.source == ActionSource.AI:
+        if player is None:
+            return _reject("actor_not_found", "AI 行动座位不存在")
+        context = _automatic_action_options(engine, action, player)
+        if not context:
+            return context
+        options = context.payload
+    else:
+        return _reject("unsupported_action_source", "该行动来源尚未接入统一校验")
+
+    return _validate_payload(action.action_type, dict(action.payload), options, action.source)
 
 
 def submit_validated_action(engine: Any, action: GameAction) -> ActionValidationResult:
@@ -233,3 +328,50 @@ def submit_validated_action(engine: Any, action: GameAction) -> ActionValidation
     engine.human_response = dict(result.payload)
     engine.human_response_event.set()
     return result
+
+
+def validate_action_with_audit(engine: Any, action: GameAction) -> ActionValidationResult:
+    """校验自动行动；拒绝时仅记录非公开元数据，不记录 payload。"""
+    result = validate_action(engine, action)
+    if not result and callable(getattr(engine, "add_log", None)):
+        message = f"{action.source.value} 行动被统一校验拒绝：{result.code}"
+        meta = {
+            "actor_seat": action.actor_seat,
+            "action_type": action.action_type,
+            "source": action.source.value,
+            "phase_id": action.phase_id,
+            "code": result.code,
+        }
+        try:
+            engine.add_log(
+                "action_rejected",
+                message,
+                seat=action.actor_seat,
+                is_public=False,
+                meta=meta,
+            )
+        except TypeError:
+            # 兼容只实现旧 add_log(type, content, seat, meta) 签名的轻量 engine/stub。
+            engine.add_log("action_rejected", message, seat=action.actor_seat, meta=meta)
+    return result
+
+
+def validate_automatic_payload(
+    engine: Any,
+    actor_seat: int,
+    action_type: str,
+    payload: Dict[str, Any],
+    *,
+    source: ActionSource = ActionSource.AI,
+) -> ActionValidationResult:
+    """为 AI/system 调用方生成 phase id，并统一校验与审计。"""
+    return validate_action_with_audit(
+        engine,
+        GameAction(
+            actor_seat=int(actor_seat),
+            action_type=str(action_type),
+            payload=dict(payload),
+            source=source,
+            phase_id=begin_automatic_action(engine, actor_seat, action_type),
+        ),
+    )

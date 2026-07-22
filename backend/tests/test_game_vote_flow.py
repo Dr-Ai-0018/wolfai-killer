@@ -8,12 +8,15 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.domain.catalog import Camp, Role
-from app.domain.engine import Player
+from app.domain.engine import GamePhase, Player
 from app.domain.vote_flow import collect_vote_round, resolve_vote_outcome
 
 
 class VoteFlowEngineStub:
     def __init__(self):
+        self.phase = GamePhase.VOTE
+        self.day_count = 1
+        self.night_count = 0
         self.players = {}
         self.logs = []
         self.restricted_voters_next_day = None

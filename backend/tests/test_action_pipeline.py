@@ -14,7 +14,9 @@ from app.domain.action_pipeline import (
     begin_pending_human_action,
     submit_validated_action,
     validate_action,
+    validate_automatic_payload,
 )
+from app.domain.catalog import Camp, Role
 
 
 class DummyPhase:
@@ -23,9 +25,24 @@ class DummyPhase:
 
 
 class DummyPlayer:
-    def __init__(self, *, alive=True, is_human=True):
+    def __init__(
+        self,
+        seat=3,
+        *,
+        alive=True,
+        is_human=True,
+        role=Role.VILLAGER,
+        camp=Camp.GOOD,
+    ):
+        self.seat = seat
         self.alive = alive
         self.is_human = is_human
+        self.role = role
+        self.camp = camp
+        self.can_vote = True
+        self.guard_last_target = None
+        self.has_heal = True
+        self.has_poison = True
 
 
 class DummyEngine:
@@ -34,7 +51,7 @@ class DummyEngine:
         self.day_count = 2
         self.night_count = 1
         self.paused = False
-        self.players = {3: DummyPlayer(), 5: DummyPlayer(), 6: DummyPlayer()}
+        self.players = {3: DummyPlayer(3), 5: DummyPlayer(5), 6: DummyPlayer(6)}
         self.waiting_for_human = 3
         self.human_action_type = action_type
         self.human_action_options = options or {"candidates": [5, 6]}
@@ -42,6 +59,18 @@ class DummyEngine:
         self.human_action_phase_id = begin_pending_human_action(self, action_type)
         self.human_response = None
         self.human_response_event = asyncio.Event()
+        self.automatic_action_sequence = 0
+        self.current_vote_candidates = None
+        self.night_kill_target = 5
+        self.logs = []
+
+    def get_alive_seats(self):
+        return [seat for seat, player in self.players.items() if player.alive]
+
+    def add_log(self, log_type, content, seat=None, is_public=True, meta=None):
+        self.logs.append(
+            {"type": log_type, "content": content, "seat": seat, "is_public": is_public, "meta": meta or {}}
+        )
 
 
 def make_action(engine, **overrides):
@@ -138,6 +167,68 @@ class ActionPipelineTests(unittest.TestCase):
         engine.phase.value = "vote"
         engine.players[3].is_human = False
         self.assertEqual(validate_action(engine, make_action(engine)).code, "actor_not_human")
+
+    def test_timeout_source_uses_pending_contract_and_preserves_skip_payload(self):
+        engine = DummyEngine()
+        result = validate_action(
+            engine,
+            make_action(engine, payload={}, source=ActionSource.TIMEOUT),
+        )
+
+        self.assertTrue(result)
+        self.assertEqual(result.payload, {})
+
+    def test_ai_guard_action_uses_derived_role_phase_and_candidates(self):
+        engine = DummyEngine("guard")
+        engine.phase.value = "night"
+        engine.players[3] = DummyPlayer(3, is_human=False, role=Role.GUARD)
+        engine.players[3].guard_last_target = 5
+
+        rejected = validate_automatic_payload(engine, 3, "guard", {"target": 5})
+        accepted = validate_automatic_payload(engine, 3, "guard", {"target": 6})
+
+        self.assertEqual(rejected.code, "target_not_allowed")
+        self.assertTrue(accepted)
+        self.assertEqual(accepted.payload, {"target": 6})
+        self.assertEqual(engine.logs[0]["type"], "action_rejected")
+        self.assertFalse(engine.logs[0]["is_public"])
+
+    def test_ai_wolf_vote_cupid_and_witch_actions_are_role_checked(self):
+        engine = DummyEngine("wolf")
+        engine.phase.value = "night"
+        engine.players[3] = DummyPlayer(3, is_human=False, role=Role.WOLF, camp=Camp.WOLF)
+        engine.players[5].camp = Camp.WOLF
+        self.assertEqual(validate_automatic_payload(engine, 3, "wolf", {"target": 5}).code, "target_not_allowed")
+        self.assertTrue(validate_automatic_payload(engine, 3, "wolf", {"target": 6}))
+
+        engine.phase.value = "vote"
+        engine.current_vote_candidates = [5]
+        engine.players[3].role = Role.VILLAGER
+        engine.players[3].camp = Camp.GOOD
+        self.assertEqual(validate_automatic_payload(engine, 3, "vote", {"target": 6}).code, "target_not_allowed")
+        self.assertTrue(validate_automatic_payload(engine, 3, "vote", {"target": 5}))
+
+        engine.phase.value = "night"
+        engine.players[3].role = Role.CUPID
+        self.assertTrue(validate_automatic_payload(engine, 3, "cupid", {"pair": [5, 6]}))
+
+        engine.players[3].role = Role.WITCH
+        self.assertTrue(validate_automatic_payload(engine, 3, "witch_heal", {"use_heal": True}))
+        self.assertTrue(validate_automatic_payload(engine, 3, "witch_poison", {"target": 5}))
+
+    def test_ai_action_rejects_human_controller_wrong_phase_and_wrong_role(self):
+        engine = DummyEngine("guard")
+        engine.phase.value = "night"
+        engine.players[3].role = Role.GUARD
+        self.assertEqual(validate_automatic_payload(engine, 3, "guard", {"target": 5}).code, "actor_not_ai")
+
+        engine.players[3].is_human = False
+        engine.phase.value = "day"
+        self.assertEqual(validate_automatic_payload(engine, 3, "guard", {"target": 5}).code, "phase_mismatch")
+
+        engine.phase.value = "night"
+        engine.players[3].role = Role.SEER
+        self.assertEqual(validate_automatic_payload(engine, 3, "guard", {"target": 5}).code, "role_not_allowed")
 
 
 if __name__ == "__main__":

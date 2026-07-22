@@ -13,6 +13,7 @@ from app.domain.action_pipeline import (
     GameAction,
     begin_pending_human_action,
     submit_validated_action,
+    validate_action_with_audit,
 )
 
 
@@ -59,6 +60,18 @@ async def wait_for_human_action(
         except asyncio.TimeoutError:
             deadline -= 1
     else:
+        validate_action_with_audit(
+            engine,
+            GameAction(
+                actor_seat=int(seat),
+                action_type=str(action_type),
+                payload={},
+                source=ActionSource.TIMEOUT,
+                phase_id=phase_id,
+            ),
+        )
+        # timeout 的统一行动只用于规则校验与审计；对现有角色解析层仍返回 None，
+        # 保持“自动跳过”的既有语义。
         response = None
         engine.add_log("system", f"{seat}号玩家超时，自动跳过", seat=seat)
 

@@ -28,6 +28,7 @@ from app.domain.night.actions import (
     parse_human_witch_heal_response,
 )
 from app.domain.phantom import pick_random_candidate, run_phantom_role_action
+from app.domain.action_pipeline import validate_automatic_payload
 
 
 async def run_guard_action(engine: Any) -> None:
@@ -43,7 +44,9 @@ async def run_guard_action(engine: Any) -> None:
             )
             target = parse_human_target_response(response, candidates)
         else:
-            target = await engine.generate_ai_guard_action(guard, candidates)
+            generated_target = await engine.generate_ai_guard_action(guard, candidates)
+            validation = validate_automatic_payload(engine, guard.seat, "guard", {"target": generated_target})
+            target = validation.payload.get("target") if validation else None
 
         if target and target in candidates:
             engine.night_guarded = target
@@ -87,7 +90,9 @@ async def run_wolf_action(engine: Any) -> None:
         )
         target = parse_human_target_response(response, candidates)
     else:
-        target = await engine.generate_ai_wolf_action(wolves, candidates)
+        generated_target = await engine.generate_ai_wolf_action(wolves, candidates)
+        validation = validate_automatic_payload(engine, wolves[0].seat, "wolf", {"target": generated_target})
+        target = validation.payload.get("target") if validation else None
 
     if target and target in candidates:
         engine.night_kill_target = target
@@ -245,7 +250,14 @@ async def run_witch_action(engine: Any) -> None:
                 )
                 use_heal = parse_human_witch_heal_response(response)
             else:
-                use_heal = await engine.generate_ai_witch_heal(witch, engine.night_kill_target)
+                generated_heal = await engine.generate_ai_witch_heal(witch, engine.night_kill_target)
+                validation = validate_automatic_payload(
+                    engine,
+                    witch.seat,
+                    "witch_heal",
+                    {"use_heal": generated_heal},
+                )
+                use_heal = bool(validation.payload.get("use_heal")) if validation else False
 
             if use_heal:
                 witch.has_heal = False
@@ -263,7 +275,14 @@ async def run_witch_action(engine: Any) -> None:
                 )
                 target = parse_human_target_response(response, candidates)
             else:
-                target = await engine.generate_ai_witch_poison(witch, candidates)
+                generated_target = await engine.generate_ai_witch_poison(witch, candidates)
+                validation = validate_automatic_payload(
+                    engine,
+                    witch.seat,
+                    "witch_poison",
+                    {"target": generated_target},
+                )
+                target = validation.payload.get("target") if validation else None
 
             if target and target in candidates:
                 witch.has_poison = False

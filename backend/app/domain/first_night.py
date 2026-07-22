@@ -23,6 +23,7 @@ from app.domain.special_roles import (
     parse_cupid_pair_response,
     parse_wild_child_target_response,
 )
+from app.domain.action_pipeline import validate_automatic_payload
 
 
 async def run_cupid_action(engine: Any) -> None:
@@ -46,7 +47,11 @@ async def run_cupid_action(engine: Any) -> None:
             )
             requested_pair = parse_cupid_pair_response(response, candidates)
         else:
-            requested_pair = choose_cupid_pair(candidates)
+            generated_pair = choose_cupid_pair(candidates)
+            validation = validate_automatic_payload(engine, cupid.seat, "cupid", {"pair": generated_pair})
+            if not validation:
+                return
+            requested_pair = validation.payload.get("pair")
     else:
         if not cupid.is_human:
             pair = choose_cupid_pair(candidates)
@@ -55,7 +60,10 @@ async def run_cupid_action(engine: Any) -> None:
             await asyncio.sleep(random.uniform(2.0, 4.0))
         return
 
-    pair = choose_cupid_pair(candidates, requested_pair)
+    # 真人超时/非法提交不再随机替其做不可逆配对；AI 结果已通过统一校验。
+    if not requested_pair:
+        return
+    pair = list(requested_pair)
     if apply_cupid_pair(engine.players, pair):
         engine.cupid_paired = True
         payload = build_cupid_action_log(cupid.seat, pair)

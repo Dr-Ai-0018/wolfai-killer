@@ -43,6 +43,7 @@ def _build_engine() -> GameEngine:
     engine.human_action_options = {"candidates": [1, 2, 3]}
     engine.human_action_phase_id = "vote:2:1:witch:7"
     engine.human_action_sequence = 7
+    engine.automatic_action_sequence = 11
     engine.human_response = {"target": 3}
     engine.total_players = 7
     engine.num_wolves = 2
@@ -132,6 +133,7 @@ class EngineSnapshotTests(unittest.TestCase):
         self.assertEqual(restored.seat_secrets, {2: "SEAT02", 4: "SEAT04"})
         self.assertEqual(restored.human_action_phase_id, "vote:2:1:witch:7")
         self.assertEqual(restored.human_action_sequence, 7)
+        self.assertEqual(restored.automatic_action_sequence, 11)
         self.assertEqual(restored.to_snapshot(), engine.to_snapshot())
         self.assertEqual(restored.players[1].role, Role.WOLF_KING)
         self.assertEqual(restored.players[2].has_heal, False)

@@ -21,6 +21,7 @@ from app.domain.vote import (
     record_vote_choice,
     resolve_vote_round,
 )
+from app.domain.action_pipeline import validate_automatic_payload
 
 
 async def collect_vote_round(engine: Any, candidates_override: Optional[List[int]] = None) -> Tuple[Dict[int, int], Dict[int, int]]:
@@ -50,7 +51,13 @@ async def collect_vote_round(engine: Any, candidates_override: Optional[List[int
             response = await engine.wait_for_human(seat, "vote", build_human_vote_options(valid_targets, votes))
             target = response.get("target") if response else None
         else:
-            target = await engine.generate_ai_vote(player, valid_targets, votes)
+            engine.current_vote_candidates = list(valid_targets)
+            try:
+                generated_target = await engine.generate_ai_vote(player, valid_targets, votes)
+                validation = validate_automatic_payload(engine, seat, "vote", {"target": generated_target})
+                target = validation.payload.get("target") if validation else None
+            finally:
+                engine.current_vote_candidates = None
 
         if target and target in valid_targets:
             record_vote_choice(votes, last_voter_by_target, seat, target)

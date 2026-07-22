@@ -8,12 +8,14 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.domain.catalog import Camp, Role
-from app.domain.engine import Player
+from app.domain.engine import GamePhase, Player
 from app.domain.first_night import run_cupid_action, run_wild_child_action
 
 
 class FirstNightEngineStub:
     def __init__(self):
+        self.phase = GamePhase.NIGHT
+        self.day_count = 0
         self.players = {}
         self.night_count = 1
         self.cupid_paired = False
@@ -21,6 +23,7 @@ class FirstNightEngineStub:
         self.emits = []
         self.phantom_actions = []
         self.responses = {}
+        self.automatic_action_sequence = 0
 
     def get_player_by_role_any(self, role):
         for player in self.players.values():
@@ -99,6 +102,33 @@ class GameFirstNightTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(engine.cupid_paired)
         self.assertEqual(len(engine.phantom_actions), 1)
         self.assertEqual(engine.phantom_actions[0]["role"], "丘比特")
+
+    async def test_run_cupid_action_does_not_randomly_pair_after_human_timeout(self):
+        engine = FirstNightEngineStub()
+        engine.players = {
+            1: Player(seat=1, role=Role.CUPID, camp=Camp.GOOD, is_human=True),
+            2: Player(seat=2, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+            3: Player(seat=3, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+        }
+
+        await run_cupid_action(engine)
+
+        self.assertFalse(engine.cupid_paired)
+        self.assertIsNone(engine.players[2].lover)
+        self.assertIsNone(engine.players[3].lover)
+
+    async def test_run_cupid_action_validates_ai_pair_before_applying(self):
+        engine = FirstNightEngineStub()
+        engine.players = {
+            1: Player(seat=1, role=Role.CUPID, camp=Camp.GOOD, is_human=False),
+            2: Player(seat=2, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+            3: Player(seat=3, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+        }
+
+        await run_cupid_action(engine)
+
+        self.assertTrue(engine.cupid_paired)
+        self.assertTrue(any(log["type"] == "cupid_action" for log in engine.logs))
 
     async def test_run_wild_child_action_sets_idol_and_emits_private_info(self):
         engine = FirstNightEngineStub()
