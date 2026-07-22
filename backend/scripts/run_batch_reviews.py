@@ -22,7 +22,7 @@ import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
 VENV_PYTHON = ROOT / ".venv" / "bin" / "python"
-BASE_URL = os.getenv("WEREWOLF_LOCAL_BASE_URL", "http://127.0.0.1:8000")
+BASE_URL = os.getenv("WEREWOLF_LOCAL_BASE_URL", "http://127.0.0.1:8101")
 API_KEY = os.getenv("WEREWOLF_API_KEY", "")
 API_BASE = os.getenv("WEREWOLF_API_BASE_URL", "https://api.killerbest.com/v1")
 ADMIN_PASSWORD = os.getenv("WEREWOLF_ADMIN_PASSWORD", "")

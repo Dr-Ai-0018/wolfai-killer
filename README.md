@@ -4,13 +4,14 @@
 
 ## 功能概览
 
-- 12+ 玩家局，14 种角色（含狼王 / 白狼王 / 狼美人 / 丘比特 / 狐狸 / 长老 / 受祝福者 / 被诅咒者 / 野孩子 / 共济会 / 圣徒 / 替罪羊 / 白痴 / 天使 等扩展角色）
+- 12+ 玩家局，20 种角色（含狼王 / 白狼王 / 狼美人 / 丘比特 / 狐狸 / 长老 / 受祝福者 / 被诅咒者 / 野孩子 / 共济会 / 圣徒 / 替罪羊 / 白痴 / 天使等扩展角色）
 - 全部 AI 决策（夜间技能、白天发言、投票、扩展角色的开枪/魅惑/自爆等）通过 LLM 推理，失败时显式记 `llm_failure` 日志而**不静默 random 兜底**
 - WebSocket 实时推送对局状态；前端按座位订阅，支持多真人各自一个浏览器选座
 - 上帝模式查看全局信息（密码走 `X-God-Password` header，不再走 query）
+- 真人座位使用独立 `seat_secret` 保护 HTTP 私密视图与 WebSocket；死亡真人可秘密接管存活 AI，松手后由 AI 无缝接回
 - 对局统计 + 历史归档（SQLite 主库 + 原始 JSON 备份）
 - 后端崩溃后自动从最近相位边界快照恢复在进行中的对局（Phase 1B 子项）
-- 管理员后台：JWT 登录、API 配置、模型池维护、远程拉取模型列表
+- 管理员后台：JWT 登录、API 网关/模型池、角色与人格目录、Prompt/规则/预设、立绘图库与异步生图接口
 
 ## 技术栈
 
@@ -22,7 +23,7 @@
 | 持久化 | SQLite + SQLModel（Repository 抽象，PG schema 兼容） |
 | LLM | 兼容 OpenAI Responses API 的流式接口（`/v1/responses`） |
 | 鉴权 | JWT（管理员后台） |
-| 测试 | unittest / pytest，全量 ≥ 220 用例 |
+| 测试 | unittest / pytest，当前后端基线 322 用例；前端以生产构建为基础门禁 |
 
 ## 项目结构
 
@@ -84,11 +85,10 @@ AI Wolves Killer/
 │   ├── src/
 │   │   ├── api/                     # axios 客户端 + WebSocket 包装
 │   │   ├── views/                   # Home / GameSetup / GamePlay / History / Admin
-│   │   ├── components/              # TimezonePicker 等
+│   │   ├── components/              # 通用交互 + IdentityNotes / DeathTakeoverModal
 │   │   ├── router/                  # vue-router 配置（含 /game/:gameId/:seat?）
 │   │   ├── timezone.js              # 时区 picker（localStorage 持久化）
 │   │   └── game*.js / admin*.js     # 业务 helper
-│   ├── tests/                       # Playwright smoke
 │   ├── .env.example
 │   ├── package.json
 │   └── vite.config.js
@@ -132,12 +132,13 @@ WEREWOLF_JWT_SECRET=                         # 留空会自动生成并写回 .e
 # A) 传统：直接跑文件
 & "E:/project/full/Scripts/python.exe" backend/app.py
 
-# B) 推荐：标准 ASGI 入口（生产 / 多 worker 用这个）
-& "E:/project/full/Scripts/python.exe" -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+# B) 推荐：标准 ASGI 入口（当前仍必须保持单 worker）
+& "E:/project/full/Scripts/python.exe" -m uvicorn app.main:app --host 0.0.0.0 --port 8101
 ```
 
 默认地址：
-- HTTP / WebSocket: `http://localhost:8000` / `ws://localhost:8000`
+- HTTP / WebSocket: `http://localhost:8101` / `ws://localhost:8101`
+（用 8101 避开常见 8000 占用，与前端 `VITE_API_BASE` 一致）
 
 ### 4. 前端
 
@@ -161,12 +162,12 @@ cd backend
 & "E:/project/full/Scripts/python.exe" -m pytest --tb=short
 ```
 
-当前基线 ≥ 220 用例（含 LLM 客户端单测、SQLite Repository 聚合测试、上帝模式 header 鉴权回归、扩展角色机制集成、WebSocket schema 校验、崩溃恢复 round-trip）。
+当前基线为 322 用例（含 LLM 客户端、SQLite Repository、座位/上帝模式鉴权、扩展角色、秘密接管、WebSocket schema、崩溃恢复和立绘任务）。
 
-前端 smoke：
+前端当前没有提交 Playwright 用例，基础门禁是生产构建：
 ```bash
 cd frontend
-pnpm exec playwright test
+pnpm build
 ```
 
 ## 管理员后台
@@ -203,4 +204,6 @@ pnpm exec playwright test
 ## 备注
 
 - `docs/` 本地路线图 / 迁移图 / UI audit 等不进 git
-- Phase 1A 后端目录重组 + Phase 1B 存储/LLMClient 抽离已完成；接下来按路线图推进用户系统、WS 断线补偿、Phase 2 多 worker
+- Phase 1A 后端目录重组、Phase 1B SQLite/快照/LLMClient、规则外化、角色目录 v3、座位密钥与秘密接管均已完成
+- 当前仍是单进程状态模型；多 worker、Redis 广播、WS 增量补偿、普通玩家账号体系和前端 feature 重组尚未完成
+- 当前协作进度以本地 `docs/project-status.md` 为准；旧日期 brief 只保留历史背景，不再作为实时状态源
