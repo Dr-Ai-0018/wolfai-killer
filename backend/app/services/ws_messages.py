@@ -2,6 +2,7 @@
 WebSocket 连接初始化与消息处理辅助逻辑。
 
 入站消息约定（前端送给后端）：
+- {"type": "authenticate", "seat_secret": "..."} → 仅作为连接首帧，由路由消费
 - {"type": "ping"}                     → {"event": "pong"}
 - {"type": "action", "data": {...}}    → {"event": "action_received", "data": {"success": bool}}
 
@@ -13,6 +14,21 @@ from typing import Any, Dict, Optional
 
 from app.domain.action_pipeline import ActionSource
 from app.services.visible_state import build_private_player_view, build_visible_state_for_seat
+
+
+def build_terminal_error_payload(code: str, message: str) -> Dict[str, Any]:
+    """构建握手级 terminal error；不得包含客户端提交的凭据。"""
+    return {"event": "error", "data": {"code": code, "message": message}}
+
+
+def extract_authentication_secret(data: Any) -> Optional[str]:
+    """从 WebSocket 首帧提取座位凭据，不记录、不回显原值。"""
+    if not isinstance(data, dict) or data.get("type") != "authenticate":
+        return None
+    secret = data.get("seat_secret")
+    if not isinstance(secret, str) or not secret.strip():
+        return None
+    return secret
 
 
 def build_connected_payload(engine: Any, seat: int, player: Any) -> Dict[str, Any]:
@@ -36,7 +52,17 @@ def build_connected_payload(engine: Any, seat: int, player: Any) -> Dict[str, An
 
 def build_missing_game_payload() -> Dict[str, Any]:
     """构建对局不存在时的错误消息。"""
-    return {"event": "error", "data": {"message": "未找到该对局"}}
+    return build_terminal_error_payload("game_not_found", "未找到该对局")
+
+
+def build_authentication_required_payload() -> Dict[str, Any]:
+    """构建缺失/畸形首帧鉴权错误。"""
+    return build_terminal_error_payload("authentication_required", "请先完成座位鉴权")
+
+
+def build_invalid_seat_secret_payload() -> Dict[str, Any]:
+    """构建座位凭据无效错误。"""
+    return build_terminal_error_payload("invalid_seat_secret", "座位凭据无效")
 
 
 def build_error_payload(message: str) -> Dict[str, Any]:

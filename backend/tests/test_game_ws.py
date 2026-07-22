@@ -9,9 +9,12 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.services.ws_messages import (
+    build_authentication_required_payload,
     build_connected_payload,
     build_error_payload,
+    build_invalid_seat_secret_payload,
     build_missing_game_payload,
+    extract_authentication_secret,
     handle_websocket_message,
 )
 from app.domain.action_pipeline import ActionSource
@@ -77,6 +80,25 @@ class GameWsTests(unittest.TestCase):
         self.assertIsNone(other_seat["data"]["game_state"]["human_action_type"])
         self.assertEqual(other_seat["data"]["game_state"]["human_action_options"], {})
         self.assertIsNone(other_seat["data"]["game_state"]["human_action_phase_id"])
+
+        self.assertEqual(build_missing_game_payload()["data"]["code"], "game_not_found")
+        self.assertEqual(build_invalid_seat_secret_payload()["data"]["code"], "invalid_seat_secret")
+        self.assertEqual(build_authentication_required_payload()["data"]["code"], "authentication_required")
+
+    def test_extract_authentication_secret_requires_non_empty_authenticate_frame(self):
+        self.assertEqual(
+            extract_authentication_secret({"type": "authenticate", "seat_secret": "SEAT01"}),
+            "SEAT01",
+        )
+        for bad in [
+            None,
+            "SEAT01",
+            {"type": "ping", "seat_secret": "SEAT01"},
+            {"type": "authenticate"},
+            {"type": "authenticate", "seat_secret": "  "},
+            {"type": "authenticate", "seat_secret": 123},
+        ]:
+            self.assertIsNone(extract_authentication_secret(bad), bad)
 
     def test_handle_websocket_message_for_ping_and_action(self):
         engine = DummyEngine()

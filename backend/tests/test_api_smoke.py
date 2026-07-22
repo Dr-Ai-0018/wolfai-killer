@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from fastapi.testclient import TestClient
 
 import app.routers.admin as admin_router_module
+import app.routers.ws as ws_router_module
 from app.core.runtime import get_game_manager
 from app.services.stats_facade import stats_manager
 
@@ -510,7 +511,8 @@ class ApiSmokeTests(unittest.TestCase):
         self.assertEqual(public_status["human_action_options"], {})
         self.assertIsNone(public_status["human_action_phase_id"])
 
-        with self.client.websocket_connect(f"/ws/{game_id}/2?seat_secret={other_seat_secret}") as other_websocket:
+        with self.client.websocket_connect(f"/ws/{game_id}/2") as other_websocket:
+            other_websocket.send_json({"type": "authenticate", "seat_secret": other_seat_secret})
             other_connected = other_websocket.receive_json()
             other_state = other_connected["data"]["game_state"]
             self.assertEqual(other_state["waiting_for_human"], 1)
@@ -518,6 +520,29 @@ class ApiSmokeTests(unittest.TestCase):
             self.assertEqual(other_state["human_action_options"], {})
             self.assertIsNone(other_state["human_action_phase_id"])
 
+        with self.client.websocket_connect(f"/ws/{game_id}/2") as invalid_websocket:
+            invalid_websocket.send_json({"type": "authenticate", "seat_secret": "WRONG1"})
+            invalid_auth = invalid_websocket.receive_json()
+            self.assertEqual(invalid_auth["event"], "error")
+            self.assertEqual(invalid_auth["data"]["code"], "invalid_seat_secret")
+
+        with self.client.websocket_connect(f"/ws/{game_id}/2") as missing_auth_websocket:
+            missing_auth_websocket.send_json({"type": "ping"})
+            missing_auth = missing_auth_websocket.receive_json()
+            self.assertEqual(missing_auth["event"], "error")
+            self.assertEqual(missing_auth["data"]["code"], "authentication_required")
+
+        original_auth_timeout = ws_router_module.WS_AUTH_TIMEOUT_SECONDS
+        ws_router_module.WS_AUTH_TIMEOUT_SECONDS = 0.01
+        try:
+            with self.client.websocket_connect(f"/ws/{game_id}/2") as timeout_websocket:
+                timeout_auth = timeout_websocket.receive_json()
+                self.assertEqual(timeout_auth["event"], "error")
+                self.assertEqual(timeout_auth["data"]["code"], "authentication_required")
+        finally:
+            ws_router_module.WS_AUTH_TIMEOUT_SECONDS = original_auth_timeout
+
+        # 迁移窗口回归：旧 query 握手暂时仍可建立会话，待前端切换后再删除。
         with self.client.websocket_connect(f"/ws/{game_id}/1?seat_secret={seat_secret}") as websocket:
             connected = websocket.receive_json()
             self.assertEqual(connected["event"], "connected")
