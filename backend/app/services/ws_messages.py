@@ -12,6 +12,7 @@ WebSocket 连接初始化与消息处理辅助逻辑。
 from typing import Any, Dict, Optional
 
 from app.domain.action_pipeline import ActionSource
+from app.services.visible_state import build_private_player_view, build_visible_state_for_seat
 
 
 def build_connected_payload(engine: Any, seat: int, player: Any) -> Dict[str, Any]:
@@ -27,19 +28,8 @@ def build_connected_payload(engine: Any, seat: int, player: Any) -> Dict[str, An
         "data": {
             "seat": seat,
             "controller": controller_value,
-            "role": player.to_private_dict(engine.players),
-            "game_state": {
-                "phase": engine.phase.value,
-                "day_count": engine.day_count,
-                "night_count": engine.night_count,
-                "players": [p.to_public_dict() for p in engine.players.values()],
-                "logs": [log for log in engine.logs if log.get("is_public", True)][-50:],
-                "waiting_for_human": engine.waiting_for_human,
-                "human_action_type": engine.human_action_type,
-                "human_action_options": engine.human_action_options,
-                "human_action_phase_id": getattr(engine, "human_action_phase_id", None),
-                "god_mode_enabled": engine.god_mode_password is not None,
-            },
+            "role": build_private_player_view(engine, seat),
+            "game_state": build_visible_state_for_seat(engine, seat),
         },
     }
 

@@ -72,6 +72,12 @@ class GameWsTests(unittest.TestCase):
         self.assertEqual(payload["data"]["game_state"]["human_action_phase_id"], "waiting:1:0:speech:1")
         self.assertEqual(build_missing_game_payload()["event"], "error")
 
+        other_seat = build_connected_payload(engine, 2, engine.players[2])
+        self.assertEqual(other_seat["data"]["game_state"]["waiting_for_human"], 1)
+        self.assertIsNone(other_seat["data"]["game_state"]["human_action_type"])
+        self.assertEqual(other_seat["data"]["game_state"]["human_action_options"], {})
+        self.assertIsNone(other_seat["data"]["game_state"]["human_action_phase_id"])
+
     def test_handle_websocket_message_for_ping_and_action(self):
         engine = DummyEngine()
 

@@ -11,6 +11,7 @@ from app.services.god_mode import (
     get_player_or_404,
 )
 from app.services.seat_access import verify_player_view_access
+from app.services.visible_state import build_private_player_view, build_public_players
 
 
 def get_game_status_response(game_manager: Any, game_id: str) -> Dict[str, Any]:
@@ -22,7 +23,7 @@ def get_game_status_response(game_manager: Any, game_id: str) -> Dict[str, Any]:
 def get_game_players_response(game_manager: Any, game_id: str) -> list[Dict[str, Any]]:
     """构建公开玩家列表响应。"""
     engine = get_engine_or_404(game_manager, game_id)
-    return [player.to_public_dict() for player in engine.players.values()]
+    return build_public_players(engine)
 
 
 def get_game_player_view_response(
@@ -36,7 +37,7 @@ def get_game_player_view_response(
     engine = get_engine_or_404(game_manager, game_id)
     player = get_player_or_404(engine, seat)
     verify_player_view_access(engine, seat, seat_secret, god_password)
-    return player.to_private_dict(engine.players)
+    return build_private_player_view(engine, player.seat)
 
 
 def get_game_log_response(game_manager: Any, game_id: str, offset: int, limit: int) -> Dict[str, Any]:

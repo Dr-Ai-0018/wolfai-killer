@@ -8,6 +8,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from app.domain.engine import Controller
 from app.services.seat_access import mint_seat_secret
+from app.services.visible_state import build_private_player_view
 
 
 TakeoverResult = Tuple[int, Dict[str, Any]]
@@ -78,7 +79,7 @@ async def takeover_seat(
         if target_seat not in engine.seat_secrets:
             engine.seat_secrets[target_seat] = mint_seat_secret(engine.seat_secrets.values())
 
-        role = target.to_private_dict(engine.players)
+        role = build_private_player_view(engine, target_seat)
         engine.takeover_log.append(
             _takeover_log_entry(
                 engine,

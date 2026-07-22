@@ -6,6 +6,8 @@ from typing import Any, Dict, List
 
 from fastapi import HTTPException
 
+from app.services.visible_state import build_visible_state_for_seat
+
 
 def get_engine_or_404(game_manager: Any, game_id: str) -> Any:
     """获取对局实例，不存在则抛 404。"""
@@ -33,20 +35,9 @@ def verify_god_mode_access(engine: Any, password: str) -> None:
 
 def build_game_status_payload(engine: Any, game_id: str) -> Dict[str, Any]:
     """构建对局状态响应。"""
-    return {
-        "game_id": game_id,
-        "phase": engine.phase.value,
-        "day_count": engine.day_count,
-        "night_count": engine.night_count,
-        "paused": engine.paused,
-        "winner": engine.winner,
-        "alive_seats": engine.get_alive_seats(),
-        "waiting_for_human": engine.waiting_for_human,
-        "human_action_type": engine.human_action_type,
-        "human_action_options": engine.human_action_options,
-        "human_action_phase_id": getattr(engine, "human_action_phase_id", None),
-        "day_summary": engine.build_day_summary(),
-    }
+    payload = build_visible_state_for_seat(engine, None)
+    payload["game_id"] = game_id
+    return payload
 
 
 def build_public_logs_payload(engine: Any, offset: int, limit: int) -> Dict[str, Any]:

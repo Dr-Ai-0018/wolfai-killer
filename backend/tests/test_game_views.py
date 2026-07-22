@@ -27,8 +27,12 @@ class DummyPhase:
 class DummyPlayer:
     def __init__(self, seat: int):
         self.seat = seat
+        self.alive = True
 
-    def to_private_dict(self):
+    def to_public_dict(self):
+        return {"seat": self.seat, "alive": self.alive}
+
+    def to_private_dict(self, players=None):
         return {"seat": self.seat}
 
 
@@ -81,6 +85,10 @@ class GameViewsTests(unittest.TestCase):
         phantom_waiting = build_phantom_actions_payload(engine)
 
         self.assertEqual(status["phase"], "waiting")
+        self.assertEqual(status["waiting_for_human"], 2)
+        self.assertIsNone(status["human_action_type"])
+        self.assertEqual(status["human_action_options"], {})
+        self.assertIsNone(status["human_action_phase_id"])
         self.assertEqual(logs["total"], 1)
         self.assertFalse(phantom_waiting["available"])
 

@@ -4,6 +4,7 @@ import asyncio
 from typing import Any, Callable, Dict, Optional
 
 from app.domain.review import ROLE_CLAIM_KEYWORDS, extract_speech_meta as extract_public_speech_meta
+from app.services.visible_state import build_private_player_view, build_visible_state_for_seat
 from .state import _utc_now_iso
 
 
@@ -18,33 +19,15 @@ class _WsGatewayMixin:
             await self.broadcast(event, data, to_seat)
 
     async def emit_state(self):
-        """Broadcast full game state to all clients"""
-        state = {
-            "game_id": self.game_id,
-            "phase": self.phase.value,
-            "day_count": self.day_count,
-            "night_count": self.night_count,
-            "paused": self.paused,
-            "winner": self.winner,
-            "players": [p.to_public_dict() for p in self.players.values()],
-            "alive_seats": [s for s, p in self.players.items() if p.alive],
-            "logs": [log for log in self.logs if log.get("is_public", True)][-50:],
-            "waiting_for_human": self.waiting_for_human,
-            "human_action_type": self.human_action_type,
-            "human_action_options": self.human_action_options,
-            "human_action_phase_id": self.human_action_phase_id,
-            # 角色行动提示
-            "current_action_role": self.current_action_role,
-            "current_action_message": self.current_action_message,
-            "day_summary": self.build_day_summary(),
-        }
-        await self.emit("state", state)
+        """Send a seat-tailored whitelist state to every player connection."""
+        for seat in self.players:
+            await self.emit("state", build_visible_state_for_seat(self, seat), to_seat=seat)
 
     async def emit_private_role_update(self, seat: int):
         """向单个座位重推完整私密身份，供运行时秘密状态刷新。"""
         player = self.players.get(seat)
         if player:
-            await self.emit("private_role_update", player.to_private_dict(self.players), to_seat=seat)
+            await self.emit("private_role_update", build_private_player_view(self, seat), to_seat=seat)
 
 
 class _LoggingMixin:

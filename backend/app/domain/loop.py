@@ -8,6 +8,8 @@ import asyncio
 from collections import Counter
 from typing import Any
 
+from app.services.visible_state import build_private_player_view
+
 
 def build_public_role_setup_text(engine: Any) -> str:
     """Build a public table composition summary without revealing seats."""
@@ -19,8 +21,8 @@ def build_public_role_setup_text(engine: Any) -> str:
 async def emit_initial_roles(engine: Any) -> None:
     engine.add_log("system", build_public_role_setup_text(engine))
     await engine.emit_state()
-    for seat, player in engine.players.items():
-        await engine.emit("your_role", player.to_private_dict(engine.players), to_seat=seat)
+    for seat in engine.players:
+        await engine.emit("your_role", build_private_player_view(engine, seat), to_seat=seat)
 
 
 async def wait_if_paused(engine: Any) -> None:

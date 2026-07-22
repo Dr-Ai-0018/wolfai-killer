@@ -465,7 +465,7 @@ class ApiSmokeTests(unittest.TestCase):
 
     def test_websocket_connect_ping_and_action(self):
         payload = {
-            "human_seats": [1],
+            "human_seats": [1, 2],
             "total_players": 5,
             "num_wolves": 1,
             "role_config": {
@@ -488,6 +488,7 @@ class ApiSmokeTests(unittest.TestCase):
         self.assertEqual(created.status_code, 200)
         game_id = created.json()["game_id"]
         seat_secret = created.json()["seat_secrets"]["1"]
+        other_seat_secret = created.json()["seat_secrets"]["2"]
         engine = get_game_manager().get_game(game_id)
         assert engine is not None
 
@@ -500,13 +501,31 @@ class ApiSmokeTests(unittest.TestCase):
         engine.waiting_for_human = 1
         engine.human_action_type = "speech"
         engine.human_action_options = {"candidates": [2, 3]}
+        engine.human_action_phase_id = "day:1:0:speech:1"
         engine.submit_human_action = fake_submit_human_action
+
+        public_status = self.client.get(f"/api/game/{game_id}/status").json()
+        self.assertEqual(public_status["waiting_for_human"], 1)
+        self.assertIsNone(public_status["human_action_type"])
+        self.assertEqual(public_status["human_action_options"], {})
+        self.assertIsNone(public_status["human_action_phase_id"])
+
+        with self.client.websocket_connect(f"/ws/{game_id}/2?seat_secret={other_seat_secret}") as other_websocket:
+            other_connected = other_websocket.receive_json()
+            other_state = other_connected["data"]["game_state"]
+            self.assertEqual(other_state["waiting_for_human"], 1)
+            self.assertIsNone(other_state["human_action_type"])
+            self.assertEqual(other_state["human_action_options"], {})
+            self.assertIsNone(other_state["human_action_phase_id"])
 
         with self.client.websocket_connect(f"/ws/{game_id}/1?seat_secret={seat_secret}") as websocket:
             connected = websocket.receive_json()
             self.assertEqual(connected["event"], "connected")
             self.assertEqual(connected["data"]["seat"], 1)
             self.assertEqual(connected["data"]["game_state"]["waiting_for_human"], 1)
+            self.assertEqual(connected["data"]["game_state"]["human_action_type"], "speech")
+            self.assertEqual(connected["data"]["game_state"]["human_action_options"], {"candidates": [2, 3]})
+            self.assertEqual(connected["data"]["game_state"]["human_action_phase_id"], "day:1:0:speech:1")
 
             websocket.send_json({"type": "ping"})
             pong = websocket.receive_json()

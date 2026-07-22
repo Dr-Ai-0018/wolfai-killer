@@ -280,16 +280,18 @@ class GameManager:
         if game_id not in self.connections:
             return
 
-        message = json.dumps({"event": event, "data": data})
         if to_seat is not None:
             ws = self.connections[game_id].get(to_seat)
-            if ws:
-                try:
-                    await ws.send_text(message)
-                except Exception:
-                    pass
+            if not ws:
+                return
+            message = json.dumps({"event": event, "data": data})
+            try:
+                await ws.send_text(message)
+            except Exception:
+                pass
             return
 
+        message = json.dumps({"event": event, "data": data})
         for ws in self.connections[game_id].values():
             try:
                 await ws.send_text(message)

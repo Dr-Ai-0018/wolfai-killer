@@ -1,0 +1,128 @@
+import pathlib
+import sys
+import unittest
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from app.domain.catalog import Camp, Role
+from app.domain.engine import GameEngine, GamePhase, Player
+from app.services.visible_state import (
+    build_private_player_view,
+    build_visible_state_for_seat,
+)
+
+
+def make_engine() -> GameEngine:
+    engine = GameEngine(
+        "visible-state",
+        {
+            "api": {"base_url": "https://example.test", "api_key": "sk-test"},
+            "models": ["gpt-test"],
+        },
+        god_mode_password="god-pass",
+    )
+    engine.phase = GamePhase.NIGHT
+    engine.day_count = 1
+    engine.night_count = 2
+    engine.players = {
+        1: Player(seat=1, role=Role.WITCH, camp=Camp.GOOD, is_human=True, lover=3),
+        2: Player(seat=2, role=Role.WOLF, camp=Camp.WOLF, is_human=True),
+        3: Player(seat=3, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+        4: Player(seat=4, role=Role.SEER, camp=Camp.GOOD, is_human=False, alive=False),
+    }
+    engine.waiting_for_human = 1
+    engine.human_action_type = "witch_heal"
+    engine.human_action_options = {"victim": 2, "candidates": [2]}
+    engine.human_action_phase_id = "night:1:2:witch_heal:7"
+    engine.logs = [
+        {"type": "system", "content": "public", "is_public": True},
+        {"type": "wolf", "content": "secret", "is_public": False, "seat": 2},
+    ]
+    return engine
+
+
+class VisibleStateTests(unittest.IsolatedAsyncioTestCase):
+    def test_public_observer_does_not_receive_pending_details_or_private_logs(self):
+        state = build_visible_state_for_seat(make_engine(), None)
+
+        self.assertEqual(
+            set(state),
+            {
+                "game_id",
+                "phase",
+                "day_count",
+                "night_count",
+                "paused",
+                "winner",
+                "players",
+                "alive_seats",
+                "logs",
+                "waiting_for_human",
+                "human_action_type",
+                "human_action_options",
+                "human_action_phase_id",
+                "current_action_role",
+                "current_action_message",
+                "day_summary",
+                "god_mode_enabled",
+            },
+        )
+        self.assertEqual(state["waiting_for_human"], 1)
+        self.assertIsNone(state["human_action_type"])
+        self.assertEqual(state["human_action_options"], {})
+        self.assertIsNone(state["human_action_phase_id"])
+        self.assertEqual([log["content"] for log in state["logs"]], ["public"])
+        self.assertNotIn("role", state["players"][0])
+        self.assertNotIn("camp", state["players"][0])
+        self.assertNotIn("seat_secrets", state)
+        self.assertNotIn("god_mode_password", state)
+        self.assertNotIn("night_kill_target", state)
+
+    def test_only_waiting_seat_receives_pending_contract(self):
+        engine = make_engine()
+
+        owner = build_visible_state_for_seat(engine, 1)
+        other = build_visible_state_for_seat(engine, 2)
+
+        self.assertEqual(owner["human_action_type"], "witch_heal")
+        self.assertEqual(owner["human_action_options"], {"victim": 2, "candidates": [2]})
+        self.assertEqual(owner["human_action_phase_id"], "night:1:2:witch_heal:7")
+        self.assertIsNone(other["human_action_type"])
+        self.assertEqual(other["human_action_options"], {})
+        self.assertIsNone(other["human_action_phase_id"])
+
+    def test_private_role_projection_is_limited_to_requested_seat(self):
+        engine = make_engine()
+
+        witch = build_private_player_view(engine, 1)
+        wolf = build_private_player_view(engine, 2)
+
+        self.assertEqual(witch["role"], Role.WITCH.value)
+        self.assertEqual(witch["lover"], 3)
+        self.assertNotIn("wolf_peers", witch)
+        self.assertEqual(wolf["role"], Role.WOLF.value)
+        self.assertEqual(wolf["wolf_peers"], [3])
+        self.assertNotIn("lover", wolf)
+
+    async def test_emit_state_targets_each_seat_with_its_own_projection(self):
+        engine = make_engine()
+        emitted = []
+
+        async def capture(event, data, to_seat=None):
+            emitted.append({"event": event, "data": data, "to_seat": to_seat})
+
+        engine.set_broadcast(capture)
+        await engine.emit_state()
+
+        self.assertEqual([item["to_seat"] for item in emitted], [1, 2, 3, 4])
+        by_seat = {item["to_seat"]: item["data"] for item in emitted}
+        self.assertEqual(by_seat[1]["human_action_options"]["victim"], 2)
+        self.assertEqual(by_seat[2]["human_action_options"], {})
+        self.assertFalse(any(item["to_seat"] is None for item in emitted))
+
+
+if __name__ == "__main__":
+    unittest.main()
