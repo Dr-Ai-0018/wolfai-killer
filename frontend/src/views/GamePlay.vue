@@ -491,6 +491,7 @@ const ACTION_REJECT_LABELS = {
   potion_missing: '女巫解药需明确选择',
 }
 const handleWsActionReceived = (data) => {
+  if (import.meta.env.DEV && window.__gp) window.__gp.lastActionReceived = data
   if (!data || data.success !== false) return
   const label = data.message || ACTION_REJECT_LABELS[data.code] || '行动被拒'
   const suffix = data.code ? ` · ${data.code}` : ''
@@ -575,6 +576,19 @@ onMounted(async () => {
       },
     })
     gameWs.connect()
+    // dev-only QA hook · 见 docs/e2e-action-checklist.md · prod build 里 import.meta.env.DEV=false 自动脱掉
+    if (import.meta.env.DEV) {
+      window.__gp = {
+        get pending() { return pendingAction.value },
+        get gameState() { return gameState.value },
+        get mySeat() { return mySeat.value },
+        get gameId() { return gameId.value },
+        get gameWs() { return gameWs },
+        get rawSocket() { return gameWs?.ws },
+        sendRaw: (opts) => gameWs?.sendAction(opts),
+        lastActionReceived: null,
+      }
+    }
   } else {
     refreshObserver()
     observerPoll = setInterval(refreshObserver, 2500)
