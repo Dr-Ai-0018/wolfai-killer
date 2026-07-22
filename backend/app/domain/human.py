@@ -24,10 +24,12 @@ async def wait_for_human_action(
     options: Dict[str, Any],
     timeout: int = 120,
 ) -> Any:
+    action_options = dict(options)
+    timeout_log_message = action_options.pop("_timeout_log_message", None)
     phase_id = begin_pending_human_action(engine, action_type)
     engine.waiting_for_human = seat
     engine.human_action_type = action_type
-    engine.human_action_options = options
+    engine.human_action_options = action_options
     engine.human_response = None
     engine.human_response_event.clear()
 
@@ -38,7 +40,7 @@ async def wait_for_human_action(
             "seat": seat,
             "action_type": action_type,
             "phase_id": phase_id,
-            "options": options,
+            "options": action_options,
             "timeout": timeout,
         },
         to_seat=seat,
@@ -73,7 +75,12 @@ async def wait_for_human_action(
         # timeout 的统一行动只用于规则校验与审计；对现有角色解析层仍返回 None，
         # 保持“自动跳过”的既有语义。
         response = None
-        engine.add_log("system", f"{seat}号玩家超时，自动跳过", seat=seat)
+        message = (
+            timeout_log_message
+            if isinstance(timeout_log_message, str)
+            else f"{seat}号玩家超时，自动跳过"
+        )
+        engine.add_log("system", message, seat=seat)
 
     if engine.waiting_for_human == seat and engine.human_action_type == action_type:
         engine.waiting_for_human = None

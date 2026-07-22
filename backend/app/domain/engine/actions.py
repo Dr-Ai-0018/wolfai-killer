@@ -3,7 +3,7 @@
 from typing import Any, Dict, Optional
 
 from app.domain.catalog import Role
-from app.domain.action_pipeline import validate_automatic_payload
+from app.domain.action_pipeline import ActionSource, validate_automatic_payload
 from app.domain.engine.controller import Controller
 from app.domain.elimination import (
     apply_primary_elimination,
@@ -76,23 +76,32 @@ class _ActionsMixin:
             response = await self.wait_for_human(scapegoat_seat, "scapegoat", {
                 "candidates": alive_others,
                 "message": "你是替罪羊，请选择下一天仍然保有投票权的玩家（可多选）",
+                "_timeout_log_message": f"{scapegoat_seat}号替罪羊超时，系统将按规则自动指定下一天投票权",
             })
-            raw_allowed = response.get("allowed_voters") if response else None
-            if isinstance(raw_allowed, list):
-                parsed: list[int] = []
-                for item in raw_allowed:
-                    try:
-                        seat_num = int(item)
-                    except (TypeError, ValueError):
-                        continue
-                    if seat_num in alive_others and seat_num not in parsed:
-                        parsed.append(seat_num)
-                allowed = parsed
+            if response:
+                allowed = list(response.get("allowed_voters") or [])
+            else:
+                validation = validate_automatic_payload(
+                    self,
+                    scapegoat.seat,
+                    "scapegoat",
+                    {"allowed_voters": alive_others[:1]},
+                    source=ActionSource.TIMEOUT,
+                )
+                allowed = list(validation.payload.get("allowed_voters") or []) if validation else []
         else:
-            allowed = alive_others[: max(1, min(2, len(alive_others)))]
+            validation = validate_automatic_payload(
+                self,
+                scapegoat.seat,
+                "scapegoat",
+                {"allowed_voters": alive_others[: max(1, min(2, len(alive_others)))]},
+            )
+            allowed = list(validation.payload.get("allowed_voters") or []) if validation else []
 
         if not allowed:
-            allowed = alive_others[:1]
+            scapegoat.scapegoat_allow_voters = []
+            self.restricted_voters_next_day = set()
+            return []
 
         scapegoat.scapegoat_allow_voters = list(allowed)
         self.restricted_voters_next_day = set(allowed)

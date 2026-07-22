@@ -260,6 +260,50 @@ class ActionPipelineTests(unittest.TestCase):
         actor.idol = 5
         self.assertEqual(validate_automatic_payload(engine, 3, "wild_child", {"target": 6}).code, "ability_unavailable")
 
+    def test_scapegoat_ai_and_timeout_fallback_use_server_candidates(self):
+        engine = DummyEngine("scapegoat")
+        engine.phase.value = "vote"
+        actor = DummyPlayer(3, alive=False, is_human=False, role=Role.SCAPEGOAT)
+        engine.players[3] = actor
+
+        ai_result = validate_automatic_payload(
+            engine,
+            3,
+            "scapegoat",
+            {"allowed_voters": ["5", 6, 5]},
+        )
+        self.assertTrue(ai_result)
+        self.assertEqual(ai_result.payload, {"allowed_voters": [5, 6]})
+        self.assertEqual(
+            validate_automatic_payload(engine, 3, "scapegoat", {"allowed_voters": [9]}).code,
+            "target_not_allowed",
+        )
+
+        actor.is_human = True
+        engine.waiting_for_human = None
+        engine.human_action_type = None
+        timeout_result = validate_automatic_payload(
+            engine,
+            3,
+            "scapegoat",
+            {"allowed_voters": [5]},
+            source=ActionSource.TIMEOUT,
+        )
+        self.assertTrue(timeout_result)
+        self.assertEqual(timeout_result.payload, {"allowed_voters": [5]})
+
+        actor.role = Role.VILLAGER
+        self.assertEqual(
+            validate_automatic_payload(
+                engine,
+                3,
+                "scapegoat",
+                {"allowed_voters": [5]},
+                source=ActionSource.TIMEOUT,
+            ).code,
+            "role_not_allowed",
+        )
+
     def test_ai_death_actions_white_wolf_and_speech_use_typed_contracts(self):
         engine = DummyEngine("hunter")
         actor = DummyPlayer(3, alive=False, is_human=False, role=Role.HUNTER)

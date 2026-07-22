@@ -1,6 +1,6 @@
 """统一对局行动契约与校验入口。
 
-真人 REST / WebSocket 已统一接入；AI 与 timeout 按高风险行动分批迁移，
+真人 REST / WebSocket 与当前角色 AI / timeout 行动已统一接入；
 尚未支持的自动行动会明确拒绝，避免另造可信旁路。
 """
 
@@ -49,7 +49,6 @@ class ActionValidationResult:
 
 
 _HUMAN_SOURCES = {ActionSource.HUMAN_WS, ActionSource.HUMAN_REST}
-_PENDING_SOURCES = {*_HUMAN_SOURCES, ActionSource.TIMEOUT}
 _DEAD_ACTOR_ACTIONS = {"hunter", "wolf_king", "scapegoat"}
 _REQUIRED_TARGET_ACTIONS = {
     "guard",
@@ -76,6 +75,7 @@ _AUTOMATIC_ACTION_PHASES = {
     "white_wolf_explode": "day",
     "speech": "day",
     "vote": "vote",
+    "scapegoat": "vote",
 }
 
 
@@ -282,6 +282,12 @@ def _automatic_action_options(engine: Any, action: GameAction, player: Any) -> A
         candidates = [seat for seat in engine.get_alive_seats() if seat != action.actor_seat]
         return ActionValidationResult(True, "ok", payload={"candidates": candidates})
 
+    if action.action_type == "scapegoat":
+        if player.role != Role.SCAPEGOAT:
+            return _reject("role_not_allowed", "只有替罪羊可以指定下一轮投票座位")
+        candidates = [seat for seat in engine.get_alive_seats() if seat != action.actor_seat]
+        return ActionValidationResult(True, "ok", payload={"candidates": candidates})
+
     if action.action_type == "hunter":
         if player.role != Role.HUNTER:
             return _reject("role_not_allowed", "只有猎人可以提交开枪行动")
@@ -355,9 +361,11 @@ def validate_action(engine: Any, action: GameAction) -> ActionValidationResult:
         if action.source == ActionSource.AI and hasattr(player, "is_human") and player.is_human:
             return _reject("actor_not_ai", "真人控制的座位不能伪装成 AI 行动")
 
-    if action.source in _PENDING_SOURCES:
-        waiting_seat = getattr(engine, "waiting_for_human", None)
-        pending_type = getattr(engine, "human_action_type", None)
+    waiting_seat = getattr(engine, "waiting_for_human", None)
+    pending_type = getattr(engine, "human_action_type", None)
+    pending_timeout = action.source == ActionSource.TIMEOUT and waiting_seat is not None and bool(pending_type)
+
+    if action.source in _HUMAN_SOURCES or pending_timeout:
         if waiting_seat is None or not pending_type:
             return _reject("no_pending_action", "当前没有待提交的玩家操作")
         if int(waiting_seat) != int(action.actor_seat):
@@ -376,9 +384,9 @@ def validate_action(engine: Any, action: GameAction) -> ActionValidationResult:
         ):
             return _reject("duplicate_action", "当前阶段已经提交过行动")
         options = getattr(engine, "human_action_options", {}) or {}
-    elif action.source == ActionSource.AI:
+    elif action.source in {ActionSource.AI, ActionSource.SYSTEM, ActionSource.TIMEOUT}:
         if player is None:
-            return _reject("actor_not_found", "AI 行动座位不存在")
+            return _reject("actor_not_found", "自动行动座位不存在")
         context = _automatic_action_options(engine, action, player)
         if not context:
             return context
@@ -432,7 +440,7 @@ def validate_automatic_payload(
     *,
     source: ActionSource = ActionSource.AI,
 ) -> ActionValidationResult:
-    """为 AI/system 调用方生成 phase id，并统一校验与审计。"""
+    """为 AI / timeout / system 调用方生成 phase id，并统一校验与审计。"""
     return validate_action_with_audit(
         engine,
         GameAction(

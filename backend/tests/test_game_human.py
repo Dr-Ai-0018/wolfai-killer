@@ -89,6 +89,24 @@ class GameHumanTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("超时，自动跳过" in log["content"] for log in engine.logs))
         self.assertEqual(engine.state_emits, 2)
 
+    async def test_wait_for_human_action_uses_internal_timeout_message_without_exposing_it(self):
+        engine = HumanActionEngineStub()
+
+        response = await wait_for_human_action(
+            engine,
+            2,
+            "scapegoat",
+            {
+                "candidates": [3],
+                "_timeout_log_message": "2号替罪羊超时，系统按规则处理",
+            },
+            timeout=0,
+        )
+
+        self.assertIsNone(response)
+        self.assertTrue(any(log["content"] == "2号替罪羊超时，系统按规则处理" for log in engine.logs))
+        self.assertNotIn("_timeout_log_message", engine.emits[0]["data"]["options"])
+
     async def test_wait_for_human_action_does_not_timeout_while_paused(self):
         engine = HumanActionEngineStub()
         engine.paused = True

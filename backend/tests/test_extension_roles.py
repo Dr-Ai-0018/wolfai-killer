@@ -469,6 +469,46 @@ class ExtensionRoleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("替罪羊替死出局" in log["content"] for log in engine.logs))
         self.assertTrue(any(log["type"] == "scapegoat_choice" for log in engine.logs))
 
+    async def test_ai_scapegoat_choice_uses_validated_deterministic_targets(self):
+        engine = make_engine("test-ai-scapegoat-choice")
+        engine.phase = GamePhase.VOTE
+        engine.players = {
+            1: Player(seat=1, role=Role.SCAPEGOAT, camp=Camp.GOOD, is_human=False),
+            2: Player(seat=2, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+            3: Player(seat=3, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+            4: Player(seat=4, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+        }
+        engine.players[1].alive = False
+
+        allowed = await engine.scapegoat_choose_voters(1)
+
+        self.assertEqual(allowed, [2, 3])
+        self.assertEqual(engine.restricted_voters_next_day, {2, 3})
+        self.assertEqual(engine.automatic_action_sequence, 1)
+        self.assertFalse(any(log["type"] == "action_rejected" for log in engine.logs))
+
+    async def test_human_scapegoat_timeout_fallback_is_validated(self):
+        engine = make_engine("test-human-scapegoat-timeout")
+        engine.phase = GamePhase.VOTE
+        engine.players = {
+            1: Player(seat=1, role=Role.SCAPEGOAT, camp=Camp.GOOD, is_human=True),
+            2: Player(seat=2, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+            3: Player(seat=3, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+        }
+        engine.players[1].alive = False
+
+        async def fake_wait_for_human(seat, action_type, options, timeout=120):
+            return None
+
+        engine.wait_for_human = fake_wait_for_human  # type: ignore[method-assign]
+
+        allowed = await engine.scapegoat_choose_voters(1)
+
+        self.assertEqual(allowed, [2])
+        self.assertEqual(engine.restricted_voters_next_day, {2})
+        self.assertEqual(engine.automatic_action_sequence, 1)
+        self.assertFalse(any(log["type"] == "action_rejected" for log in engine.logs))
+
 
     async def test_wolf_king_vote_out_can_shoot_target(self):
         engine = make_engine("test-wolf-king-vote")
