@@ -473,22 +473,46 @@ const handleWsControllerChanged = (data) => {
 }
 
 /* ============ action_received · 契约失败码轻量提示 ============
- * 稳定 code 由后端 action_pipeline.py 输出 · 参考 action-contract.md
- * message 来自后端中文文案 · 兜底本地字典避免"undefined"漏进 UI */
+ * 稳定 code 由后端 action_pipeline.py 输出 · 见 docs/ws-action-transport-checklist.md T1
+ * message 来自后端中文文案优先 · 字典仅作 fallback，避免 code 漏译成「行动被拒」 */
 const _toast = useToast()
 const ACTION_REJECT_LABELS = {
+  // 待办 / 阶段
   no_pending_action: '当前没有待办行动',
+  actor_not_waiting: '当前不是该座位的行动时机',
+  action_type_mismatch: '行动类型与当前待办不匹配',
   stale_phase: '此阶段已推进 · 换阶段重试',
   duplicate_action: '本轮行动已提交',
-  wrong_actor: '此行动不属于你的座位',
-  wrong_action_type: '行动类型与待办不符',
-  invalid_target: '目标不在候选内',
-  actor_dead: '死亡玩家不能行动',
-  game_paused: '对局暂停中',
-  game_ended: '对局已结束',
-  missing_target: '未选择目标',
-  cupid_invalid: '丘比特必须选两个不同座位',
-  potion_missing: '女巫解药需明确选择',
+  phase_mismatch: '行动类型与当前对局阶段不匹配',
+  // 目标 / 载荷
+  target_required: '该行动必须选择目标',
+  target_not_allowed: '目标不在当前合法候选范围内',
+  invalid_target: '目标座位格式无效',
+  invalid_pair: '情侣座位必须是两个不同的有效座位',
+  pair_required: '丘比特必须选择两个座位',
+  use_heal_required: '女巫解药行动必须明确是否使用解药',
+  content_required: '发言内容必须是字符串',
+  allowed_voters_required: '替罪羊必须至少指定一个投票座位',
+  invalid_payload: '行动 payload 必须是对象',
+  // 座位 / 控制权
+  actor_not_found: '行动座位不存在',
+  actor_dead: '死亡玩家不能提交该行动',
+  actor_not_human: '该座位当前不由真人控制',
+  actor_not_ai: '真人控制的座位不能伪装成 AI 行动',
+  actor_cannot_vote: '该座位当前没有投票权',
+  role_not_allowed: '当前角色不能提交该行动',
+  ability_unavailable: '当前技能不可用',
+  // 对局状态
+  game_paused: '对局暂停期间不能提交行动',
+  game_ended: '对局已经结束',
+  unsupported_action_source: '该行动来源尚未接入统一校验',
+  unsupported_automatic_action: '该自动行动尚未接入统一校验',
+  // 旧字典别名（历史 mock / 前端草稿；后端现用上方真实 code）
+  wrong_actor: '当前不是该座位的行动时机',
+  wrong_action_type: '行动类型与当前待办不匹配',
+  missing_target: '该行动必须选择目标',
+  cupid_invalid: '情侣座位必须是两个不同的有效座位',
+  potion_missing: '女巫解药行动必须明确是否使用解药',
 }
 const handleWsActionReceived = (data) => {
   if (import.meta.env.DEV && window.__gp) window.__gp.lastActionReceived = data
