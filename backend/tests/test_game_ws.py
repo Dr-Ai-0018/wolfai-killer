@@ -151,6 +151,20 @@ class GameWsTests(unittest.TestCase):
         self.assertEqual(second["data"]["code"], "duplicate_action")
         self.assertEqual(len(engine.submitted), 2)
 
+    def test_action_missing_phase_id_returns_stable_rejection(self):
+        engine = DummyEngine()
+
+        result = handle_websocket_message(
+            engine,
+            1,
+            {"type": "action", "action_type": "speech", "data": {"content": "missing phase"}},
+        )
+
+        self.assertEqual(result["event"], "action_received")
+        self.assertFalse(result["data"]["success"])
+        self.assertEqual(result["data"]["code"], "phase_id_required")
+        self.assertIsNone(engine.human_response)
+
     # ---- schema 校验回归（#19）----
 
     def test_non_dict_payload_returns_error_event_not_raise(self):
@@ -187,7 +201,15 @@ class GameWsTests(unittest.TestCase):
     def test_action_without_data_field_defaults_to_empty_dict(self):
         # 兼容：缺 data 字段时按空 dict 进入统一校验，由具体 action schema 拒绝。
         engine = DummyEngine()
-        result = handle_websocket_message(engine, 1, {"type": "action"})
+        result = handle_websocket_message(
+            engine,
+            1,
+            {
+                "type": "action",
+                "action_type": "speech",
+                "phase_id": engine.human_action_phase_id,
+            },
+        )
         self.assertEqual(result["event"], "action_received")
         self.assertEqual(result["data"]["code"], "content_required")
         self.assertFalse(result["data"]["success"])

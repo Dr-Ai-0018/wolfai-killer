@@ -105,6 +105,8 @@ class ActionPipelineTests(unittest.TestCase):
 
         self.assertEqual(validate_action(engine, make_action(engine, actor_seat=5)).code, "actor_not_waiting")
         self.assertEqual(validate_action(engine, make_action(engine, action_type="wolf")).code, "action_type_mismatch")
+        self.assertEqual(validate_action(engine, make_action(engine, phase_id=None)).code, "phase_id_required")
+        self.assertEqual(validate_action(engine, make_action(engine, phase_id="  ")).code, "phase_id_required")
         self.assertEqual(validate_action(engine, make_action(engine, phase_id="vote:old")).code, "stale_phase")
 
     def test_rejects_target_outside_candidates(self):

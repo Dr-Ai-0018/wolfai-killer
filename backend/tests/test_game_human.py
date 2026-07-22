@@ -131,8 +131,22 @@ class GameHumanTests(unittest.IsolatedAsyncioTestCase):
         engine.human_action_options = {"message": "请发言"}
         engine.human_action_phase_id = "day:1:0:speech:1"
 
-        self.assertFalse(submit_human_action_response(engine, 3, {"content": "skip"}))
-        self.assertTrue(submit_human_action_response(engine, 4, {"content": "ok"}))
+        self.assertFalse(
+            submit_human_action_response(
+                engine,
+                3,
+                {"content": "skip"},
+                phase_id=engine.human_action_phase_id,
+            )
+        )
+        self.assertTrue(
+            submit_human_action_response(
+                engine,
+                4,
+                {"content": "ok"},
+                phase_id=engine.human_action_phase_id,
+            )
+        )
         self.assertEqual(engine.human_response, {"content": "ok"})
 
 

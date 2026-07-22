@@ -117,6 +117,11 @@ class ApiSmokeTests(unittest.TestCase):
             json={**request, "action_type": "wolf"},
             headers={"X-Seat-Secret": seat_secret},
         )
+        missing_phase = self.client.post(
+            f"/api/game/{game_id}/action",
+            json={**request, "phase_id": None},
+            headers={"X-Seat-Secret": seat_secret},
+        )
         stale = self.client.post(
             f"/api/game/{game_id}/action",
             json={**request, "phase_id": "vote:old"},
@@ -134,6 +139,7 @@ class ApiSmokeTests(unittest.TestCase):
         )
 
         self.assertEqual(wrong_type.json()["code"], "action_type_mismatch")
+        self.assertEqual(missing_phase.json()["code"], "phase_id_required")
         self.assertEqual(stale.json()["code"], "stale_phase")
         self.assertEqual(invalid_target.json()["code"], "target_not_allowed")
         self.assertEqual(accepted.json(), {"success": True})
@@ -506,7 +512,12 @@ class ApiSmokeTests(unittest.TestCase):
             pong = websocket.receive_json()
             self.assertEqual(pong["event"], "pong")
 
-            websocket.send_json({"type": "action", "data": {"content": "我是1号，先听发言。"}})
+            websocket.send_json({
+                "type": "action",
+                "action_type": "speech",
+                "phase_id": engine.human_action_phase_id,
+                "data": {"content": "我是1号，先听发言。"},
+            })
             received = websocket.receive_json()
             self.assertEqual(received["event"], "action_received")
             self.assertTrue(received["data"]["success"])

@@ -374,6 +374,10 @@ def validate_action(engine: Any, action: GameAction) -> ActionValidationResult:
             return _reject("action_type_mismatch", "行动类型与当前待办不匹配")
 
         expected_phase_id = getattr(engine, "human_action_phase_id", None)
+        if action.source in _HUMAN_SOURCES and (
+            not isinstance(action.phase_id, str) or not action.phase_id.strip()
+        ):
+            return _reject("phase_id_required", "真人行动必须携带当前阶段编号")
         if action.phase_id and expected_phase_id and action.phase_id != expected_phase_id:
             return _reject("stale_phase", "该行动属于已经推进的旧阶段")
 
