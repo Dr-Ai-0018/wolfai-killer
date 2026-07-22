@@ -9,14 +9,24 @@ export function buildConnectedSnapshot(data, mySeat) {
     logs: data.game_state.logs || [],
     godModeEnabled: data.game_state.god_mode_enabled || false,
     pendingAction: data.game_state.waiting_for_human === mySeat
-      ? buildPendingAction(mySeat, data.game_state.human_action_type, data.game_state.human_action_options)
+      ? buildPendingAction(
+          mySeat,
+          data.game_state.human_action_type,
+          data.game_state.human_action_options,
+          data.game_state.human_action_phase_id,
+        )
       : null,
   }
 }
 
 export function buildStateSnapshot(data, mySeat) {
   const pendingAction = data.waiting_for_human === mySeat && data.human_action_type
-    ? buildPendingAction(mySeat, data.human_action_type, data.human_action_options)
+    ? buildPendingAction(
+        mySeat,
+        data.human_action_type,
+        data.human_action_options,
+        data.human_action_phase_id,
+      )
     : null
 
   return {
@@ -32,7 +42,7 @@ export function buildActionRequiredSnapshot(data, mySeat) {
     return null
   }
   return {
-    pendingAction: buildPendingAction(data.seat, data.action_type, data.options),
+    pendingAction: buildPendingAction(data.seat, data.action_type, data.options, data.phase_id),
     timer: data.timeout || 120,
   }
 }

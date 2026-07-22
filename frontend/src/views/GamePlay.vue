@@ -23,6 +23,7 @@ import {
 import IdentityNotes from '@/components/game/IdentityNotes.vue'
 import DeathTakeoverModal from '@/components/game/DeathTakeoverModal.vue'
 import { storeSeatSecret } from '@/gameSeatAccess'
+import { useToast } from '@/composables/useToast'
 
 const route = useRoute()
 const router = useRouter()
@@ -44,6 +45,7 @@ const gameState = ref({
   winner: null,
   waiting_for_human: null,
   human_action_type: null,
+  human_action_phase_id: null,
   human_action_options: {},
   current_action_role: null,
   current_action_message: null,
@@ -257,21 +259,34 @@ const selectTarget = (player) => {
   selectedTarget.value = player.seat
 }
 
-/* ============ 行动提交 ============ */
+/* ============ 行动提交 ============
+ * 统一走 GameWebSocket.sendAction · 从 pendingAction 回传 action_type + phase_id
+ * 契约见 docs/action-contract.md · 后端 validate_action() 依赖它拒绝 stale_phase
+ * pendingAction 为空(比如 speech / white_wolf_explode 在非 pending 帧触发)时
+ * action_type 与 phase_id 兜底为 null · 后端在兼容窗口内会推导 */
+
+function sendPendingAction(data, actionTypeOverride = null) {
+  const pending = pendingAction.value
+  gameWs?.sendAction({
+    actionType: actionTypeOverride || pending?.action_type || null,
+    phaseId: pending?.phase_id || null,
+    data,
+  })
+}
 
 const submitSpeech = () => {
   if (!speechInput.value.trim()) return
-  gameWs?.sendAction({ content: speechInput.value })
+  sendPendingAction({ content: speechInput.value })
   speechInput.value = ''
 }
 const submitTargetAction = () => {
   if (!selectedTarget.value) return
-  gameWs?.sendAction({ target: selectedTarget.value })
+  sendPendingAction({ target: selectedTarget.value })
   selectedTarget.value = null
 }
 const submitCupidPair = () => {
   if (selectedPair.value.length !== 2) return
-  gameWs?.sendAction({ pair: selectedPair.value })
+  sendPendingAction({ pair: selectedPair.value })
   selectedPair.value = []
 }
 const toggleAllowedVoter = (seat) => {
@@ -279,19 +294,19 @@ const toggleAllowedVoter = (seat) => {
 }
 const submitScapegoatChoice = () => {
   if (selectedAllowedVoters.value.length === 0) return
-  gameWs?.sendAction({ allowed_voters: selectedAllowedVoters.value })
+  sendPendingAction({ allowed_voters: selectedAllowedVoters.value })
   selectedAllowedVoters.value = []
 }
 const submitSkip = () => {
-  gameWs?.sendAction({ target: null })
+  sendPendingAction({ target: null })
   selectedTarget.value = null
 }
 const submitWitchHeal = (useHeal) => {
-  gameWs?.sendAction({ use_heal: useHeal })
+  sendPendingAction({ use_heal: useHeal })
 }
 const submitWhiteWolfExplode = () => {
   if (!selectedExplodeTarget.value) return
-  gameWs?.sendAction({ self_explode: true, target: selectedExplodeTarget.value })
+  sendPendingAction({ self_explode: true, target: selectedExplodeTarget.value })
   selectedExplodeTarget.value = null
   speechInput.value = ''
 }
@@ -457,6 +472,31 @@ const handleWsControllerChanged = (data) => {
   if (data.seat === mySeat.value && data.controller) myController.value = data.controller
 }
 
+/* ============ action_received · 契约失败码轻量提示 ============
+ * 稳定 code 由后端 action_pipeline.py 输出 · 参考 action-contract.md
+ * message 来自后端中文文案 · 兜底本地字典避免"undefined"漏进 UI */
+const _toast = useToast()
+const ACTION_REJECT_LABELS = {
+  no_pending_action: '当前没有待办行动',
+  stale_phase: '此阶段已推进 · 换阶段重试',
+  duplicate_action: '本轮行动已提交',
+  wrong_actor: '此行动不属于你的座位',
+  wrong_action_type: '行动类型与待办不符',
+  invalid_target: '目标不在候选内',
+  actor_dead: '死亡玩家不能行动',
+  game_paused: '对局暂停中',
+  game_ended: '对局已结束',
+  missing_target: '未选择目标',
+  cupid_invalid: '丘比特必须选两个不同座位',
+  potion_missing: '女巫解药需明确选择',
+}
+const handleWsActionReceived = (data) => {
+  if (!data || data.success !== false) return
+  const label = data.message || ACTION_REJECT_LABELS[data.code] || '行动被拒'
+  const suffix = data.code ? ` · ${data.code}` : ''
+  _toast.error(`${label}${suffix}`)
+}
+
 /* ============ 观战轮询 ============
  * 旁观者(无席位)没有 WS 通道 —— 每 2.5s 拉一次公开状态与增量日志,
  * 让观战局也能实时看戏。有席位时不启用。 */
@@ -526,6 +566,7 @@ onMounted(async () => {
       onSeerResult: handleWsSeerResult,
       onFoxResult: handleWsFoxResult,
       onControllerChanged: handleWsControllerChanged,
+      onActionReceived: handleWsActionReceived,
       onDisconnect: () => { wsConnected.value = false },
     })
     gameWs.connect()

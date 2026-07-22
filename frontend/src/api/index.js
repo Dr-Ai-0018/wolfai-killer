@@ -33,7 +33,14 @@ export const gameApi = {
   pause: (gameId) => api.post(`/game/${gameId}/pause`),
   resume: (gameId) => api.post(`/game/${gameId}/resume`),
   terminate: (gameId) => api.post(`/game/${gameId}/terminate`),
-  submitAction: (gameId, actionType, data) => api.post(`/game/${gameId}/action`, { action_type: actionType, data }),
+  // REST fallback · 与 action-contract.md 对齐:body 带 actor_seat/action_type/phase_id/data
+  // header 带 X-Seat-Secret · 与 WS 走同一 validate_action()
+  submitAction: (gameId, { actorSeat, actionType, phaseId, data }) =>
+    api.post(
+      `/game/${gameId}/action`,
+      { actor_seat: actorSeat, action_type: actionType, phase_id: phaseId || null, data },
+      { headers: { 'X-Seat-Secret': getSeatSecret(gameId, actorSeat) } },
+    ),
   
   // 上帝模式 API：密码走 X-God-Password header，避免泄漏到 access log / browser history
   verifyGodMode: (gameId, password) => api.post(`/game/${gameId}/god-mode/verify`, { password }),
@@ -342,6 +349,9 @@ export class GameWebSocket {
         if (message.event === 'controller_changed' && this.callbacks.onControllerChanged) {
           this.callbacks.onControllerChanged(message.data)
         }
+        if (message.event === 'action_received' && this.callbacks.onActionReceived) {
+          this.callbacks.onActionReceived(message.data)
+        }
       } catch (e) {
         console.error('解析实时消息失败：', e)
       }
@@ -369,10 +379,20 @@ export class GameWebSocket {
     }
   }
   
-  sendAction(data) {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({ type: 'action', data }))
-    }
+  // 统一 action 契约(docs/action-contract.md):
+  // { type:'action', action_type, phase_id, actor_seat, data }
+  // action_type / phase_id 来自当前 pending action(WS action_required 或 state.human_action_phase_id)
+  // 后端在兼容窗口内允许缺省,但前端从此开始一律回传
+  sendAction({ actionType, phaseId, data }) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false
+    this.ws.send(JSON.stringify({
+      type: 'action',
+      action_type: actionType || null,
+      phase_id: phaseId || null,
+      actor_seat: this.seat,
+      data,
+    }))
+    return true
   }
   
   ping() {

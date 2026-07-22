@@ -15,13 +15,14 @@ export function buildDaySummary(daySummary, dayCount, phase) {
   }
 }
 
-export function buildPendingAction(seat, actionType, options) {
+export function buildPendingAction(seat, actionType, options, phaseId = null) {
   if (!seat || !actionType) {
     return null
   }
   return {
     seat,
     action_type: actionType,
+    phase_id: phaseId || null,
     options: options || {},
     message: options?.message || '请行动',
   }
@@ -36,6 +37,7 @@ export function buildPlayStateSnapshot(source, overrides = {}) {
     winner: overrides.winner ?? source.winner ?? null,
     waiting_for_human: source.waiting_for_human,
     human_action_type: source.human_action_type,
+    human_action_phase_id: source.human_action_phase_id ?? null,
     human_action_options: source.human_action_options || {},
     current_action_role: source.current_action_role,
     current_action_message: source.current_action_message,
