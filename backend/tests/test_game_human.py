@@ -21,6 +21,9 @@ class DummyEvent:
     def set(self):
         self._event.set()
 
+    def is_set(self):
+        return self._event.is_set()
+
     async def wait(self):
         await self._event.wait()
 
@@ -37,6 +40,10 @@ class HumanActionEngineStub:
         self.waiting_for_human = None
         self.human_action_type = None
         self.human_action_options = {}
+        self.human_action_phase_id = None
+        self.human_action_sequence = 0
+        self.day_count = 1
+        self.night_count = 0
         self.human_response = None
         self.human_response_event = DummyEvent()
         self.logs = []
@@ -69,6 +76,7 @@ class GameHumanTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response, {"target": 3})
         self.assertEqual(engine.state_emits, 2)
         self.assertEqual(engine.emits[0]["event"], "action_required")
+        self.assertEqual(engine.emits[0]["data"]["phase_id"], "day:1:0:vote:1")
         self.assertIsNone(engine.waiting_for_human)
         self.assertEqual(engine.human_action_options, {})
 
@@ -101,6 +109,9 @@ class GameHumanTests(unittest.IsolatedAsyncioTestCase):
     def test_submit_human_action_response_validates_waiting_seat(self):
         engine = HumanActionEngineStub()
         engine.waiting_for_human = 4
+        engine.human_action_type = "speech"
+        engine.human_action_options = {"message": "请发言"}
+        engine.human_action_phase_id = "day:1:0:speech:1"
 
         self.assertFalse(submit_human_action_response(engine, 3, {"content": "skip"}))
         self.assertTrue(submit_human_action_response(engine, 4, {"content": "ok"}))

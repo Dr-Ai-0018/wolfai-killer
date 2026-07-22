@@ -32,6 +32,8 @@ from app.schemas.requests import (
 from app.domain.presets import apply_game_preset_to_request, get_game_preset
 from app.services.god_mode import build_phantom_actions_payload, get_engine_or_404, verify_god_mode_access
 from app.services.takeover_service import build_takeover_log_payload, release_seat, takeover_seat
+from app.services.seat_access import verify_player_view_access
+from app.domain.action_pipeline import ActionSource
 
 
 router = APIRouter(prefix="/api/game")
@@ -116,9 +118,27 @@ async def terminate_game(game_id: str, game_manager = Depends(get_game_manager))
 
 
 @router.post("/{game_id}/action")
-async def submit_action(game_id: str, request: ActionRequest, game_manager = Depends(get_game_manager)):
+async def submit_action(
+    game_id: str,
+    request: ActionRequest,
+    x_seat_secret: str = Header(default="", alias="X-Seat-Secret"),
+    game_manager = Depends(get_game_manager),
+):
     """Submit human player action (REST fallback)"""
-    return submit_action_response(game_manager, game_id, request.data)
+    engine = get_engine_or_404(game_manager, game_id)
+    actor_seat = request.actor_seat if request.actor_seat is not None else engine.waiting_for_human
+    if actor_seat is None:
+        return {"success": False, "code": "no_pending_action", "message": "当前没有待提交的玩家操作"}
+    verify_player_view_access(engine, actor_seat, x_seat_secret)
+    return submit_action_response(
+        game_manager,
+        game_id,
+        request.data,
+        actor_seat=actor_seat,
+        action_type=request.action_type,
+        source=ActionSource.HUMAN_REST,
+        phase_id=request.phase_id,
+    )
 
 
 @router.post("/{game_id}/takeover")

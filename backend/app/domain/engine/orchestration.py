@@ -16,6 +16,7 @@ from app.domain.vote_flow import collect_vote_round, resolve_vote_outcome
 from app.schemas.requests import CreateGameRequest
 from app.services.stats_facade import stats_manager
 from app.domain.human import submit_human_action_response, wait_for_human_action
+from app.domain.action_pipeline import ActionSource, ActionValidationResult
 from .controller import Controller
 from .state import GamePhase, Player
 
@@ -69,9 +70,24 @@ class _OrchestrationMixin:
             timeout = int(self.get_rule("defaults.human_action_timeout", 120))
         return await wait_for_human_action(self, seat, action_type, options, timeout=timeout)
 
-    def submit_human_action(self, seat: int, action_data: Any) -> bool:
+    def submit_human_action(
+        self,
+        seat: int,
+        action_data: Any,
+        *,
+        action_type: Optional[str] = None,
+        source: ActionSource = ActionSource.HUMAN_WS,
+        phase_id: Optional[str] = None,
+    ) -> ActionValidationResult:
         """Submit human player action"""
-        return submit_human_action_response(self, seat, action_data)
+        return submit_human_action_response(
+            self,
+            seat,
+            action_data,
+            action_type=action_type,
+            source=source,
+            phase_id=phase_id,
+        )
 
     async def run_night(self):
         """Execute night phase with role announcements and phantom actions"""

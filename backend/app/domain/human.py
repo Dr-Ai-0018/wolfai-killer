@@ -5,7 +5,15 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Dict
+from typing import Any, Dict, Optional
+
+from app.domain.action_pipeline import (
+    ActionSource,
+    ActionValidationResult,
+    GameAction,
+    begin_pending_human_action,
+    submit_validated_action,
+)
 
 
 async def wait_for_human_action(
@@ -15,6 +23,7 @@ async def wait_for_human_action(
     options: Dict[str, Any],
     timeout: int = 120,
 ) -> Any:
+    phase_id = begin_pending_human_action(engine, action_type)
     engine.waiting_for_human = seat
     engine.human_action_type = action_type
     engine.human_action_options = options
@@ -27,6 +36,7 @@ async def wait_for_human_action(
         {
             "seat": seat,
             "action_type": action_type,
+            "phase_id": phase_id,
             "options": options,
             "timeout": timeout,
         },
@@ -56,13 +66,29 @@ async def wait_for_human_action(
         engine.waiting_for_human = None
         engine.human_action_type = None
         engine.human_action_options = {}
+        engine.human_action_phase_id = None
         await engine.emit_state()
     return response
 
 
-def submit_human_action_response(engine: Any, seat: int, action_data: Any) -> bool:
-    if engine.waiting_for_human != seat:
-        return False
-    engine.human_response = action_data
-    engine.human_response_event.set()
-    return True
+def submit_human_action_response(
+    engine: Any,
+    seat: int,
+    action_data: Any,
+    *,
+    action_type: Optional[str] = None,
+    source: ActionSource = ActionSource.HUMAN_WS,
+    phase_id: Optional[str] = None,
+) -> ActionValidationResult:
+    resolved_type = action_type or getattr(engine, "human_action_type", None) or ""
+    payload = action_data if isinstance(action_data, dict) else action_data
+    return submit_validated_action(
+        engine,
+        GameAction(
+            actor_seat=int(seat),
+            action_type=str(resolved_type),
+            payload=payload,
+            source=source,
+            phase_id=phase_id,
+        ),
+    )

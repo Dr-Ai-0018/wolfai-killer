@@ -44,6 +44,7 @@ def build_game_status_payload(engine: Any, game_id: str) -> Dict[str, Any]:
         "waiting_for_human": engine.waiting_for_human,
         "human_action_type": engine.human_action_type,
         "human_action_options": engine.human_action_options,
+        "human_action_phase_id": getattr(engine, "human_action_phase_id", None),
         "day_summary": engine.build_day_summary(),
     }
 

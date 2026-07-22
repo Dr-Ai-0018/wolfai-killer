@@ -28,8 +28,10 @@ class CreateGameRequest(BaseModel):
 
 class ActionRequest(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
+    actor_seat: Optional[int] = None
     action_type: str
     data: Dict[str, Any] = {}
+    phase_id: Optional[str] = None
 
 
 class GodModeVerifyRequest(BaseModel):

@@ -68,6 +68,77 @@ class ApiSmokeTests(unittest.TestCase):
         self.assertEqual(models.status_code, 200)
         self.assertIsInstance(models.json(), list)
 
+    def test_rest_action_requires_seat_secret_and_validates_pending_contract(self):
+        created = self.client.post(
+            "/api/game/create",
+            json={
+                "human_seats": [1],
+                "total_players": 5,
+                "num_wolves": 1,
+                "role_config": {
+                    "WOLF": 1,
+                    "SEER": 1,
+                    "WITCH": 1,
+                    "HUNTER": 1,
+                    "VILLAGER": 1,
+                },
+            },
+        )
+        self.assertEqual(created.status_code, 200)
+        game_id = created.json()["game_id"]
+        seat_secret = created.json()["seat_secrets"]["1"]
+        engine = get_game_manager().get_game(game_id)
+        assert engine is not None
+        engine.phase = GAME_ENGINE_MODULE.GamePhase.VOTE
+        engine.waiting_for_human = 1
+        engine.human_action_type = "vote"
+        engine.human_action_options = {"candidates": [2, 3]}
+        engine.human_action_phase_id = "vote:1:0:vote:1"
+        engine.human_response = None
+        engine.human_response_event.clear()
+
+        request = {
+            "actor_seat": 1,
+            "action_type": "vote",
+            "phase_id": engine.human_action_phase_id,
+            "data": {"target": 2},
+        }
+        missing = self.client.post(f"/api/game/{game_id}/action", json=request)
+        wrong_secret = self.client.post(
+            f"/api/game/{game_id}/action",
+            json=request,
+            headers={"X-Seat-Secret": "WRONG1"},
+        )
+        self.assertEqual(missing.status_code, 401)
+        self.assertEqual(wrong_secret.status_code, 403)
+
+        wrong_type = self.client.post(
+            f"/api/game/{game_id}/action",
+            json={**request, "action_type": "wolf"},
+            headers={"X-Seat-Secret": seat_secret},
+        )
+        stale = self.client.post(
+            f"/api/game/{game_id}/action",
+            json={**request, "phase_id": "vote:old"},
+            headers={"X-Seat-Secret": seat_secret},
+        )
+        invalid_target = self.client.post(
+            f"/api/game/{game_id}/action",
+            json={**request, "data": {"target": 5}},
+            headers={"X-Seat-Secret": seat_secret},
+        )
+        accepted = self.client.post(
+            f"/api/game/{game_id}/action",
+            json=request,
+            headers={"X-Seat-Secret": seat_secret},
+        )
+
+        self.assertEqual(wrong_type.json()["code"], "action_type_mismatch")
+        self.assertEqual(stale.json()["code"], "stale_phase")
+        self.assertEqual(invalid_target.json()["code"], "target_not_allowed")
+        self.assertEqual(accepted.json(), {"success": True})
+        self.assertEqual(engine.human_response, {"target": 2})
+
     def test_create_game_and_read_basic_views(self):
         payload = {
             "human_seats": [1],
@@ -416,7 +487,7 @@ class ApiSmokeTests(unittest.TestCase):
 
         captured_actions = []
 
-        def fake_submit_human_action(seat, data):
+        def fake_submit_human_action(seat, data, **kwargs):
             captured_actions.append((seat, data))
             return True
 

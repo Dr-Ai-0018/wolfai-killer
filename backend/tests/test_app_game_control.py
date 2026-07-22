@@ -46,8 +46,8 @@ class DummyEngine:
     def resume(self):
         self.resume_called = True
 
-    def submit_human_action(self, seat, action_data):
-        self.submit_calls.append((seat, action_data))
+    def submit_human_action(self, seat, action_data, **kwargs):
+        self.submit_calls.append((seat, action_data, kwargs))
         return self.submit_result
 
 
@@ -96,7 +96,7 @@ class AppGameControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(engine.pause_called)
         self.assertTrue(engine.resume_called)
         self.assertEqual(manager.resume_calls, [engine])
-        self.assertEqual(engine.submit_calls, [(3, {"target": 5})])
+        self.assertEqual(engine.submit_calls[0][0:2], (3, {"target": 5}))
         self.assertEqual(pause_payload, {"success": True, "message": "Game paused"})
         self.assertEqual(resume_payload, {"success": True, "message": "对局已继续"})
         self.assertEqual(submit_payload, {"success": True})

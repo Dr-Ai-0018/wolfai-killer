@@ -13,6 +13,7 @@ from app.services.ws_messages import (
     build_missing_game_payload,
     handle_websocket_message,
 )
+from app.domain.action_pipeline import ActionSource
 
 
 class DummyPhase:
@@ -41,11 +42,12 @@ class DummyEngine:
         self.waiting_for_human = 1
         self.human_action_type = "speech"
         self.human_action_options = {"candidates": [2, 3]}
+        self.human_action_phase_id = "waiting:1:0:speech:1"
         self.god_mode_password = "gm-pass"
         self.submitted = []
 
-    def submit_human_action(self, seat, action_data):
-        self.submitted.append((seat, action_data))
+    def submit_human_action(self, seat, action_data, **kwargs):
+        self.submitted.append((seat, action_data, kwargs))
         return True
 
 
@@ -57,6 +59,7 @@ class GameWsTests(unittest.TestCase):
         self.assertEqual(payload["event"], "connected")
         self.assertEqual(payload["data"]["seat"], 1)
         self.assertEqual(payload["data"]["game_state"]["waiting_for_human"], 1)
+        self.assertEqual(payload["data"]["game_state"]["human_action_phase_id"], "waiting:1:0:speech:1")
         self.assertEqual(build_missing_game_payload()["event"], "error")
 
     def test_handle_websocket_message_for_ping_and_action(self):
@@ -69,7 +72,8 @@ class GameWsTests(unittest.TestCase):
         self.assertEqual(pong, {"event": "pong", "data": {}})
         self.assertEqual(action, {"event": "action_received", "data": {"success": True}})
         self.assertIsNone(ignored)
-        self.assertEqual(engine.submitted, [(1, {"content": "hi"})])
+        self.assertEqual(engine.submitted[0][0:2], (1, {"content": "hi"}))
+        self.assertEqual(engine.submitted[0][2]["source"], ActionSource.HUMAN_WS)
 
     # ---- schema 校验回归（#19）----
 
@@ -109,7 +113,7 @@ class GameWsTests(unittest.TestCase):
         engine = DummyEngine()
         result = handle_websocket_message(engine, 1, {"type": "action"})
         self.assertEqual(result, {"event": "action_received", "data": {"success": True}})
-        self.assertEqual(engine.submitted, [(1, {})])
+        self.assertEqual(engine.submitted[0][0:2], (1, {}))
 
     def test_build_error_payload_shape(self):
         payload = build_error_payload("oops")

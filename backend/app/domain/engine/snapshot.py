@@ -62,6 +62,8 @@ class _SnapshotMixin:
             "waiting_for_human": self.waiting_for_human,
             "human_action_type": self.human_action_type,
             "human_action_options": self.human_action_options,
+            "human_action_phase_id": self.human_action_phase_id,
+            "human_action_sequence": self.human_action_sequence,
             "players": {seat: player.to_snapshot_dict() for seat, player in self.players.items()},
             "logs": list(self.logs),
             "takeover_log": list(self.takeover_log),
@@ -115,6 +117,8 @@ class _SnapshotMixin:
         engine.waiting_for_human = snap.get("waiting_for_human")
         engine.human_action_type = snap.get("human_action_type")
         engine.human_action_options = dict(snap.get("human_action_options") or {})
+        engine.human_action_phase_id = snap.get("human_action_phase_id")
+        engine.human_action_sequence = int(snap.get("human_action_sequence") or 0)
         engine.players = {
             int(seat): Player.from_snapshot_dict(player_data, PERSONALITY_MAP)
             for seat, player_data in (snap.get("players") or {}).items()

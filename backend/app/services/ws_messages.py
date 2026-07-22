@@ -11,6 +11,8 @@ WebSocket 连接初始化与消息处理辅助逻辑。
 
 from typing import Any, Dict, Optional
 
+from app.domain.action_pipeline import ActionSource
+
 
 def build_connected_payload(engine: Any, seat: int, player: Any) -> Dict[str, Any]:
     """构建 websocket 连接成功后的初始化载荷。"""
@@ -35,6 +37,7 @@ def build_connected_payload(engine: Any, seat: int, player: Any) -> Dict[str, An
                 "waiting_for_human": engine.waiting_for_human,
                 "human_action_type": engine.human_action_type,
                 "human_action_options": engine.human_action_options,
+                "human_action_phase_id": getattr(engine, "human_action_phase_id", None),
                 "god_mode_enabled": engine.god_mode_password is not None,
             },
         },
@@ -75,7 +78,14 @@ def handle_websocket_message(engine: Any, seat: int, data: Any) -> Optional[Dict
             # 不是该座位的回合：静默忽略（不暴露 engine 当前在等谁，
             # 也不让旁观者通过试探回执猜测对局状态）。保留旧行为。
             return None
-        success = engine.submit_human_action(seat, action_data)
-        return {"event": "action_received", "data": {"success": bool(success)}}
+        result = engine.submit_human_action(
+            seat,
+            action_data,
+            action_type=data.get("action_type") or getattr(engine, "human_action_type", None),
+            source=ActionSource.HUMAN_WS,
+            phase_id=data.get("phase_id"),
+        )
+        response = result.to_response() if callable(getattr(result, "to_response", None)) else {"success": bool(result)}
+        return {"event": "action_received", "data": response}
 
     return build_error_payload(f"未知消息类型：{message_type}")

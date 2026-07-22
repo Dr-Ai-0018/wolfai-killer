@@ -332,6 +332,8 @@ class GameEngineBase:
         self.waiting_for_human: Optional[int] = None
         self.human_action_type: Optional[str] = None
         self.human_action_options: Dict[str, Any] = {}
+        self.human_action_phase_id: Optional[str] = None
+        self.human_action_sequence: int = 0
         self.human_response: Optional[Any] = None
         self.human_response_event = asyncio.Event()
         

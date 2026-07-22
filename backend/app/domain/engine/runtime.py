@@ -32,6 +32,7 @@ class _WsGatewayMixin:
             "waiting_for_human": self.waiting_for_human,
             "human_action_type": self.human_action_type,
             "human_action_options": self.human_action_options,
+            "human_action_phase_id": self.human_action_phase_id,
             # 角色行动提示
             "current_action_role": self.current_action_role,
             "current_action_message": self.current_action_message,
