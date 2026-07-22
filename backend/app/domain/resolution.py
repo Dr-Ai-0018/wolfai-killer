@@ -3,7 +3,7 @@
 """
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.domain.catalog import Camp, Role
 from app.services.rules import get_rule_from_config
@@ -19,23 +19,129 @@ class EliminationRuleEffect:
     role: str
 
 
-def determine_winner(players: Dict[int, Any], angel_victory_seat: Optional[int]) -> Optional[str]:
-    """根据当前存活状态判断胜利阵营。"""
+@dataclass(frozen=True)
+class EffectiveObjective:
+    """玩家此刻真正应追求的胜利目标。"""
+
+    key: str
+    winner: str
+    description: str
+    allied_seats: Tuple[int, ...] = ()
+
+
+WINNER_PRIORITY = ("angel", "lovers", "wolves", "goods")
+
+
+def _reciprocal_lover(player: Any, players: Dict[int, Any]) -> Optional[Any]:
+    lover_seat = getattr(player, "lover", None)
+    lover = players.get(lover_seat) if lover_seat else None
+    if lover is None or getattr(lover, "lover", None) != player.seat:
+        return None
+    return lover
+
+
+def _is_mixed_camp_lover(
+    player: Any,
+    players: Dict[int, Any],
+    config: Optional[Dict[str, Any]],
+) -> bool:
+    if not bool(get_rule_from_config(config or {}, "lovers.mixed_camp_becomes_third_party", True)):
+        return False
+    lover = _reciprocal_lover(player, players)
+    return (
+        lover is not None
+        and player.alive
+        and lover.alive
+        and lover.camp != player.camp
+    )
+
+
+def get_effective_objective(player: Any, engine: Any) -> EffectiveObjective:
+    """根据实时关系、规则和阶段返回玩家的有效胜利目标。"""
+
+    players = getattr(engine, "players", {})
+    config = getattr(engine, "config", {})
+    day_count = int(getattr(engine, "day_count", 0) or 0)
+    night_count = int(getattr(engine, "night_count", 0) or 0)
+    angel_enabled = bool(get_rule_from_config(config, "first_night.angel_can_win", True))
+    if (
+        player.role == Role.ANGEL
+        and player.alive
+        and player.angel_active
+        and angel_enabled
+        and day_count <= 1
+        and night_count <= 1
+    ):
+        return EffectiveObjective(
+            key="angel",
+            winner="天使阵营",
+            description="在首夜被狼人袭击或第1天被公投出局，立即达成天使单独胜利。",
+            allied_seats=(player.seat,),
+        )
+
+    lover = _reciprocal_lover(player, players)
+    if lover is not None and _is_mixed_camp_lover(player, players, config):
+        return EffectiveObjective(
+            key="lovers",
+            winner="情侣阵营",
+            description=(
+                f"与{lover.seat}号共同作为情侣第三方存活到场上只剩你们二人；"
+                "必须保护对方，并淘汰其他所有玩家。"
+            ),
+            allied_seats=tuple(sorted((player.seat, lover.seat))),
+        )
+
+    if player.camp == Camp.WOLF:
+        allies = tuple(sorted(p.seat for p in players.values() if p.alive and p.camp == Camp.WOLF))
+        return EffectiveObjective(
+            key="wolves",
+            winner="狼人阵营",
+            description="帮助仍以狼人阵营为目标的狼人取得人数控制并获胜。",
+            allied_seats=allies,
+        )
+
+    allies = tuple(sorted(p.seat for p in players.values() if p.alive and p.camp == Camp.GOOD))
+    return EffectiveObjective(
+        key="goods",
+        winner="好人阵营",
+        description="找出并淘汰所有仍以狼人阵营为目标的玩家，帮助好人阵营获胜。",
+        allied_seats=allies,
+    )
+
+
+def determine_winner(
+    players: Dict[int, Any],
+    angel_victory_seat: Optional[int],
+    config: Optional[Dict[str, Any]] = None,
+) -> Optional[str]:
+    """按天使→情侣→狼人→好人的固定优先级判断胜利阵营。"""
     if angel_victory_seat is not None:
         return "天使阵营"
 
     alive_players = [player for player in players.values() if player.alive]
-    if len(alive_players) == 2:
+    lover_objective_seats = {
+        player.seat
+        for player in alive_players
+        if _is_mixed_camp_lover(player, players, config)
+    }
+    if len(alive_players) == 2 and lover_objective_seats == {player.seat for player in alive_players}:
         first, second = alive_players
-        if first.lover == second.seat and second.lover == first.seat and first.camp != second.camp:
+        if first.lover == second.seat and second.lover == first.seat:
             return "情侣阵营"
 
-    wolves = [player for player in alive_players if player.camp == Camp.WOLF]
-    goods = [player for player in alive_players if player.camp == Camp.GOOD]
+    wolves = [
+        player
+        for player in alive_players
+        if player.camp == Camp.WOLF and player.seat not in lover_objective_seats
+    ]
+    wolf_seats = {player.seat for player in wolves}
+    opponents = [player for player in alive_players if player.seat not in wolf_seats]
 
     if not wolves:
+        if lover_objective_seats:
+            return None
         return "好人阵营"
-    if len(wolves) >= len(goods):
+    if len(wolves) >= len(opponents):
         return "狼人阵营"
     return None
 
@@ -51,10 +157,15 @@ def resolve_immediate_elimination_rule(
     cause: str,
     day_count: int,
     config: Optional[Dict[str, Any]] = None,
+    night_count: int = 0,
 ) -> Optional[EliminationRuleEffect]:
     """处理淘汰前立即生效的特殊规则。"""
     angel_can_win = bool(get_rule_from_config(config or {}, "first_night.angel_can_win", True))
-    if player.role == Role.ANGEL and player.angel_active and angel_can_win and cause in {"wolf_kill", "vote"} and day_count <= 1:
+    angel_opening_win = (
+        (cause == "wolf_kill" and night_count <= 1)
+        or (cause == "vote" and day_count <= 1)
+    )
+    if player.role == Role.ANGEL and player.angel_active and angel_can_win and angel_opening_win:
         player.alive = False
         player.angel_active = False
         return EliminationRuleEffect("angel_victory", player.seat, cause, player.role.value)

@@ -109,7 +109,13 @@ async def resolve_immediate_elimination(engine: Any, seat: int, cause: str) -> O
 
     player = engine.players[seat]
     engine_config = getattr(engine, "config", {})
-    immediate_effect = resolve_immediate_elimination_rule(player, cause, engine.day_count, engine_config)
+    immediate_effect = resolve_immediate_elimination_rule(
+        player,
+        cause,
+        engine.day_count,
+        engine_config,
+        night_count=engine.night_count,
+    )
     if not immediate_effect:
         return None
 

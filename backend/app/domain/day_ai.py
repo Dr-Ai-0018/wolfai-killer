@@ -128,6 +128,8 @@ def build_day_vote_scores(
     total_players: int,
     get_neighbor_triplet: Callable[[int], List[int]],
     alive_wolf_seats: Iterable[int],
+    objective_key: Optional[str] = None,
+    allied_seats: Iterable[int] = (),
 ) -> Dict[int, int]:
     """计算白天投票启发式得分，降低低信息轮次的盲目跟票。"""
     scores = {candidate: 0 for candidate in candidates}
@@ -190,11 +192,13 @@ def build_day_vote_scores(
                     if seat in scores:
                         scores[seat] -= 25
 
+    resolved_objective = objective_key or ("wolves" if player.camp == Camp.WOLF else "goods")
+
     for claimant in protected_claimants:
-        if claimant in scores and player.camp == Camp.GOOD:
+        if claimant in scores and resolved_objective == "goods":
             scores[claimant] -= 8
 
-    if player.camp == Camp.GOOD:
+    if resolved_objective == "goods":
         for candidate in candidates:
             if candidate in protected_claimants and not role_conflict_speakers[candidate]:
                 scores[candidate] -= 8
@@ -241,9 +245,14 @@ def build_day_vote_scores(
             ):
                 scores[candidate] -= 10
 
-    if player.camp == Camp.WOLF:
+    if resolved_objective == "wolves":
         for teammate in set(alive_wolf_seats):
             if teammate in scores:
                 scores[teammate] -= 100
+
+    if resolved_objective == "lovers":
+        for ally in set(allied_seats):
+            if ally in scores:
+                scores[ally] -= 1000
 
     return scores

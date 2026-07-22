@@ -41,6 +41,17 @@ class GameResolutionTests(unittest.TestCase):
         self.assertFalse(angel.alive)
         self.assertFalse(angel.angel_active)
 
+        late_angel = Player(seat=6, role=Role.ANGEL, camp=Camp.GOOD, is_human=True)
+        self.assertIsNone(
+            resolve_immediate_elimination_rule(
+                late_angel,
+                "wolf_kill",
+                day_count=1,
+                night_count=2,
+            )
+        )
+        self.assertTrue(late_angel.alive)
+
         elder = Player(seat=2, role=Role.ELDER, camp=Camp.GOOD, is_human=True)
         self.assertEqual(resolve_immediate_elimination_rule(elder, "wolf_kill", day_count=2).kind, "elder_survive")
         self.assertEqual(elder.elder_lives, 1)

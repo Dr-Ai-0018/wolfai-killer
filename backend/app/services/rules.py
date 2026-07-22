@@ -27,6 +27,9 @@ DEFAULT_RULES: Dict[str, Any] = {
         "allow_abstain": True,
         "revote_max_rounds": 2,
     },
+    "lovers": {
+        "mixed_camp_becomes_third_party": True,
+    },
     "beauty_chain_causes": ["vote", "hunter_shot", "wolf_king_shot"],
     "wolf_king_shoot_causes": ["vote", "wolf_kill", "hunter_shot", "wolf_king_shot", "white_wolf_explode"],
     "elder_powers_lost_causes": ["vote", "poison", "hunter_shot", "wolf_king_shot", "white_wolf_explode", "scapegoat", "super_saint"],

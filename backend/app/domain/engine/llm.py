@@ -139,7 +139,15 @@ class _AIGeneratorsMixin:
         """AI守卫决策"""
         if not candidates:
             return None
-        messages = build_guard_messages(guard, self.night_count, self.get_alive_seats(), candidates, self.logs)
+        objective = self.get_effective_objective(guard)
+        messages = build_guard_messages(
+            guard,
+            self.night_count,
+            self.get_alive_seats(),
+            candidates,
+            self.logs,
+            objective.description,
+        )
         response = await self.call_llm(guard, messages, cache_namespace="night-guard")
         target = parse_night_target_response(response, candidates)
         return target if target is not None else random.choice(candidates)
@@ -149,7 +157,18 @@ class _AIGeneratorsMixin:
         if not candidates or not wolves:
             return None
         leader = wolves[0]
-        messages = build_wolf_messages(leader, wolves, self.night_count, candidates, self.logs)
+        objective = self.get_effective_objective(leader)
+        candidates = self.get_ai_hostile_candidates(leader, candidates)
+        if not candidates:
+            return None
+        messages = build_wolf_messages(
+            leader,
+            wolves,
+            self.night_count,
+            candidates,
+            self.logs,
+            objective.description,
+        )
         response = await self.call_llm(leader, messages, cache_namespace="night-wolf")
         target = parse_night_target_response(response, candidates)
         return target if target is not None else random.choice(candidates)
@@ -158,7 +177,14 @@ class _AIGeneratorsMixin:
         """AI预言家决策"""
         if not candidates:
             return None
-        messages = build_seer_messages(seer, self.night_count, candidates, self.logs)
+        objective = self.get_effective_objective(seer)
+        messages = build_seer_messages(
+            seer,
+            self.night_count,
+            candidates,
+            self.logs,
+            objective.description,
+        )
         response = await self.call_llm(seer, messages, cache_namespace="night-seer")
         target = parse_night_target_response(response, candidates)
         return target if target is not None else random.choice(candidates)
@@ -167,8 +193,18 @@ class _AIGeneratorsMixin:
         """AI女巫决策 - 是否救人"""
         claim_summary = self.build_public_claim_summary()
         sole_seer_claim = claim_summary.get(Role.SEER.value, [])
+        objective = self.get_effective_objective(witch)
+        if objective.key == "lovers" and victim in objective.allied_seats:
+            return True
         small_lobby_single_wolf = len(self.players) == 5 and len([p for p in self.players.values() if p.camp == Camp.WOLF]) == 1
-        messages = build_witch_heal_messages(witch, self.night_count, victim, sole_seer_claim, self.logs)
+        messages = build_witch_heal_messages(
+            witch,
+            self.night_count,
+            victim,
+            sole_seer_claim,
+            self.logs,
+            objective.description,
+        )
         response = await self.call_llm(witch, messages, cache_namespace="night-witch-heal")
         if response:
             return should_use_heal_response(response)
@@ -184,12 +220,26 @@ class _AIGeneratorsMixin:
         """AI女巫决策 - 是否毒人"""
         if not candidates:
             return None
-        messages = build_witch_poison_messages(witch, self.night_count, candidates, self.logs)
+        objective = self.get_effective_objective(witch)
+        candidates = self.get_ai_hostile_candidates(witch, candidates)
+        if not candidates:
+            return None
+        messages = build_witch_poison_messages(
+            witch,
+            self.night_count,
+            candidates,
+            self.logs,
+            objective.description,
+        )
         response = await self.call_llm(witch, messages, cache_namespace="night-witch-poison")
         return parse_witch_poison_response(response, candidates)
 
     async def generate_ai_beauty_action(self, beauty: Player, candidates: List[int]) -> Optional[int]:
         """AI 狼美人决策 - 选择今晚魅惑目标。"""
+        if not candidates:
+            return None
+        objective = self.get_effective_objective(beauty)
+        candidates = self.get_ai_hostile_candidates(beauty, candidates)
         if not candidates:
             return None
         messages = build_beauty_messages(
@@ -199,6 +249,7 @@ class _AIGeneratorsMixin:
             candidates,
             beauty.charm_target,
             self.logs,
+            objective.description,
         )
         response = await self.call_llm(beauty, messages, cache_namespace="night-beauty")
         target = parse_night_target_response(response, candidates)
@@ -208,12 +259,14 @@ class _AIGeneratorsMixin:
         """AI 狐狸决策 - 选择今晚嗅探的中心目标。"""
         if not candidates:
             return None
+        objective = self.get_effective_objective(fox)
         messages = build_fox_target_messages(
             fox,
             self.night_count,
             candidates,
             fox.fox_checks,
             self.logs,
+            objective.description,
         )
         response = await self.call_llm(fox, messages, cache_namespace="night-fox")
         target = parse_night_target_response(response, candidates)
@@ -223,7 +276,16 @@ class _AIGeneratorsMixin:
         """AI 猎人决策 - 死亡时开枪带走谁。"""
         if not candidates:
             return None
-        messages = build_hunter_shoot_messages(hunter, candidates, self.logs)
+        objective = self.get_effective_objective(hunter)
+        candidates = self.get_ai_hostile_candidates(hunter, candidates)
+        if not candidates:
+            return None
+        messages = build_hunter_shoot_messages(
+            hunter,
+            candidates,
+            self.logs,
+            objective.description,
+        )
         response = await self.call_llm(hunter, messages, cache_namespace="hunter-shoot")
         target = parse_night_target_response(response, candidates)
         return target if target is not None else random.choice(candidates)
@@ -232,7 +294,17 @@ class _AIGeneratorsMixin:
         """AI 狼王决策 - 出局时开枪带走谁。"""
         if not candidates:
             return None
-        messages = build_wolf_king_shoot_messages(wolf_king, candidates, trigger_cause, self.logs)
+        objective = self.get_effective_objective(wolf_king)
+        candidates = self.get_ai_hostile_candidates(wolf_king, candidates)
+        if not candidates:
+            return None
+        messages = build_wolf_king_shoot_messages(
+            wolf_king,
+            candidates,
+            trigger_cause,
+            self.logs,
+            objective.description,
+        )
         response = await self.call_llm(wolf_king, messages, cache_namespace="wolf-king-shoot")
         target = parse_night_target_response(response, candidates)
         return target if target is not None else random.choice(candidates)
@@ -241,12 +313,17 @@ class _AIGeneratorsMixin:
         """AI 白狼王决策 - 是否自爆 + 带走目标。返回 None 表示不自爆。"""
         if not candidates:
             return None
+        objective = self.get_effective_objective(white_wolf)
+        candidates = self.get_ai_hostile_candidates(white_wolf, candidates)
+        if not candidates:
+            return None
         messages = build_white_wolf_explode_messages(
             white_wolf,
             candidates,
             len(self.get_alive_wolves()),
             len(self.get_alive_goods()),
             self.logs,
+            objective.description,
         )
         response = await self.call_llm(white_wolf, messages, cache_namespace="white-wolf-explode")
         return parse_white_wolf_explode_response(response, candidates)
@@ -270,6 +347,9 @@ class _AIGeneratorsMixin:
 
     async def generate_ai_vote(self, player: Player, candidates: List[int], current_votes: Dict[int, int]) -> Optional[int]:
         """AI玩家投票决策 - 使用LLM"""
+        candidates = self.get_ai_hostile_candidates(player, candidates)
+        if not candidates:
+            return None
         context = build_vote_context(
             player=player,
             day_count=self.day_count,

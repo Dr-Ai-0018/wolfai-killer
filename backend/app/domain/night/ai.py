@@ -18,9 +18,15 @@ def describe_personality(player: Any) -> str:
     return f"{personality.name} - {personality.description}"
 
 
-def build_recent_public_night_context(prefix_lines: List[str], logs: Iterable[Dict[str, Any]]) -> str:
+def build_recent_public_night_context(
+    prefix_lines: List[str],
+    logs: Iterable[Dict[str, Any]],
+    objective: str = "",
+) -> str:
     """构建夜间决策时可见的最近公开上下文。"""
     context_lines = list(prefix_lines)
+    if objective:
+        context_lines.insert(1, f"你的当前有效胜利目标：{objective}")
     for log in list(logs)[-30:]:
         if log.get("is_public") and log.get("type") in ["speech", "vote", "eliminate"]:
             if log.get("type") == "speech":
@@ -92,7 +98,7 @@ def should_witch_heal_fallback(
     return night_count == 1
 
 
-def build_guard_messages(guard: Any, night_count: int, alive_seats: List[int], candidates: List[int], logs: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def build_guard_messages(guard: Any, night_count: int, alive_seats: List[int], candidates: List[int], logs: Iterable[Dict[str, Any]], objective: str = "") -> List[Dict[str, Any]]:
     user_prompt = build_recent_public_night_context(
         [
             f"当前是第{night_count}夜",
@@ -103,6 +109,7 @@ def build_guard_messages(guard: Any, night_count: int, alive_seats: List[int], c
             "昨天的发言和投票情况：",
         ],
         logs,
+        objective,
     )
     return build_template_messages(
         "night.guard.protect",
@@ -115,7 +122,7 @@ def build_guard_messages(guard: Any, night_count: int, alive_seats: List[int], c
     )
 
 
-def build_wolf_messages(leader: Any, wolves: List[Any], night_count: int, candidates: List[int], logs: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def build_wolf_messages(leader: Any, wolves: List[Any], night_count: int, candidates: List[int], logs: Iterable[Dict[str, Any]], objective: str = "") -> List[Dict[str, Any]]:
     wolf_seats = [wolf.seat for wolf in wolves]
     user_prompt = build_recent_public_night_context(
         [
@@ -127,6 +134,7 @@ def build_wolf_messages(leader: Any, wolves: List[Any], night_count: int, candid
             "昨天的发言和投票情况：",
         ],
         logs,
+        objective,
     )
     return build_template_messages(
         "night.wolf.discuss",
@@ -139,7 +147,7 @@ def build_wolf_messages(leader: Any, wolves: List[Any], night_count: int, candid
     )
 
 
-def build_seer_messages(seer: Any, night_count: int, candidates: List[int], logs: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def build_seer_messages(seer: Any, night_count: int, candidates: List[int], logs: Iterable[Dict[str, Any]], objective: str = "") -> List[Dict[str, Any]]:
     user_prompt = build_recent_public_night_context(
         [
             f"当前是第{night_count}夜",
@@ -150,6 +158,7 @@ def build_seer_messages(seer: Any, night_count: int, candidates: List[int], logs
             "昨天的发言和投票情况：",
         ],
         logs,
+        objective,
     )
     return build_template_messages(
         "night.seer.inspect",
@@ -162,7 +171,7 @@ def build_seer_messages(seer: Any, night_count: int, candidates: List[int], logs
     )
 
 
-def build_witch_heal_messages(witch: Any, night_count: int, victim: int, sole_seer_claim: List[int], logs: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def build_witch_heal_messages(witch: Any, night_count: int, victim: int, sole_seer_claim: List[int], logs: Iterable[Dict[str, Any]], objective: str = "") -> List[Dict[str, Any]]:
     user_prompt = build_recent_public_night_context(
         [
             f"当前是第{night_count}夜",
@@ -175,6 +184,7 @@ def build_witch_heal_messages(witch: Any, night_count: int, victim: int, sole_se
             "昨天的发言和投票情况：",
         ],
         logs,
+        objective,
     )
     return build_template_messages(
         "night.witch.heal",
@@ -195,6 +205,7 @@ def build_beauty_messages(
     candidates: List[int],
     last_charm: Optional[int],
     logs: Iterable[Dict[str, Any]],
+    objective: str = "",
 ) -> List[Dict[str, Any]]:
     user_prompt = build_recent_public_night_context(
         [
@@ -207,6 +218,7 @@ def build_beauty_messages(
             "最近公开发言/投票：",
         ],
         logs,
+        objective,
     )
     return build_template_messages(
         "night.beauty.charm",
@@ -219,6 +231,7 @@ def build_wolf_king_shoot_messages(
     candidates: List[int],
     trigger_cause: str,
     logs: Iterable[Dict[str, Any]],
+    objective: str = "",
 ) -> List[Dict[str, Any]]:
     user_prompt = build_recent_public_night_context(
         [
@@ -228,6 +241,7 @@ def build_wolf_king_shoot_messages(
             "最近公开发言/投票：",
         ],
         logs,
+        objective,
     )
     return build_template_messages(
         "night.wolf_king.shoot",
@@ -239,6 +253,7 @@ def build_hunter_shoot_messages(
     hunter: Any,
     candidates: List[int],
     logs: Iterable[Dict[str, Any]],
+    objective: str = "",
 ) -> List[Dict[str, Any]]:
     user_prompt = build_recent_public_night_context(
         [
@@ -248,6 +263,7 @@ def build_hunter_shoot_messages(
             "最近公开发言/投票：",
         ],
         logs,
+        objective,
     )
     return build_template_messages(
         "night.hunter.shoot",
@@ -261,6 +277,7 @@ def build_fox_target_messages(
     candidates: List[int],
     known_results: Dict[int, str],
     logs: Iterable[Dict[str, Any]],
+    objective: str = "",
 ) -> List[Dict[str, Any]]:
     user_prompt = build_recent_public_night_context(
         [
@@ -272,6 +289,7 @@ def build_fox_target_messages(
             "最近公开发言/投票：",
         ],
         logs,
+        objective,
     )
     return build_template_messages(
         "night.fox.inspect",
@@ -285,6 +303,7 @@ def build_white_wolf_explode_messages(
     wolves_alive: int,
     goods_alive: int,
     logs: Iterable[Dict[str, Any]],
+    objective: str = "",
 ) -> List[Dict[str, Any]]:
     user_prompt = build_recent_public_night_context(
         [
@@ -295,6 +314,7 @@ def build_white_wolf_explode_messages(
             "最近公开发言/投票：",
         ],
         logs,
+        objective,
     )
     return build_template_messages(
         "night.white_wolf.explode",
@@ -311,7 +331,7 @@ def parse_white_wolf_explode_response(response: Optional[str], candidates: List[
     return parse_night_target_response(response, candidates)
 
 
-def build_witch_poison_messages(witch: Any, night_count: int, candidates: List[int], logs: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def build_witch_poison_messages(witch: Any, night_count: int, candidates: List[int], logs: Iterable[Dict[str, Any]], objective: str = "") -> List[Dict[str, Any]]:
     user_prompt = build_recent_public_night_context(
         [
             f"当前是第{night_count}夜",
@@ -321,6 +341,7 @@ def build_witch_poison_messages(witch: Any, night_count: int, candidates: List[i
             "昨天的发言和投票情况：",
         ],
         logs,
+        objective,
     )
     return build_template_messages(
         "night.witch.poison",

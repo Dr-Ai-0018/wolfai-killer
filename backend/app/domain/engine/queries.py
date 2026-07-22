@@ -8,7 +8,13 @@ from app.domain.ai_context import (
 )
 from app.domain.catalog import Camp, Role
 from app.domain.day_ai import build_day_vote_scores
-from app.domain.resolution import determine_winner, should_disable_powers_for_elder, awaken_wild_children
+from app.domain.resolution import (
+    EffectiveObjective,
+    awaken_wild_children,
+    determine_winner,
+    get_effective_objective,
+    should_disable_powers_for_elder,
+)
 from app.domain.review import build_day_summary as summarize_day_state
 from app.domain.review import build_public_claim_summary as summarize_public_claims
 from .state import Player
@@ -20,6 +26,7 @@ class _QueriesMixin:
 
     def build_vote_scores(self, player: Player, candidates: List[int], current_votes: Dict[int, int]) -> Dict[int, int]:
         """Heuristic score for day voting to reduce blind dogpiles."""
+        objective = self.get_effective_objective(player)
         return build_day_vote_scores(
             player=player,
             candidates=candidates,
@@ -30,6 +37,8 @@ class _QueriesMixin:
             total_players=self.total_players,
             get_neighbor_triplet=self.get_neighbor_triplet,
             alive_wolf_seats=[ally.seat for ally in self.get_alive_wolves()],
+            objective_key=objective.key,
+            allied_seats=objective.allied_seats,
         )
 
     def build_day_summary(self) -> Dict[str, Any]:
@@ -57,7 +66,18 @@ class _QueriesMixin:
 
     def check_winner(self) -> Optional[str]:
         """Check if game has ended"""
-        return determine_winner(self.players, self.angel_victory_seat)
+        return determine_winner(self.players, self.angel_victory_seat, self.config)
+
+    def get_effective_objective(self, player: Player) -> EffectiveObjective:
+        return get_effective_objective(player, self)
+
+    def get_ai_hostile_candidates(self, player: Player, candidates: List[int]) -> List[int]:
+        """AI 的攻击性行动不得把情侣第三方同伴当作目标。"""
+        objective = self.get_effective_objective(player)
+        if objective.key != "lovers":
+            return list(candidates)
+        allied = set(objective.allied_seats)
+        return [seat for seat in candidates if seat not in allied]
 
     def disable_good_powers(self) -> None:
         if self.powers_disabled:
@@ -110,7 +130,7 @@ class _QueriesMixin:
         return [left, center_seat, right]
 
     def build_system_prompt(self, player: Player) -> str:
-        return build_ai_system_prompt(player)
+        return build_ai_system_prompt(player, self.get_effective_objective(player))
 
     def build_context_for_player(self, player: Player) -> str:
         return summarize_player_context(
