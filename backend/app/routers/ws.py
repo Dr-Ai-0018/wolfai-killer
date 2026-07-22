@@ -38,27 +38,25 @@ async def websocket_endpoint(websocket: WebSocket, game_id: str, seat: int, game
         await websocket.close()
         return
 
-    # 迁移窗口：旧前端仍可使用 query；新前端应在无凭据 URL 上发送首帧
-    # {"type":"authenticate","seat_secret":"..."}，避免 secret 进入 access log。
-    seat_secret = websocket.query_params.get("seat_secret", "")
+    # 座位凭据只能通过连接后的首帧提交，禁止从 URL query 读取，避免 secret
+    # 进入代理、服务器 access log 与浏览器历史。
+    try:
+        auth_frame = await asyncio.wait_for(
+            websocket.receive_json(),
+            timeout=WS_AUTH_TIMEOUT_SECONDS,
+        )
+    except WebSocketDisconnect:
+        return
+    except asyncio.TimeoutError:
+        await _send_terminal_error(websocket, build_authentication_required_payload())
+        return
+    except (ValueError, RuntimeError):
+        await _send_terminal_error(websocket, build_authentication_required_payload())
+        return
+    seat_secret = extract_authentication_secret(auth_frame) or ""
     if not seat_secret:
-        try:
-            auth_frame = await asyncio.wait_for(
-                websocket.receive_json(),
-                timeout=WS_AUTH_TIMEOUT_SECONDS,
-            )
-        except WebSocketDisconnect:
-            return
-        except asyncio.TimeoutError:
-            await _send_terminal_error(websocket, build_authentication_required_payload())
-            return
-        except (ValueError, RuntimeError):
-            await _send_terminal_error(websocket, build_authentication_required_payload())
-            return
-        seat_secret = extract_authentication_secret(auth_frame) or ""
-        if not seat_secret:
-            await _send_terminal_error(websocket, build_authentication_required_payload())
-            return
+        await _send_terminal_error(websocket, build_authentication_required_payload())
+        return
 
     try:
         verify_player_view_access(engine, seat, seat_secret)

@@ -542,8 +542,16 @@ class ApiSmokeTests(unittest.TestCase):
         finally:
             ws_router_module.WS_AUTH_TIMEOUT_SECONDS = original_auth_timeout
 
-        # 迁移窗口回归：旧 query 握手暂时仍可建立会话，待前端切换后再删除。
-        with self.client.websocket_connect(f"/ws/{game_id}/1?seat_secret={seat_secret}") as websocket:
+        # URL query 不再参与鉴权：即使值正确，缺少 authenticate 首帧仍必须拒绝。
+        with self.client.websocket_connect(f"/ws/{game_id}/1?seat_secret={seat_secret}") as query_only_websocket:
+            query_only_websocket.send_json({"type": "ping"})
+            query_only_auth = query_only_websocket.receive_json()
+            self.assertEqual(query_only_auth["event"], "error")
+            self.assertEqual(query_only_auth["data"]["code"], "authentication_required")
+
+        # query 值即使错误也应被完全忽略；只以首帧 authenticate 为准。
+        with self.client.websocket_connect(f"/ws/{game_id}/1?seat_secret=WRONG1") as websocket:
+            websocket.send_json({"type": "authenticate", "seat_secret": seat_secret})
             connected = websocket.receive_json()
             self.assertEqual(connected["event"], "connected")
             self.assertEqual(connected["data"]["seat"], 1)
