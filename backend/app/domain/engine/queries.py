@@ -8,6 +8,7 @@ from app.domain.ai_context import (
 )
 from app.domain.catalog import Camp, Role
 from app.domain.day_ai import build_day_vote_scores
+from app.domain.log_audience import private_audience_with_god
 from app.domain.resolution import (
     EffectiveObjective,
     awaken_wild_children,
@@ -98,9 +99,9 @@ class _QueriesMixin:
         for seat in awakened:
             self.add_log(
                 "wild_child_awaken",
-                f"[上帝视角] {seat}号野孩子因榜样死亡转入狼人阵营",
+                f"{seat}号野孩子因榜样死亡转入狼人阵营",
                 seat=seat,
-                is_public=False,
+                audience=private_audience_with_god("seat", [seat]),
                 meta={"seat": seat, "idol": dead_seat, "action": "awaken"},
             )
             await self.emit(

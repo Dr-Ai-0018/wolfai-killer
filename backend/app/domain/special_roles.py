@@ -68,7 +68,7 @@ def build_cupid_action_log(seat: int, pair: List[int]) -> Dict[str, Any]:
     first, second = pair
     return {
         "type": "cupid_action",
-        "content": f"[上帝视角] 丘比特连接了{first}号与{second}号",
+        "content": f"丘比特连接了{first}号与{second}号",
         "seat": seat,
         "meta": {"actor_role": "丘比特", "pair": sorted(pair), "action": "pair"},
     }
@@ -88,7 +88,7 @@ def build_wild_child_action_log(seat: int, idol: int) -> Dict[str, Any]:
     """构建野孩子行动日志 payload。"""
     return {
         "type": "wild_child_action",
-        "content": f"[上帝视角] {seat}号野孩子认定了{idol}号为榜样",
+        "content": f"{seat}号野孩子认定了{idol}号为榜样",
         "seat": seat,
         "meta": {"actor_role": "野孩子", "idol": idol, "action": "idol"},
     }

@@ -29,6 +29,7 @@ from app.domain.night.actions import (
 )
 from app.domain.phantom import pick_random_candidate, run_phantom_role_action
 from app.domain.action_pipeline import validate_automatic_payload
+from app.domain.log_audience import private_audience_with_god
 
 
 async def run_guard_action(engine: Any) -> None:
@@ -52,7 +53,10 @@ async def run_guard_action(engine: Any) -> None:
             engine.night_guarded = target
             guard.guard_last_target = target
             payload = build_guard_action_log(guard.seat, target)
-            engine.add_log(payload["type"], payload["content"], seat=payload["seat"], is_public=False, meta=payload["meta"])
+            engine.add_log(
+                payload["type"], payload["content"], seat=payload["seat"],
+                audience=private_audience_with_god("seat", [guard.seat]), meta=payload["meta"],
+            )
             await engine.emit_private_role_update(guard.seat)
 
     async def run_dead_ai_phantom():
@@ -97,7 +101,11 @@ async def run_wolf_action(engine: Any) -> None:
     if target and target in candidates:
         engine.night_kill_target = target
         payload = build_wolf_action_log(target)
-        engine.add_log(payload["type"], payload["content"], is_public=False, meta=payload["meta"])
+        engine.add_log(
+            payload["type"], payload["content"],
+            audience=private_audience_with_god("wolf_team", [wolf.seat for wolf in wolves]),
+            meta=payload["meta"],
+        )
 
 
 async def run_beauty_action(engine: Any) -> None:
@@ -131,7 +139,10 @@ async def run_beauty_action(engine: Any) -> None:
         if target and target in candidates:
             beauty.charm_target = target
             payload = build_beauty_action_log(beauty.seat, target)
-            engine.add_log(payload["type"], payload["content"], seat=payload["seat"], is_public=False, meta=payload["meta"])
+            engine.add_log(
+                payload["type"], payload["content"], seat=payload["seat"],
+                audience=private_audience_with_god("seat", [beauty.seat]), meta=payload["meta"],
+            )
 
     async def run_dead_ai_phantom():
         candidates = [
@@ -181,12 +192,18 @@ async def run_fox_action(engine: Any) -> None:
             result = "有狼人" if found_wolf else "没有狼人"
             fox.fox_checks[target] = result
             payload = build_fox_action_log(fox.seat, target, checked, result)
-            engine.add_log(payload["type"], payload["content"], seat=payload["seat"], is_public=False, meta=payload["meta"])
+            engine.add_log(
+                payload["type"], payload["content"], seat=payload["seat"],
+                audience=private_audience_with_god("seat", [fox.seat]), meta=payload["meta"],
+            )
             await engine.emit("fox_result", build_fox_result_payload(target, checked, result), to_seat=fox.seat)
             if not found_wolf:
                 fox.fox_power_active = False
                 payload = build_fox_lose_power_log(fox.seat, target, checked)
-                engine.add_log(payload["type"], payload["content"], seat=payload["seat"], is_public=False, meta=payload["meta"])
+                engine.add_log(
+                    payload["type"], payload["content"], seat=payload["seat"],
+                    audience=private_audience_with_god("seat", [fox.seat]), meta=payload["meta"],
+                )
                 await engine.emit_private_role_update(fox.seat)
 
     async def run_dead_ai_phantom():
@@ -221,7 +238,10 @@ async def run_seer_action(engine: Any) -> None:
             result = "狼人" if engine.players[target].camp == Camp.WOLF else "好人"
             seer.seer_results[target] = result
             payload = build_seer_action_log(seer.seat, target, result)
-            engine.add_log(payload["type"], payload["content"], seat=payload["seat"], is_public=False, meta=payload["meta"])
+            engine.add_log(
+                payload["type"], payload["content"], seat=payload["seat"],
+                audience=private_audience_with_god("seat", [seer.seat]), meta=payload["meta"],
+            )
             await engine.emit("seer_result", build_seer_result_payload(target, result), to_seat=seer.seat)
 
     async def run_dead_ai_phantom():
@@ -270,7 +290,10 @@ async def run_witch_action(engine: Any) -> None:
                 state_changed = True
                 engine.night_healed = True
                 payload = build_witch_heal_log(witch.seat, engine.night_kill_target)
-                engine.add_log(payload["type"], payload["content"], seat=payload["seat"], is_public=False, meta=payload["meta"])
+                engine.add_log(
+                    payload["type"], payload["content"], seat=payload["seat"],
+                    audience=private_audience_with_god("seat", [witch.seat]), meta=payload["meta"],
+                )
 
         if witch.has_poison:
             if witch.is_human:
@@ -295,7 +318,10 @@ async def run_witch_action(engine: Any) -> None:
                 state_changed = True
                 engine.night_poisoned = target
                 payload = build_witch_poison_log(witch.seat, target)
-                engine.add_log(payload["type"], payload["content"], seat=payload["seat"], is_public=False, meta=payload["meta"])
+                engine.add_log(
+                    payload["type"], payload["content"], seat=payload["seat"],
+                    audience=private_audience_with_god("seat", [witch.seat]), meta=payload["meta"],
+                )
 
         if state_changed:
             await engine.emit_private_role_update(witch.seat)

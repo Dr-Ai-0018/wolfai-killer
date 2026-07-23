@@ -15,6 +15,7 @@ from app.domain.log_audience import (
     filter_logs_for_viewer,
     normalize_log_audience,
     normalize_log_entry,
+    private_audience_with_god,
 )
 
 
@@ -51,7 +52,7 @@ class LogAudienceTests(unittest.TestCase):
         )
         self.assertEqual(
             [log["type"] for log in filter_logs_for_viewer(logs, seat=4, observer_dead_seats=[4])],
-            ["public", "lovers", "afterlife", "afterlife-4"],
+            ["public", "afterlife", "afterlife-4"],
         )
         self.assertEqual(len(filter_logs_for_viewer(logs, is_god=True)), len(logs))
 
@@ -61,6 +62,12 @@ class LogAudienceTests(unittest.TestCase):
                 audience_scope(kind)
         with self.assertRaises(ValueError):
             normalize_log_audience("unknown")
+        self.assertEqual(
+            private_audience_with_god("seat", [2]),
+            [{"type": "seat", "seats": [2]}, {"type": "god"}],
+        )
+        with self.assertRaises(ValueError):
+            private_audience_with_god("public")
 
     def test_engine_add_log_emits_canonical_fields_and_snapshot_migrates_legacy(self):
         engine = GameEngine(

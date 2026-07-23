@@ -24,6 +24,7 @@ from app.domain.special_roles import (
     parse_wild_child_target_response,
 )
 from app.domain.action_pipeline import validate_automatic_payload
+from app.domain.log_audience import private_audience_with_god
 
 
 async def run_cupid_action(engine: Any) -> None:
@@ -67,7 +68,16 @@ async def run_cupid_action(engine: Any) -> None:
     if apply_cupid_pair(engine.players, pair):
         engine.cupid_paired = True
         payload = build_cupid_action_log(cupid.seat, pair)
-        engine.add_log(payload["type"], payload["content"], seat=payload["seat"], is_public=False, meta=payload["meta"])
+        engine.add_log(
+            payload["type"], payload["content"], seat=payload["seat"],
+            audience=private_audience_with_god("seat", [cupid.seat]), meta=payload["meta"],
+        )
+        engine.add_log(
+            "lover_link",
+            f"情侣关系已建立：{pair[0]}号与{pair[1]}号。",
+            audience=private_audience_with_god("lovers", pair),
+            meta={"pair": sorted(pair), "action": "link"},
+        )
         for seat in pair:
             await engine.emit("lover_info", build_lover_info_payload(engine.players[seat].lover), to_seat=seat)
             await engine.emit_private_role_update(seat)
@@ -125,6 +135,9 @@ async def run_wild_child_action(engine: Any) -> None:
     idol = requested_idol
     if apply_wild_child_idol(wild_child, idol):
         payload = build_wild_child_action_log(wild_child.seat, idol)
-        engine.add_log(payload["type"], payload["content"], seat=payload["seat"], is_public=False, meta=payload["meta"])
+        engine.add_log(
+            payload["type"], payload["content"], seat=payload["seat"],
+            audience=private_audience_with_god("seat", [wild_child.seat]), meta=payload["meta"],
+        )
         await engine.emit("wild_child_info", build_wild_child_info_payload(idol), to_seat=wild_child.seat)
         await engine.emit_private_role_update(wild_child.seat)

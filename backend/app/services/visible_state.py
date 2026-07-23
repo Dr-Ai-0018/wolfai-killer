@@ -25,6 +25,15 @@ def build_private_player_view(engine: Any, seat: int) -> Dict[str, Any]:
     return player.to_private_dict(engine.players)
 
 
+def _observer_dead_seats(engine: Any) -> set[int]:
+    seats = {int(value) for value in (getattr(engine, "observer_dead_seats", ()) or ())}
+    for seat, player in getattr(engine, "players", {}).items():
+        controller = getattr(getattr(player, "controller", None), "value", None)
+        if controller == "observer_dead":
+            seats.add(int(seat))
+    return seats
+
+
 def build_visible_state_for_seat(engine: Any, seat: Optional[int]) -> Dict[str, Any]:
     """Build a whitelist game-state projection for one seat or a public observer.
 
@@ -33,12 +42,14 @@ def build_visible_state_for_seat(engine: Any, seat: Optional[int]) -> Dict[str, 
     receive the public waiting seat so the table can show whose turn it is.
     """
     players = getattr(engine, "players", {})
+    observer_dead_seats = _observer_dead_seats(engine)
+    viewer_mode = "public" if seat is None else "afterlife" if seat in observer_dead_seats else "player"
     waiting_for_human = getattr(engine, "waiting_for_human", None)
-    owns_pending = seat is not None and waiting_for_human == seat
+    owns_pending = viewer_mode == "player" and waiting_for_human == seat
     logs = filter_logs_for_viewer(
         getattr(engine, "logs", []),
         seat=seat,
-        observer_dead_seats=getattr(engine, "observer_dead_seats", ()),
+        observer_dead_seats=observer_dead_seats,
     )[-50:]
     get_alive_seats = getattr(engine, "get_alive_seats", None)
     alive_seats = (
@@ -56,6 +67,7 @@ def build_visible_state_for_seat(engine: Any, seat: Optional[int]) -> Dict[str, 
         "night_count": getattr(engine, "night_count", 0),
         "paused": bool(getattr(engine, "paused", False)),
         "winner": getattr(engine, "winner", None),
+        "viewer_mode": viewer_mode,
         "players": build_public_players(engine),
         "alive_seats": alive_seats,
         "logs": logs,

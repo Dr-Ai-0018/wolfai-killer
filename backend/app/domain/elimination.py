@@ -13,6 +13,7 @@ from app.domain.resolution import (
     find_lover_chain_target,
     resolve_immediate_elimination_rule,
 )
+from app.domain.log_audience import private_audience_with_god
 from app.services.rules import get_rule_from_config
 
 
@@ -152,7 +153,7 @@ async def resolve_immediate_elimination(engine: Any, seat: int, cause: str) -> O
             "system",
             f"{seat}号被狼人诅咒后未死亡，已秘密转入狼人阵营。",
             seat=seat,
-            is_public=False,
+            audience=private_audience_with_god("seat", [seat]),
             meta={"seat": seat, "role": player.role.value, "cause": cause, "action": "turn_wolf"},
         )
         await engine.emit("cursed_turned", {"camp": Camp.WOLF.value}, to_seat=seat)
@@ -206,7 +207,7 @@ class SettlementQueue:
             self.engine.add_log(
                 "system",
                 "有野孩子在榜样死亡后秘密转化为狼人。",
-                is_public=False,
+                audience="god",
                 meta={
                     "awakened": list(dict.fromkeys(self.awakened_children)),
                     "eliminated": list(self.eliminated),
@@ -222,7 +223,7 @@ class SettlementQueue:
             "settlement",
             f"结算死亡事件：{event.target}号，原因={event.reason}",
             seat=event.target,
-            is_public=False,
+            audience="god",
             meta=event.to_meta(),
         )
 

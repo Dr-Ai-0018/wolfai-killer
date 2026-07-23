@@ -21,6 +21,11 @@ _SEAT_SCOPED_TYPES = {
     LogAudienceType.LOVERS,
 }
 
+_LIVE_TEAM_TYPES = {
+    LogAudienceType.WOLF_TEAM,
+    LogAudienceType.LOVERS,
+}
+
 
 def _normalize_seats(raw_seats: Any) -> list[int]:
     if raw_seats is None:
@@ -51,6 +56,18 @@ def audience_scope(kind: LogAudienceType | str, seats: Iterable[int] = ()) -> Di
     if normalized_seats:
         scope["seats"] = normalized_seats
     return scope
+
+
+def private_audience_with_god(
+    kind: LogAudienceType | str,
+    seats: Iterable[int] = (),
+) -> list[Dict[str, Any]]:
+    """Build one private recipient scope plus the god audit scope."""
+
+    audience_type = LogAudienceType(kind)
+    if audience_type in (LogAudienceType.PUBLIC, LogAudienceType.GOD):
+        raise ValueError("private audience kind must be seat, team, lovers, or afterlife")
+    return [audience_scope(audience_type, seats), audience_scope(LogAudienceType.GOD)]
 
 
 def normalize_log_audience(
@@ -119,6 +136,7 @@ def log_visible_to(
 
     normalized_seat = int(seat) if seat is not None else None
     dead_observers = set(_normalize_seats(observer_dead_seats))
+    is_afterlife_viewer = normalized_seat in dead_observers
     for scope in normalize_log_entry(log)["audience"]:
         audience_type = LogAudienceType(scope["type"])
         scoped_seats = set(_normalize_seats(scope.get("seats")))
@@ -127,6 +145,8 @@ def log_visible_to(
         if audience_type == LogAudienceType.GOD:
             continue
         if normalized_seat is None:
+            continue
+        if audience_type in _LIVE_TEAM_TYPES and is_afterlife_viewer:
             continue
         if audience_type in _SEAT_SCOPED_TYPES and normalized_seat in scoped_seats:
             return True

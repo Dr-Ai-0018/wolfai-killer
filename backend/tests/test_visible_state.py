@@ -63,6 +63,7 @@ class VisibleStateTests(unittest.IsolatedAsyncioTestCase):
                 "night_count",
                 "paused",
                 "winner",
+                "viewer_mode",
                 "players",
                 "alive_seats",
                 "logs",
@@ -77,6 +78,7 @@ class VisibleStateTests(unittest.IsolatedAsyncioTestCase):
             },
         )
         self.assertEqual(state["waiting_for_human"], 1)
+        self.assertEqual(state["viewer_mode"], "public")
         self.assertIsNone(state["human_action_type"])
         self.assertEqual(state["human_action_options"], {})
         self.assertIsNone(state["human_action_phase_id"])
@@ -94,6 +96,7 @@ class VisibleStateTests(unittest.IsolatedAsyncioTestCase):
         other = build_visible_state_for_seat(engine, 2)
 
         self.assertEqual(owner["human_action_type"], "witch_heal")
+        self.assertEqual(owner["viewer_mode"], "player")
         self.assertEqual(owner["human_action_options"], {"victim": 2, "candidates": [2]})
         self.assertEqual(owner["human_action_phase_id"], "night:1:2:witch_heal:7")
         self.assertIsNone(other["human_action_type"])
@@ -109,6 +112,7 @@ class VisibleStateTests(unittest.IsolatedAsyncioTestCase):
         )
 
         dead = build_visible_state_for_seat(engine, 4)
+        self.assertEqual(dead["viewer_mode"], "afterlife")
         self.assertEqual([log["content"] for log in dead["logs"]], ["public", "dead chat"])
 
     def test_private_role_projection_is_limited_to_requested_seat(self):

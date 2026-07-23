@@ -25,7 +25,7 @@ def parse_human_witch_heal_response(response: Optional[Dict[str, Any]]) -> bool:
 def build_fox_action_log(seat: int, target: int, checked: List[int], result: str) -> Dict[str, Any]:
     return {
         "type": "fox_action",
-        "content": f"[上帝视角] 狐狸{seat}号嗅探了{target}号相邻区域，结果为【{result}】",
+        "content": f"狐狸{seat}号嗅探了{target}号相邻区域，结果为【{result}】",
         "seat": seat,
         "meta": {
             "actor_role": "狐狸",
@@ -44,7 +44,7 @@ def build_fox_result_payload(target: int, checked: List[int], result: str) -> Di
 def build_guard_action_log(seat: int, target: int) -> Dict[str, Any]:
     return {
         "type": "guard_action",
-        "content": f"[上帝视角] 守卫{seat}号守护了{target}号",
+        "content": f"守卫{seat}号守护了{target}号",
         "seat": seat,
         "meta": {"actor_role": "守卫", "target": target, "action": "guard"},
     }
@@ -57,7 +57,7 @@ def build_guard_phantom_summary(target: Optional[int]) -> str:
 def build_fox_lose_power_log(seat: int, target: int, checked: List[int]) -> Dict[str, Any]:
     return {
         "type": "fox_action",
-        "content": f"[上帝视角] 狐狸{seat}号未嗅到狼人，失去了后续嗅探能力。",
+        "content": f"狐狸{seat}号未嗅到狼人，失去了后续嗅探能力。",
         "seat": seat,
         "meta": {"actor_role": "狐狸", "target": target, "checked": checked, "action": "lose_power"},
     }
@@ -70,7 +70,7 @@ def build_fox_phantom_summary(target: int) -> str:
 def build_seer_action_log(seat: int, target: int, result: str) -> Dict[str, Any]:
     return {
         "type": "seer_action",
-        "content": f"[上帝视角] 预言家{seat}号查验{target}号，结果是【{result}】",
+        "content": f"预言家{seat}号查验{target}号，结果是【{result}】",
         "seat": seat,
         "meta": {"actor_role": "预言家", "target": target, "result": result, "action": "check"},
     }
@@ -87,7 +87,7 @@ def build_seer_phantom_summary(target: int, result: str) -> str:
 def build_witch_heal_log(seat: int, target: int) -> Dict[str, Any]:
     return {
         "type": "witch_action",
-        "content": f"[上帝视角] 女巫{seat}号救了{target}号",
+        "content": f"女巫{seat}号救了{target}号",
         "seat": seat,
         "meta": {"actor_role": "女巫", "target": target, "action": "heal"},
     }
@@ -96,7 +96,7 @@ def build_witch_heal_log(seat: int, target: int) -> Dict[str, Any]:
 def build_witch_poison_log(seat: int, target: int) -> Dict[str, Any]:
     return {
         "type": "witch_action",
-        "content": f"[上帝视角] 女巫{seat}号毒了{target}号",
+        "content": f"女巫{seat}号毒了{target}号",
         "seat": seat,
         "meta": {"actor_role": "女巫", "target": target, "action": "poison"},
     }
@@ -116,7 +116,7 @@ def build_witch_phantom_summary(night_kill_target: Optional[int], heal: bool, po
 def build_wolf_action_log(target: int) -> Dict[str, Any]:
     return {
         "type": "wolf_action",
-        "content": f"[上帝视角] 狼人选择击杀{target}号",
+        "content": f"狼队选择击杀{target}号",
         "meta": {"actor_role": "狼人", "target": target, "action": "kill"},
     }
 
@@ -124,7 +124,7 @@ def build_wolf_action_log(target: int) -> Dict[str, Any]:
 def build_beauty_action_log(seat: int, target: int) -> Dict[str, Any]:
     return {
         "type": "beauty_action",
-        "content": f"[上帝视角] 狼美人{seat}号魅惑了{target}号",
+        "content": f"狼美人{seat}号魅惑了{target}号",
         "seat": seat,
         "meta": {"actor_role": "狼美人", "target": target, "action": "charm"},
     }

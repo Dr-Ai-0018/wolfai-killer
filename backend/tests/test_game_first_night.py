@@ -38,9 +38,22 @@ class FirstNightEngineStub:
     async def wait_for_human(self, seat, action_type, options):
         return self.responses.get((seat, action_type))
 
-    def add_log(self, log_type, content, seat=None, is_public=True, meta=None):
+    def add_log(self, log_type, content, seat=None, is_public=True, meta=None, audience=None):
+        if audience is not None:
+            raw_scopes = audience if isinstance(audience, list) else [audience]
+            is_public = any(
+                scope == "public" or (isinstance(scope, dict) and scope.get("type") == "public")
+                for scope in raw_scopes
+            )
         self.logs.append(
-            {"type": log_type, "content": content, "seat": seat, "is_public": is_public, "meta": meta or {}}
+            {
+                "type": log_type,
+                "content": content,
+                "seat": seat,
+                "is_public": is_public,
+                "audience": audience,
+                "meta": meta or {},
+            }
         )
 
     async def emit(self, event, data, to_seat=None):
@@ -82,6 +95,11 @@ class GameFirstNightTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(engine.players[2].lover, 3)
         self.assertEqual(engine.players[3].lover, 2)
         self.assertTrue(any(log["type"] == "cupid_action" for log in engine.logs))
+        lover_log = next(log for log in engine.logs if log["type"] == "lover_link")
+        self.assertEqual(
+            lover_log["audience"],
+            [{"type": "lovers", "seats": [2, 3]}, {"type": "god"}],
+        )
         self.assertEqual(
             [emit["event"] for emit in engine.emits],
             ["lover_info", "private_role_update", "lover_info", "private_role_update"],
@@ -130,6 +148,12 @@ class GameFirstNightTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(engine.cupid_paired)
         self.assertTrue(any(log["type"] == "cupid_action" for log in engine.logs))
+        lover_log = next(log for log in engine.logs if log["type"] == "lover_link")
+        pair = lover_log["meta"]["pair"]
+        self.assertEqual(
+            lover_log["audience"],
+            [{"type": "lovers", "seats": pair}, {"type": "god"}],
+        )
 
     async def test_run_wild_child_action_sets_idol_and_emits_private_info(self):
         engine = FirstNightEngineStub()

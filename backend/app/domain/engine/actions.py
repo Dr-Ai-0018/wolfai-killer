@@ -7,11 +7,13 @@ from app.domain.action_pipeline import ActionSource, validate_automatic_payload
 from app.domain.engine.controller import Controller
 from app.domain.elimination import SettlementEvent, SettlementQueue, build_settlement_event
 from app.domain.first_night import run_cupid_action, run_wild_child_action
+from app.domain.log_audience import private_audience_with_god
 from app.domain.night.roles import run_fox_action, run_guard_action, run_seer_action, run_witch_action, run_wolf_action
 
 
 class _ActionsMixin:
-    def _mark_eliminated_observers(self, eliminated: list[int]) -> None:
+    def _mark_eliminated_observers(self, eliminated: list[int]) -> list[int]:
+        entered_afterlife: list[int] = []
         for eliminated_seat in eliminated:
             eliminated_player = self.players.get(eliminated_seat)
             if not eliminated_player:
@@ -23,6 +25,8 @@ class _ActionsMixin:
                 continue
             eliminated_player.controller = Controller.OBSERVER_DEAD
             self.observer_dead_seats.add(eliminated_seat)
+            entered_afterlife.append(eliminated_seat)
+        return entered_afterlife
 
     async def settle_elimination_events(self, events: list[SettlementEvent]) -> list[int]:
         """结算一批死亡事件；嵌套死亡只追加到当前队列，不递归改状态。"""
@@ -39,7 +43,15 @@ class _ActionsMixin:
         finally:
             self._active_settlement_queue = None
 
-        self._mark_eliminated_observers(eliminated)
+        entered_afterlife = self._mark_eliminated_observers(eliminated)
+        for seat in entered_afterlife:
+            self.add_log(
+                "afterlife_entered",
+                "你已进入冥界观察视角：可以查看公开信息和已授权给本座位的私密历史，但不会看到存活阵营的后续密谋或上帝审计。",
+                seat=seat,
+                audience=private_audience_with_god("afterlife", [seat]),
+                meta={"seat": seat, "controller": Controller.OBSERVER_DEAD.value},
+            )
         await self._maybe_snapshot()
         return eliminated
 
