@@ -22,7 +22,7 @@ from app.routers.game import router as game_router  # noqa: E402
 from app.routers.meta import router as meta_router  # noqa: E402
 from app.routers.stats import router as stats_router  # noqa: E402
 from app.routers.ws import router as ws_router  # noqa: E402
-from app.services.game_manager import GameManager  # noqa: E402
+from app.services.game_manager import GameManager, format_recovery_summary_lines  # noqa: E402
 from app.storage.paths import get_default_data_dir  # noqa: E402
 
 
@@ -36,8 +36,9 @@ async def lifespan(app: FastAPI):
     print("正在启动月夜狼人杀服务...")
     game_manager.load_config()
     print("配置已加载")
-    recovered = await game_manager.recover_active_games()
-    print(f"恢复了 {recovered} 个对局")
+    recovery_summary = await game_manager.recover_active_games()
+    for line in format_recovery_summary_lines(recovery_summary):
+        print(line)
     print("月夜狼人杀服务已启动")
     try:
         yield

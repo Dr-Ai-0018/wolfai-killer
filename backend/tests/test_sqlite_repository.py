@@ -252,6 +252,32 @@ class SqliteRepoBasicTests(unittest.TestCase):
                 self.assertIsNone(game.ended_at)
                 self.assertEqual(game.meta["recovery_abandoned_reason"], "stale_snapshot")
 
+    def test_recovery_records_include_abandoned_and_admin_audit_is_bounded_safe_metadata(self):
+        with _RepoCtx() as repo:
+            snapshot = {"game_id": "audit-game", "phase": "day", "seat_secrets": {"1": "secret"}}
+            repo.save_snapshot("audit-game", snapshot, datetime(2026, 7, 23, 9, 0, tzinfo=UTC))
+            repo.abandon_recovery("audit-game", "obsolete")
+
+            for index in range(55):
+                repo.record_recovery_admin_audit("audit-game", {
+                    "action": "abandon",
+                    "actor": "admin",
+                    "outcome": f"attempt_{index}",
+                    "reason": "reviewed",
+                    "seat_secret": "must-not-persist",
+                })
+
+            records = repo.list_recovery_records()
+            self.assertEqual(len(records), 1)
+            self.assertFalse(records[0]["is_active"])
+            self.assertEqual(records[0]["meta"]["recovery_abandoned_reason"], "obsolete")
+            with Session(repo.engine) as session:
+                game = session.get(Game, "audit-game")
+                audit = game.meta["recovery_admin_audit"]
+                self.assertEqual(len(audit), 50)
+                self.assertEqual(audit[-1]["outcome"], "attempt_54")
+                self.assertNotIn("seat_secret", audit[-1])
+
 
 class SqliteRepoAggregationTests(unittest.TestCase):
     def test_role_stats_counts_games_wins_deaths(self):

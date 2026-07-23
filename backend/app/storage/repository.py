@@ -28,8 +28,10 @@ class GameRepository(Protocol):
     def record_game(self, game_record: Dict[str, Any]) -> None: ...
     def save_snapshot(self, game_id: str, snapshot: Dict[str, Any], at: datetime) -> None: ...
     def load_active_snapshots(self) -> List[Dict[str, Any]]: ...
+    def list_recovery_records(self) -> List[Dict[str, Any]]: ...
     def mark_recovery_failed(self, game_id: str, reason: str) -> None: ...
     def abandon_recovery(self, game_id: str, reason: str) -> Optional[Dict[str, Any]]: ...
+    def record_recovery_admin_audit(self, game_id: str, entry: Dict[str, Any]) -> Optional[Dict[str, Any]]: ...
     def get_overview(self) -> Dict[str, Any]: ...
     def get_role_stats(self) -> Dict[str, Any]: ...
     def get_personality_stats(self) -> Dict[str, Any]: ...
@@ -356,6 +358,33 @@ class SqliteGameRepository:
             for game in rows
         ]
 
+    def list_recovery_records(self) -> List[Dict[str, Any]]:
+        """Return persisted recovery records without projecting private snapshot fields."""
+        with Session(self.engine) as session:
+            rows = session.exec(
+                select(Game)
+                .where(Game.snapshot.isnot(None))
+                .order_by(Game.snapshot_at.desc(), Game.id.asc())
+            ).all()
+
+        records: List[Dict[str, Any]] = []
+        for game in rows:
+            meta = dict(game.meta or {})
+            if not game.is_active and not (
+                meta.get("recovery_abandoned_at")
+                or meta.get("recovery_failure")
+                or meta.get("recovery_admin_audit")
+            ):
+                continue
+            records.append({
+                "game_id": game.id,
+                "snapshot": game.snapshot,
+                "at": _ensure_utc(game.snapshot_at),
+                "is_active": bool(game.is_active),
+                "meta": meta,
+            })
+        return records
+
     def mark_recovery_failed(self, game_id: str, reason: str) -> None:
         with Session(self.engine) as session:
             game = session.get(Game, game_id)
@@ -414,6 +443,35 @@ class SqliteGameRepository:
                 "recovery_abandoned_at": abandoned_at,
                 "recovery_abandoned_reason": cleaned_reason if changed else existing_reason,
             }
+
+    def record_recovery_admin_audit(self, game_id: str, entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Append a bounded, secret-free audit entry for online recovery administration."""
+        cleaned_game_id = str(game_id or "").strip()
+        if not cleaned_game_id:
+            raise ValueError("record_recovery_admin_audit 缺少 game_id")
+
+        safe_entry = {
+            "action": str(entry.get("action") or "").strip(),
+            "actor": str(entry.get("actor") or "admin").strip() or "admin",
+            "outcome": str(entry.get("outcome") or "").strip(),
+            "reason": str(entry.get("reason") or "").strip() or None,
+            "timestamp": _serialize_dt(datetime.now(UTC)),
+        }
+        if not safe_entry["action"] or not safe_entry["outcome"]:
+            raise ValueError("恢复审计缺少 action 或 outcome")
+
+        with Session(self.engine) as session:
+            game = session.get(Game, cleaned_game_id)
+            if game is None:
+                return None
+            meta = dict(game.meta or {})
+            audit = list(meta.get("recovery_admin_audit") or [])
+            audit.append(safe_entry)
+            meta["recovery_admin_audit"] = audit[-50:]
+            game.meta = meta
+            session.add(game)
+            session.commit()
+        return safe_entry
 
     # ---------- 聚合查询 ----------
 

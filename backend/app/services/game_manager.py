@@ -46,6 +46,49 @@ class RecoveryDecision:
     reason: str
 
 
+def _recovery_age_seconds(snapshot_at: Optional[datetime], now: Optional[datetime] = None) -> Optional[int]:
+    if snapshot_at is None:
+        return None
+    normalized_at = snapshot_at.replace(tzinfo=UTC) if snapshot_at.tzinfo is None else snapshot_at.astimezone(UTC)
+    current = now or datetime.now(UTC)
+    current = current.replace(tzinfo=UTC) if current.tzinfo is None else current.astimezone(UTC)
+    return max(0, int((current - normalized_at).total_seconds()))
+
+
+def _safe_recovery_log_value(value: Any, *, limit: int = 160) -> str:
+    text = " ".join(str(value if value is not None else "unknown").split())
+    return text[:limit]
+
+
+def format_recovery_summary_lines(summary: Dict[str, Any]) -> List[str]:
+    """Format a secret-free startup recovery summary for operator logs."""
+    lines = [
+        (
+            "恢复扫描完成："
+            f"扫描 {int(summary.get('scanned') or 0)}；"
+            f"加载 {int(summary.get('loaded') or 0)}"
+            f"（自动续跑 {int(summary.get('auto_resumed') or 0)}、"
+            f"仅加载 {int(summary.get('load_only') or 0)}、"
+            f"暂停待确认 {int(summary.get('paused') or 0)}）；"
+            f"跳过 {int(summary.get('skipped') or 0)}；"
+            f"失败 {int(summary.get('failed') or 0)}"
+        )
+    ]
+    for item in summary.get("items") or []:
+        age = item.get("snapshot_age_seconds")
+        age_text = "unknown" if age is None else str(int(age))
+        lines.append(
+            "recovery "
+            f"game_id={_safe_recovery_log_value(item.get('game_id'))} "
+            f"phase={_safe_recovery_log_value(item.get('phase'))} "
+            f"snapshot_age_seconds={age_text} "
+            f"decision={_safe_recovery_log_value(item.get('decision'))} "
+            f"reason={_safe_recovery_log_value(item.get('reason'))} "
+            f"outcome={_safe_recovery_log_value(item.get('outcome'))}"
+        )
+    return lines
+
+
 def normalize_recovery_policy(raw_policy: Any) -> Dict[str, Any]:
     """Normalize startup recovery settings into safe, bounded values."""
     source = raw_policy if isinstance(raw_policy, dict) else {}
@@ -240,6 +283,16 @@ class GameManager:
         self.game_tasks: Dict[str, asyncio.Task] = {}
         self.config: Dict[str, Any] = {}
         self.stats_manager = stats_manager
+        self.last_recovery_summary: Dict[str, Any] = {
+            "scanned": 0,
+            "loaded": 0,
+            "auto_resumed": 0,
+            "load_only": 0,
+            "paused": 0,
+            "skipped": 0,
+            "failed": 0,
+            "items": [],
+        }
 
     def load_config(self):
         self.config = load_game_manager_config(self.base_dir)
@@ -376,26 +429,53 @@ class GameManager:
             await asyncio.gather(*tasks, return_exceptions=True)
         self.game_tasks.clear()
 
-    async def recover_active_games(self, broadcast: Optional[Callable] = None) -> int:
-        recovered = 0
+    async def recover_active_games(self, broadcast: Optional[Callable] = None) -> Dict[str, Any]:
+        items = list(self.stats_manager.repo.load_active_snapshots())
+        summary: Dict[str, Any] = {
+            "scanned": len(items),
+            "loaded": 0,
+            "auto_resumed": 0,
+            "load_only": 0,
+            "paused": 0,
+            "skipped": 0,
+            "failed": 0,
+            "items": [],
+        }
         auto_resumed = 0
         recovery_policy = normalize_recovery_policy(self.config.get("recovery"))
-        for item in self.stats_manager.repo.load_active_snapshots():
+        recovery_now = datetime.now(UTC)
+        for item in items:
             game_id = item["game_id"]
+            snapshot = item.get("snapshot")
+            phase = snapshot.get("phase") if isinstance(snapshot, dict) else None
+            detail = {
+                "game_id": game_id,
+                "phase": phase,
+                "snapshot_age_seconds": _recovery_age_seconds(item.get("at"), recovery_now),
+                "decision": RecoveryAction.REJECT_INVALID.value,
+                "reason": "unclassified",
+                "outcome": "failed",
+            }
             try:
                 decision = decide_recovery_action(
-                    item.get("snapshot"),
+                    snapshot,
                     item.get("at"),
                     recovery_policy,
                     auto_resumed_count=auto_resumed,
+                    now=recovery_now,
                 )
+                detail["decision"] = decision.action.value
+                detail["reason"] = decision.reason
                 if decision.action == RecoveryAction.SKIP_ENDED:
+                    detail["outcome"] = "skipped"
+                    summary["skipped"] += 1
+                    summary["items"].append(detail)
                     continue
                 if decision.action == RecoveryAction.REJECT_INVALID:
                     raise ValueError(decision.reason)
 
                 engine = GameEngine.from_snapshot(
-                    item["snapshot"],
+                    snapshot,
                     self.config,
                     broadcast=broadcast,
                 )
@@ -409,6 +489,7 @@ class GameManager:
                 self.connections.setdefault(engine.game_id, {})
                 if decision.action == RecoveryAction.PAUSED_STALE:
                     engine.paused = True
+                    summary["paused"] += 1
                 if decision.action == RecoveryAction.AUTO_RESUME:
                     self._ensure_game_task(
                         engine,
@@ -417,10 +498,20 @@ class GameManager:
                     )
                 if decision.action == RecoveryAction.AUTO_RESUME:
                     auto_resumed += 1
-                recovered += 1
+                    summary["auto_resumed"] += 1
+                if decision.action == RecoveryAction.LOAD_ONLY:
+                    summary["load_only"] += 1
+                summary["loaded"] += 1
+                detail["outcome"] = "loaded"
             except Exception as exc:
                 self.stats_manager.repo.mark_recovery_failed(game_id, str(exc))
-        return recovered
+                summary["failed"] += 1
+                detail["outcome"] = "failed"
+                if detail["reason"] == "unclassified":
+                    detail["reason"] = f"load_failed:{type(exc).__name__}"
+            summary["items"].append(detail)
+        self.last_recovery_summary = summary
+        return summary
 
     async def _resume_recovered_game(self, engine: GameEngine) -> None:
         while engine.phase != GamePhase.ENDED:

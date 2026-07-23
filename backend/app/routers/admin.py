@@ -39,6 +39,8 @@ from app.schemas.requests import (
     PortraitDeleteRequest,
     PortraitGenerateRequest,
     PortraitSelectRequest,
+    RecoveryBatchRequest,
+    RecoveryMutationRequest,
     RoleCreateRequest,
     RolePromptUpdateRequest,
     RoleUpdateRequest,
@@ -67,6 +69,11 @@ from app.services import catalog_admin, portrait_service, prompt_repo
 from app.services.lookups import build_stats_overview_payload, get_stats_game_detail_or_404
 from app.services.llm_client import LLMError
 from app.services.prompt_repo import PromptRenderError
+from app.services.recovery_admin import (
+    apply_recovery_action,
+    build_recovery_dashboard,
+    manage_recovery_batch,
+)
 from app.services.rules import ensure_rules_config, update_rules_config
 from app.services.stats_facade import stats_manager
 from app.services.telemetry_service import (
@@ -220,6 +227,14 @@ def _admin_rules_error(error: Exception) -> HTTPException:
         return HTTPException(status_code=404, detail="资源不存在")
     if isinstance(error, PermissionError):
         return HTTPException(status_code=403, detail=str(error))
+    if isinstance(error, ValueError):
+        return HTTPException(status_code=409, detail=str(error))
+    return HTTPException(status_code=400, detail=str(error))
+
+
+def _admin_recovery_error(error: Exception) -> HTTPException:
+    if isinstance(error, KeyError):
+        return HTTPException(status_code=404, detail=str(error).strip("'"))
     if isinstance(error, ValueError):
         return HTTPException(status_code=409, detail=str(error))
     return HTTPException(status_code=400, detail=str(error))
@@ -800,6 +815,107 @@ async def delete_admin_rule_preset(preset_id: str, _: dict = Depends(get_current
         return {"success": True}
     except (KeyError, PermissionError) as e:
         raise _admin_rules_error(e) from e
+
+
+# ---------- 恢复管理 ----------
+
+
+@router.get("/recovery")
+async def get_admin_recovery_dashboard(
+    _: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+):
+    return build_recovery_dashboard(game_manager, stats_manager.repo)
+
+
+async def _apply_admin_recovery_action(
+    *,
+    game_id: str,
+    action: str,
+    request: RecoveryMutationRequest,
+    admin: dict,
+    game_manager: Any,
+):
+    try:
+        return await apply_recovery_action(
+            game_manager,
+            stats_manager.repo,
+            game_id=game_id,
+            action=action,
+            actor=str(admin.get("sub") or "admin"),
+            reason=request.reason,
+        )
+    except (KeyError, ValueError) as error:
+        raise _admin_recovery_error(error) from error
+
+
+@router.post("/recovery/{game_id}/pause")
+async def pause_admin_recovery(
+    game_id: str,
+    request: RecoveryMutationRequest = Body(default_factory=RecoveryMutationRequest),
+    admin: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+):
+    return await _apply_admin_recovery_action(
+        game_id=game_id,
+        action="pause",
+        request=request,
+        admin=admin,
+        game_manager=game_manager,
+    )
+
+
+@router.post("/recovery/{game_id}/resume")
+async def resume_admin_recovery(
+    game_id: str,
+    request: RecoveryMutationRequest = Body(default_factory=RecoveryMutationRequest),
+    admin: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+):
+    return await _apply_admin_recovery_action(
+        game_id=game_id,
+        action="resume",
+        request=request,
+        admin=admin,
+        game_manager=game_manager,
+    )
+
+
+@router.post("/recovery/{game_id}/abandon")
+async def abandon_admin_recovery(
+    game_id: str,
+    request: RecoveryMutationRequest,
+    admin: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+):
+    return await _apply_admin_recovery_action(
+        game_id=game_id,
+        action="abandon",
+        request=request,
+        admin=admin,
+        game_manager=game_manager,
+    )
+
+
+@router.post("/recovery/batch")
+async def batch_admin_recovery(
+    request: RecoveryBatchRequest,
+    admin: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+):
+    try:
+        return await manage_recovery_batch(
+            game_manager,
+            stats_manager.repo,
+            game_ids=request.game_ids,
+            action=request.action,
+            actor=str(admin.get("sub") or "admin"),
+            reason=request.reason,
+            dry_run=request.dry_run,
+            preview_token=request.preview_token,
+        )
+    except ValueError as error:
+        raise _admin_recovery_error(error) from error
 
 
 # ---------- 司七 · telemetry / admin stats ----------

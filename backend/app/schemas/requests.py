@@ -2,7 +2,7 @@
 app.py 请求模型与角色配置校验辅助。
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict
@@ -211,6 +211,20 @@ class ArchiveCleanupRequest(BaseModel):
     keep_last_n: Optional[int] = None
     dry_run: bool = True
     if_updated_at: Optional[str] = None
+
+
+class RecoveryMutationRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    reason: Optional[str] = None
+
+
+class RecoveryBatchRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    action: Literal["pause", "resume", "abandon"]
+    game_ids: List[str]
+    reason: Optional[str] = None
+    dry_run: bool = True
+    preview_token: Optional[str] = None
 
 
 class AdminLoginRequest(BaseModel):

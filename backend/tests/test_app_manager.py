@@ -16,6 +16,7 @@ from app.services.game_manager import (
     GameManager,
     RecoveryAction,
     decide_recovery_action,
+    format_recovery_summary_lines,
     list_avatar_files,
     load_game_manager_config,
     normalize_model_ids,
@@ -74,6 +75,30 @@ class AppManagerTests(unittest.IsolatedAsyncioTestCase):
             decide_recovery_action({"phase": "night"}, None, policy, now=now).reason,
             "missing_snapshot_at",
         )
+
+    def test_format_recovery_summary_lines_is_classified_and_secret_free(self):
+        lines = format_recovery_summary_lines({
+            "scanned": 3,
+            "loaded": 2,
+            "auto_resumed": 1,
+            "load_only": 0,
+            "paused": 1,
+            "skipped": 0,
+            "failed": 1,
+            "items": [{
+                "game_id": "safe-game",
+                "phase": "day",
+                "snapshot_age_seconds": 120,
+                "decision": "paused_stale",
+                "reason": "snapshot_too_old",
+                "outcome": "loaded",
+            }],
+        })
+
+        self.assertIn("自动续跑 1", lines[0])
+        self.assertIn("暂停待确认 1", lines[0])
+        self.assertIn("game_id=safe-game", lines[1])
+        self.assertNotIn("seat_secret", "\n".join(lines))
 
     def test_load_game_manager_config_applies_env_overrides(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -228,9 +253,11 @@ class AppManagerTests(unittest.IsolatedAsyncioTestCase):
             return task
 
         with mock.patch("app.services.game_manager.spawn_engine_task", side_effect=fake_spawn):
-            recovered = await manager.recover_active_games()
+            summary = await manager.recover_active_games()
 
-        self.assertEqual(recovered, 2)
+        self.assertEqual(summary["scanned"], 2)
+        self.assertEqual(summary["loaded"], 2)
+        self.assertEqual(summary["load_only"], 2)
         self.assertEqual(set(manager.games.keys()), {"recover-1", "recover-2"})
         self.assertEqual(scheduled, [])
         self.assertEqual(repo.failed, [])
@@ -281,9 +308,11 @@ class AppManagerTests(unittest.IsolatedAsyncioTestCase):
             return task
 
         with mock.patch("app.services.game_manager.spawn_engine_task", side_effect=fake_spawn):
-            recovered = await manager.recover_active_games()
+            summary = await manager.recover_active_games()
 
-        self.assertEqual(recovered, 3)
+        self.assertEqual(summary["loaded"], 3)
+        self.assertEqual(summary["auto_resumed"], 1)
+        self.assertEqual(summary["paused"], 2)
         self.assertEqual([engine.game_id for engine, _ in scheduled], ["recover-recent"])
         self.assertFalse(manager.games["recover-recent"].paused)
         self.assertTrue(manager.games["recover-stale"].paused)
@@ -319,9 +348,11 @@ class AppManagerTests(unittest.IsolatedAsyncioTestCase):
             return task
 
         with mock.patch("app.services.game_manager.spawn_engine_task", side_effect=fake_spawn):
-            recovered = await manager.recover_active_games()
+            summary = await manager.recover_active_games()
 
-        self.assertEqual(recovered, 1)
+        self.assertEqual(summary["loaded"], 1)
+        self.assertEqual(summary["failed"], 1)
+        self.assertEqual(summary["scanned"], 2)
         self.assertEqual(list(manager.games.keys()), ["recover-ok"])
         self.assertEqual(repo.failed[0][0], "broken")
 
