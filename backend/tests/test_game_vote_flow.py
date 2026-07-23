@@ -26,6 +26,7 @@ class VoteFlowEngineStub:
         self.scapegoat_choices = []
         self.state_emits = 0
         self.rules = {"vote": {"tie_resolution": "scapegoat_or_skip", "revote_max_rounds": 2}}
+        self.config = {"rules": self.rules}
         self.vote_rounds = []
 
     def get_rule(self, path, default=None):
@@ -118,6 +119,21 @@ class GameVoteFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(engine.eliminate_calls[0]["seat"], 2)
         self.assertEqual(engine.eliminate_calls[0]["context"], {"last_voter": 3})
         self.assertTrue(any(log["type"] == "eliminate" for log in engine.logs))
+
+    async def test_collect_vote_round_can_forbid_lovers_voting_each_other(self):
+        engine = VoteFlowEngineStub()
+        engine.rules["lovers"] = {"can_vote_each_other": False}
+        engine.players = {
+            1: Player(seat=1, role=Role.VILLAGER, camp=Camp.GOOD, is_human=True, lover=2),
+            2: Player(seat=2, role=Role.WOLF, camp=Camp.WOLF, is_human=False, lover=1),
+            3: Player(seat=3, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+        }
+        engine.human_votes = {1: 2}
+        engine.ai_votes = {2: 1, 3: 1}
+
+        votes, _ = await collect_vote_round(engine)
+
+        self.assertEqual(votes, {3: 1})
 
     async def test_resolve_vote_outcome_uses_scapegoat_on_tie(self):
         engine = VoteFlowEngineStub()

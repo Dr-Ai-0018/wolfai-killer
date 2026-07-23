@@ -7,16 +7,17 @@ from typing import Any, Dict, List
 from app.domain.catalog import Camp, Role
 
 
-def build_system_prompt(player: Any, objective: Any = None) -> str:
+def build_system_prompt(player: Any, objective: Any = None, lover_knowledge: str | None = None) -> str:
     """构建完整的系统提示词。"""
     objective_description = getattr(
         objective,
         "description",
         f"帮助{player.camp.value}获胜。",
     )
+    lover_line = f"\n你的情侣私密信息：{lover_knowledge}" if lover_knowledge else ""
     base = f"""你正在玩"狼人杀"文字版推理游戏，你是 {player.seat} 号玩家。
 你的真实身份：{player.role.value}，原始阵营：{player.camp.value}。
-你的当前有效胜利目标：{objective_description}
+你的当前有效胜利目标：{objective_description}{lover_line}
 有效胜利目标高于原始阵营标签；你必须以它【获胜】作为最高目标，而不是搞破坏。
 
 你的人格设定：{player.personality.name}

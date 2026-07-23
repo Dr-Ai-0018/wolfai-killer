@@ -64,6 +64,7 @@ class GameVoteTests(unittest.TestCase):
 
     def test_build_valid_vote_targets_excludes_self(self):
         self.assertEqual(build_valid_vote_targets([1, 2, 3, 4], 3), [1, 2, 4])
+        self.assertEqual(build_valid_vote_targets([1, 2, 3, 4], 3, {2}), [1, 4])
 
     def test_build_human_vote_options_copies_current_votes(self):
         votes = {1: 3}

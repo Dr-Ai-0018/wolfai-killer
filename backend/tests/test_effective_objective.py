@@ -138,6 +138,41 @@ class EffectiveObjectiveTests(unittest.TestCase):
         self.assertIn("原始阵营：狼人阵营", prompt)
         self.assertIn("当前有效胜利目标", prompt)
         self.assertIn("与2号共同作为情侣第三方", prompt)
+        self.assertIn("你的情侣私密信息：你的情侣是2号", prompt)
+        self.assertNotIn("对方真实身份是预言家", prompt)
+
+    def test_system_prompt_obeys_lover_seat_and_role_knowledge_rules(self):
+        engine = make_engine(
+            config={
+                "rules": {
+                    "lovers": {
+                        "know_each_other_seat": False,
+                        "reveal_role_to_each_other": True,
+                    }
+                }
+            }
+        )
+        engine.players = {
+            1: player(1, Role.WOLF, Camp.WOLF, lover=2),
+            2: player(2, Role.SEER, Camp.GOOD, lover=1),
+            3: player(3, Role.VILLAGER, Camp.GOOD),
+        }
+
+        hidden_prompt = engine.build_system_prompt(engine.players[1])
+
+        self.assertIn("与你的秘密情侣共同作为情侣第三方", hidden_prompt)
+        self.assertIn("不会告诉你对方的座位或身份", hidden_prompt)
+        self.assertNotIn("对方真实身份是预言家", hidden_prompt)
+        self.assertEqual(engine.get_ai_hostile_candidates(engine.players[1], [2, 3]), [2, 3])
+        hidden_scores = engine.build_vote_scores(engine.players[1], [2, 3], {})
+        self.assertGreater(hidden_scores[2], -1000)
+
+        engine.config["rules"]["lovers"]["know_each_other_seat"] = True
+        revealed_prompt = engine.build_system_prompt(engine.players[1])
+
+        self.assertIn("你的情侣是2号", revealed_prompt)
+        self.assertIn("对方真实身份是预言家", revealed_prompt)
+        self.assertEqual(engine.get_ai_hostile_candidates(engine.players[1], [2, 3]), [3])
 
     def test_vote_scores_strongly_protect_mixed_camp_lover(self):
         engine = make_engine()

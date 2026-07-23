@@ -8,6 +8,7 @@ import asyncio
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.domain.catalog import Role
+from app.domain.lovers import forbidden_lover_vote_targets
 from app.domain.vote import (
     apply_vote_rights,
     build_cast_vote_log,
@@ -46,7 +47,15 @@ async def collect_vote_round(engine: Any, candidates_override: Optional[List[int
             await asyncio.sleep(0.3)
             continue
 
-        valid_targets = build_valid_vote_targets(candidates, seat)
+        valid_targets = build_valid_vote_targets(
+            candidates,
+            seat,
+            forbidden_lover_vote_targets(
+                player,
+                engine.players,
+                getattr(engine, "config", {}),
+            ),
+        )
         if player.is_human:
             response = await engine.wait_for_human(seat, "vote", build_human_vote_options(valid_targets, votes))
             target = response.get("target") if response else None

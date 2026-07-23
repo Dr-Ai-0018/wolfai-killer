@@ -28,6 +28,9 @@ DEFAULT_RULES: Dict[str, Any] = {
         "revote_max_rounds": 2,
     },
     "lovers": {
+        "can_vote_each_other": True,
+        "know_each_other_seat": True,
+        "reveal_role_to_each_other": False,
         "mixed_camp_becomes_third_party": True,
     },
     "beauty_chain_causes": ["vote", "hunter_shot", "wolf_king_shot"],

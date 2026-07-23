@@ -11,6 +11,7 @@ if str(ROOT) not in sys.path:
 from app.domain.catalog import Camp, Role
 from app.domain.engine import GamePhase, Player
 from app.domain.first_night import run_cupid_action, run_wild_child_action
+from app.services.visible_state import build_private_player_view
 
 
 class FirstNightEngineStub:
@@ -25,6 +26,7 @@ class FirstNightEngineStub:
         self.phantom_actions = []
         self.responses = {}
         self.automatic_action_sequence = 0
+        self.config = {}
 
     def get_player_by_role_any(self, role):
         for player in self.players.values():
@@ -62,7 +64,7 @@ class FirstNightEngineStub:
     async def emit_private_role_update(self, seat):
         await self.emit(
             "private_role_update",
-            self.players[seat].to_private_dict(self.players),
+            build_private_player_view(self, seat),
             to_seat=seat,
         )
 
@@ -121,6 +123,42 @@ class GameFirstNightTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(engine.cupid_paired)
         self.assertEqual(len(engine.phantom_actions), 1)
         self.assertEqual(engine.phantom_actions[0]["role"], "丘比特")
+
+    async def test_run_cupid_action_hides_partner_identity_when_configured(self):
+        engine = FirstNightEngineStub()
+        engine.config = {
+            "rules": {
+                "lovers": {
+                    "know_each_other_seat": False,
+                    "reveal_role_to_each_other": True,
+                }
+            }
+        }
+        engine.players = {
+            1: Player(seat=1, role=Role.CUPID, camp=Camp.GOOD, is_human=True),
+            2: Player(seat=2, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+            3: Player(seat=3, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+        }
+        engine.responses[(1, "cupid")] = {"pair": [2, 3]}
+
+        await run_cupid_action(engine)
+
+        lover_logs = [log for log in engine.logs if log["type"] == "lover_link"]
+        self.assertEqual(len(lover_logs), 2)
+        self.assertTrue(all("2号" not in log["content"] and "3号" not in log["content"] for log in lover_logs))
+        self.assertTrue(all("pair" not in log["meta"] for log in lover_logs))
+        self.assertEqual(
+            [log["audience"] for log in lover_logs],
+            [
+                [{"type": "seat", "seats": [2]}, {"type": "god"}],
+                [{"type": "seat", "seats": [3]}, {"type": "god"}],
+            ],
+        )
+        lover_info = [emit["data"] for emit in engine.emits if emit["event"] == "lover_info"]
+        self.assertEqual(lover_info, [{"lover_hidden": True}, {"lover_hidden": True}])
+        private_updates = [emit["data"] for emit in engine.emits if emit["event"] == "private_role_update"]
+        self.assertTrue(all(update.get("lover_hidden") for update in private_updates))
+        self.assertTrue(all("lover" not in update and "lover_role" not in update for update in private_updates))
 
     async def test_run_cupid_action_does_not_randomly_pair_after_human_timeout(self):
         engine = FirstNightEngineStub()

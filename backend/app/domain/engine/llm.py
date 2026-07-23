@@ -8,6 +8,7 @@ from typing import Dict, List, Optional
 from app.services.llm_client import LLMError, LLMResult, split_instructions
 from app.domain.ai_context import build_extra_role_info, build_vote_context
 from app.domain.catalog import Camp, Role
+from app.domain.lovers import lovers_know_each_other_seat
 from app.domain.day_ai import (
     build_day_speech_prompt_with_params,
     build_day_speech_user_prompt,
@@ -194,7 +195,11 @@ class _AIGeneratorsMixin:
         claim_summary = self.build_public_claim_summary()
         sole_seer_claim = claim_summary.get(Role.SEER.value, [])
         objective = self.get_effective_objective(witch)
-        if objective.key == "lovers" and victim in objective.allied_seats:
+        if (
+            objective.key == "lovers"
+            and lovers_know_each_other_seat(self.config)
+            and victim in objective.allied_seats
+        ):
             return True
         small_lobby_single_wolf = len(self.players) == 5 and len([p for p in self.players.values() if p.camp == Camp.WOLF]) == 1
         messages = build_witch_heal_messages(

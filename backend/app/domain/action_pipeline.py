@@ -11,6 +11,7 @@ from enum import Enum
 from typing import Any, Dict, Mapping, Optional
 
 from app.domain.catalog import Camp, Role
+from app.domain.lovers import forbidden_lover_vote_targets
 
 
 class ActionSource(str, Enum):
@@ -313,9 +314,19 @@ def _automatic_action_options(engine: Any, action: GameAction, player: Any) -> A
         if not bool(getattr(player, "can_vote", True)):
             return _reject("actor_cannot_vote", "该座位当前没有投票权")
         configured = getattr(engine, "current_vote_candidates", None)
-        candidates = list(configured) if configured is not None else [
-            seat for seat in engine.get_alive_seats() if seat != action.actor_seat
-        ]
+        if configured is not None:
+            candidates = list(configured)
+        else:
+            forbidden = forbidden_lover_vote_targets(
+                player,
+                getattr(engine, "players", {}),
+                getattr(engine, "config", {}),
+            )
+            candidates = [
+                seat
+                for seat in engine.get_alive_seats()
+                if seat != action.actor_seat and seat not in forbidden
+            ]
         return ActionValidationResult(True, "ok", payload={"candidates": candidates})
 
     if action.action_type == "cupid":

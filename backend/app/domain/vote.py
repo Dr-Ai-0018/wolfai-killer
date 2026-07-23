@@ -33,9 +33,14 @@ def apply_vote_rights(players: Dict[int, Any], alive_seats: Iterable[int], restr
     return active_restriction
 
 
-def build_valid_vote_targets(candidates: List[int], seat: int) -> List[int]:
+def build_valid_vote_targets(
+    candidates: List[int],
+    seat: int,
+    forbidden_targets: Iterable[int] = (),
+) -> List[int]:
     """返回当前玩家可投票的目标列表。"""
-    return [candidate for candidate in candidates if candidate != seat]
+    forbidden = set(forbidden_targets)
+    return [candidate for candidate in candidates if candidate != seat and candidate not in forbidden]
 
 
 def build_human_vote_options(valid_targets: List[int], votes: Dict[int, int]) -> Dict[str, Any]:

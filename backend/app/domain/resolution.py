@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.domain.catalog import Camp, Role
+from app.domain.lovers import get_reciprocal_lover, lovers_know_each_other_seat
 from app.services.rules import get_rule_from_config
 
 
@@ -32,14 +33,6 @@ class EffectiveObjective:
 WINNER_PRIORITY = ("angel", "lovers", "wolves", "goods")
 
 
-def _reciprocal_lover(player: Any, players: Dict[int, Any]) -> Optional[Any]:
-    lover_seat = getattr(player, "lover", None)
-    lover = players.get(lover_seat) if lover_seat else None
-    if lover is None or getattr(lover, "lover", None) != player.seat:
-        return None
-    return lover
-
-
 def _is_mixed_camp_lover(
     player: Any,
     players: Dict[int, Any],
@@ -47,7 +40,7 @@ def _is_mixed_camp_lover(
 ) -> bool:
     if not bool(get_rule_from_config(config or {}, "lovers.mixed_camp_becomes_third_party", True)):
         return False
-    lover = _reciprocal_lover(player, players)
+    lover = get_reciprocal_lover(player, players)
     return (
         lover is not None
         and player.alive
@@ -79,14 +72,21 @@ def get_effective_objective(player: Any, engine: Any) -> EffectiveObjective:
             allied_seats=(player.seat,),
         )
 
-    lover = _reciprocal_lover(player, players)
+    lover = get_reciprocal_lover(player, players)
     if lover is not None and _is_mixed_camp_lover(player, players, config):
+        knows_partner = lovers_know_each_other_seat(config)
+        partner = f"{lover.seat}号" if knows_partner else "你的秘密情侣"
+        strategy = (
+            "必须保护对方，并淘汰其他所有玩家。"
+            if knows_partner
+            else "你知道这段关系存在，但必须在不知道对方座位的有限信息下完成共同胜利。"
+        )
         return EffectiveObjective(
             key="lovers",
             winner="情侣阵营",
             description=(
-                f"与{lover.seat}号共同作为情侣第三方存活到场上只剩你们二人；"
-                "必须保护对方，并淘汰其他所有玩家。"
+                f"与{partner}共同作为情侣第三方存活到场上只剩你们二人；"
+                + strategy
             ),
             allied_seats=tuple(sorted((player.seat, lover.seat))),
         )

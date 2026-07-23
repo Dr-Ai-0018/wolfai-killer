@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
+from app.domain.lovers import build_lover_private_payload
 from app.domain.log_audience import filter_logs_for_viewer
 
 
@@ -22,7 +23,18 @@ def build_private_player_view(engine: Any, seat: int) -> Dict[str, Any]:
     player = getattr(engine, "players", {}).get(seat)
     if player is None:
         raise KeyError(seat)
-    return player.to_private_dict(engine.players)
+    data = player.to_private_dict(engine.players)
+    data.pop("lover", None)
+    data.pop("lover_role", None)
+    data.pop("lover_hidden", None)
+    data.update(
+        build_lover_private_payload(
+            player,
+            engine.players,
+            getattr(engine, "config", {}),
+        )
+    )
+    return data
 
 
 def _observer_dead_seats(engine: Any) -> set[int]:

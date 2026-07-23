@@ -50,6 +50,7 @@ def install_engine(game_id: str, god_mode_password: str | None = None) -> GameEn
             role=Role.MASON,
             camp=Camp.GOOD,
             is_human=False,
+            lover=2,
             mason_peers=[5],
         ),
         5: Player(

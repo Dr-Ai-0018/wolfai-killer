@@ -24,6 +24,11 @@ from app.domain.special_roles import (
     parse_wild_child_target_response,
 )
 from app.domain.action_pipeline import validate_automatic_payload
+from app.domain.lovers import (
+    build_lover_link_content,
+    build_lover_private_payload,
+    lovers_know_each_other_seat,
+)
 from app.domain.log_audience import private_audience_with_god
 
 
@@ -72,14 +77,43 @@ async def run_cupid_action(engine: Any) -> None:
             payload["type"], payload["content"], seat=payload["seat"],
             audience=private_audience_with_god("seat", [cupid.seat]), meta=payload["meta"],
         )
-        engine.add_log(
-            "lover_link",
-            f"情侣关系已建立：{pair[0]}号与{pair[1]}号。",
-            audience=private_audience_with_god("lovers", pair),
-            meta={"pair": sorted(pair), "action": "link"},
+        config = getattr(engine, "config", {})
+        link_content = build_lover_link_content(
+            engine.players[pair[0]],
+            engine.players[pair[1]],
+            config,
         )
+        if lovers_know_each_other_seat(config):
+            engine.add_log(
+                "lover_link",
+                link_content,
+                audience=private_audience_with_god("lovers", pair),
+                meta={"pair": sorted(pair), "action": "link"},
+            )
+        else:
+            for linked_seat in pair:
+                engine.add_log(
+                    "lover_link",
+                    link_content,
+                    seat=linked_seat,
+                    audience=private_audience_with_god("seat", [linked_seat]),
+                    meta={"action": "link", "identity_hidden": True},
+                )
         for seat in pair:
-            await engine.emit("lover_info", build_lover_info_payload(engine.players[seat].lover), to_seat=seat)
+            private_payload = build_lover_private_payload(
+                engine.players[seat],
+                engine.players,
+                config,
+            )
+            await engine.emit(
+                "lover_info",
+                build_lover_info_payload(
+                    private_payload.get("lover"),
+                    lover_hidden=bool(private_payload.get("lover_hidden")),
+                    lover_role=private_payload.get("lover_role"),
+                ),
+                to_seat=seat,
+            )
             await engine.emit_private_role_update(seat)
 
 

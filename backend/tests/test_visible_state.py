@@ -31,7 +31,7 @@ def make_engine() -> GameEngine:
     engine.players = {
         1: Player(seat=1, role=Role.WITCH, camp=Camp.GOOD, is_human=True, lover=3),
         2: Player(seat=2, role=Role.WOLF, camp=Camp.WOLF, is_human=True),
-        3: Player(seat=3, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
+        3: Player(seat=3, role=Role.WOLF, camp=Camp.WOLF, is_human=False, lover=1),
         4: Player(seat=4, role=Role.SEER, camp=Camp.GOOD, is_human=False, alive=False),
     }
     engine.waiting_for_human = 1
@@ -127,6 +127,27 @@ class VisibleStateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(wolf["role"], Role.WOLF.value)
         self.assertEqual(wolf["wolf_peers"], [3])
         self.assertNotIn("lover", wolf)
+
+    def test_lover_private_projection_obeys_seat_and_role_visibility_rules(self):
+        engine = make_engine()
+        engine.config["rules"] = {
+            "lovers": {
+                "know_each_other_seat": False,
+                "reveal_role_to_each_other": True,
+            }
+        }
+
+        hidden = build_private_player_view(engine, 1)
+
+        self.assertTrue(hidden["lover_hidden"])
+        self.assertNotIn("lover", hidden)
+        self.assertNotIn("lover_role", hidden)
+
+        engine.config["rules"]["lovers"]["know_each_other_seat"] = True
+        revealed = build_private_player_view(engine, 1)
+
+        self.assertEqual(revealed["lover"], 3)
+        self.assertEqual(revealed["lover_role"], Role.WOLF.value)
 
     async def test_emit_state_targets_each_seat_with_its_own_projection(self):
         engine = make_engine()

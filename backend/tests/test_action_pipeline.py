@@ -47,6 +47,7 @@ class DummyPlayer:
         self.fox_power_active = True
         self.charm_target = None
         self.idol = None
+        self.lover = None
 
 
 class DummyEngine:
@@ -67,6 +68,7 @@ class DummyEngine:
         self.current_vote_candidates = None
         self.night_kill_target = 5
         self.logs = []
+        self.config = {}
 
     def get_alive_seats(self):
         return [seat for seat, player in self.players.items() if player.alive]
@@ -221,6 +223,20 @@ class ActionPipelineTests(unittest.TestCase):
         engine.players[3].role = Role.WITCH
         self.assertTrue(validate_automatic_payload(engine, 3, "witch_heal", {"use_heal": True}))
         self.assertTrue(validate_automatic_payload(engine, 3, "witch_poison", {"target": 5}))
+
+    def test_automatic_vote_candidates_can_forbid_lover_target(self):
+        engine = DummyEngine("vote")
+        engine.phase.value = "vote"
+        engine.players[3].is_human = False
+        engine.players[3].lover = 5
+        engine.players[5].lover = 3
+        engine.config = {"rules": {"lovers": {"can_vote_each_other": False}}}
+
+        self.assertEqual(
+            validate_automatic_payload(engine, 3, "vote", {"target": 5}).code,
+            "target_not_allowed",
+        )
+        self.assertTrue(validate_automatic_payload(engine, 3, "vote", {"target": 6}))
 
     def test_ai_action_rejects_human_controller_wrong_phase_and_wrong_role(self):
         engine = DummyEngine("guard")

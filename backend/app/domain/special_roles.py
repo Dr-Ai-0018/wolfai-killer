@@ -74,9 +74,19 @@ def build_cupid_action_log(seat: int, pair: List[int]) -> Dict[str, Any]:
     }
 
 
-def build_lover_info_payload(lover: Optional[int]) -> Dict[str, Any]:
+def build_lover_info_payload(
+    lover: Optional[int],
+    *,
+    lover_hidden: bool = False,
+    lover_role: Optional[str] = None,
+) -> Dict[str, Any]:
     """构建情侣信息事件载荷。"""
-    return {"lover": lover}
+    if lover_hidden:
+        return {"lover_hidden": True}
+    payload: Dict[str, Any] = {"lover": lover}
+    if lover_role is not None:
+        payload["lover_role"] = lover_role
+    return payload
 
 
 def build_wild_child_phantom_decision(idol: Optional[int]) -> str:

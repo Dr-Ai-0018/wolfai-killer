@@ -8,6 +8,7 @@ from app.domain.ai_context import (
 )
 from app.domain.catalog import Camp, Role
 from app.domain.day_ai import build_day_vote_scores
+from app.domain.lovers import describe_lover_knowledge, lovers_know_each_other_seat
 from app.domain.log_audience import private_audience_with_god
 from app.domain.resolution import (
     EffectiveObjective,
@@ -39,7 +40,11 @@ class _QueriesMixin:
             get_neighbor_triplet=self.get_neighbor_triplet,
             alive_wolf_seats=[ally.seat for ally in self.get_alive_wolves()],
             objective_key=objective.key,
-            allied_seats=objective.allied_seats,
+            allied_seats=(
+                objective.allied_seats
+                if lovers_know_each_other_seat(self.config)
+                else ()
+            ),
         )
 
     def build_day_summary(self) -> Dict[str, Any]:
@@ -75,7 +80,7 @@ class _QueriesMixin:
     def get_ai_hostile_candidates(self, player: Player, candidates: List[int]) -> List[int]:
         """AI 的攻击性行动不得把情侣第三方同伴当作目标。"""
         objective = self.get_effective_objective(player)
-        if objective.key != "lovers":
+        if objective.key != "lovers" or not lovers_know_each_other_seat(self.config):
             return list(candidates)
         allied = set(objective.allied_seats)
         return [seat for seat in candidates if seat not in allied]
@@ -131,7 +136,11 @@ class _QueriesMixin:
         return [left, center_seat, right]
 
     def build_system_prompt(self, player: Player) -> str:
-        return build_ai_system_prompt(player, self.get_effective_objective(player))
+        return build_ai_system_prompt(
+            player,
+            self.get_effective_objective(player),
+            describe_lover_knowledge(player, self.players, self.config),
+        )
 
     def build_context_for_player(self, player: Player) -> str:
         return summarize_player_context(
