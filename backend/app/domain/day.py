@@ -25,11 +25,15 @@ def build_speech_log(
     seat: int,
     speech: str,
     extract_speech_meta: Callable[[str], Dict[str, Any]],
+    generation_meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """构建公开发言日志。"""
+    meta = extract_speech_meta(speech)
+    if generation_meta:
+        meta.update(generation_meta)
     return {
         "type": "speech",
         "content": speech,
         "seat": seat,
-        "meta": extract_speech_meta(speech),
+        "meta": meta,
     }

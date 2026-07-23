@@ -19,6 +19,7 @@ if BACKEND_DIR not in sys.path:
 
 from app.services.llm_client import LLMHttpError, LLMResult, LLMTimeoutError  # noqa: E402
 from app.domain.catalog import Camp, PERSONALITIES, Role  # noqa: E402
+from app.domain.day_ai import SpeechGeneration  # noqa: E402
 from app.domain.engine import GameEngine, GamePhase, Player  # noqa: E402
 
 
@@ -144,6 +145,68 @@ class EngineLLMFailureLogTests(unittest.TestCase):
         self.assertEqual(meta["output_tokens"], 2)
         self.assertEqual(meta["cached_tokens"], 10)
         self.assertEqual(meta["prompt_cache_key"], "wolf-deadbeef")
+
+    def test_ai_speech_success_is_marked_as_normal_llm_output(self):
+        engine = _build_engine()
+        engine.players[2] = Player(
+            seat=2,
+            role=Role.VILLAGER,
+            camp=Camp.GOOD,
+            is_human=False,
+            model_name="gpt-test",
+            personality=PERSONALITIES[1],
+        )
+        engine.day_count = 1
+        engine.call_llm = AsyncMock(return_value="我是1号，先听2号怎么聊。")
+
+        result = asyncio.run(engine.generate_ai_speech(engine.players[1]))
+
+        self.assertIsInstance(result, SpeechGeneration)
+        self.assertEqual(result.content, "我是1号，先听2号怎么聊。")
+        self.assertFalse(result.degraded)
+        self.assertEqual(result.to_log_meta()["generation_status"], "normal")
+        self.assertEqual(result.to_log_meta()["generation_source"], "llm")
+
+    def test_ai_speech_failure_is_marked_degraded_and_uses_fallback(self):
+        engine = _build_engine()
+        for seat in range(2, 6):
+            engine.players[seat] = Player(
+                seat=seat,
+                role=Role.VILLAGER,
+                camp=Camp.GOOD,
+                is_human=False,
+                model_name="gpt-test",
+                personality=PERSONALITIES[seat % len(PERSONALITIES)],
+            )
+        engine.day_count = 1
+        engine.call_llm = AsyncMock(return_value=None)
+
+        result = asyncio.run(engine.generate_ai_speech(engine.players[1]))
+
+        self.assertIsInstance(result, SpeechGeneration)
+        self.assertTrue(result.degraded)
+        self.assertEqual(result.degraded_reason, "llm_unavailable")
+        self.assertEqual(result.source, "fallback_template")
+        self.assertIsNotNone(result.fallback_template_id)
+        self.assertIn(result.fallback_target, {2, 3, 4, 5})
+
+    def test_invalid_ai_speech_output_has_distinct_degraded_reason(self):
+        engine = _build_engine()
+        engine.players[2] = Player(
+            seat=2,
+            role=Role.VILLAGER,
+            camp=Camp.GOOD,
+            is_human=False,
+            model_name="gpt-test",
+            personality=PERSONALITIES[1],
+        )
+        engine.day_count = 2
+        engine.call_llm = AsyncMock(return_value="   ")
+
+        result = asyncio.run(engine.generate_ai_speech(engine.players[1]))
+
+        self.assertTrue(result.degraded)
+        self.assertEqual(result.degraded_reason, "invalid_llm_output")
 
     def test_inflight_llm_result_waits_for_resume_before_writing_trace(self):
         engine = _build_engine()

@@ -9,6 +9,7 @@ from app.domain.loop import emit_initial_roles, run_game_round
 from app.domain.night.flow import execute_night_phase
 from app.domain.night.resolution import build_night_announcement, build_night_settlement_events
 from app.domain.day import build_human_speech_options, build_speech_log, resolve_human_speech
+from app.domain.day_ai import SpeechGeneration
 from app.domain.presets import apply_game_preset_to_request
 from app.domain.setup import assign_mason_peers, build_player_specs
 from app.domain.vote_flow import collect_vote_round, resolve_vote_outcome
@@ -137,6 +138,7 @@ class _OrchestrationMixin:
                     break
 
             if player.is_human:
+                generation_meta = None
                 options = build_human_speech_options()
                 if player.role == Role.WHITE_WOLF:
                     options = {
@@ -157,16 +159,28 @@ class _OrchestrationMixin:
                 speech = resolve_human_speech(response)
             else:
                 generated_speech = await self.generate_ai_speech(player)
+                if isinstance(generated_speech, SpeechGeneration):
+                    generated_content = generated_speech.content
+                    generation_meta = generated_speech.to_log_meta()
+                else:
+                    # 兼容测试桩和旧扩展：字符串仍按正常 AI 发言处理。
+                    generated_content = str(generated_speech)
+                    generation_meta = SpeechGeneration(content=generated_content).to_log_meta()
                 await wait_if_paused_or_ended(self)
                 validation = validate_automatic_payload(
                     self,
                     seat,
                     "speech",
-                    {"content": generated_speech},
+                    {"content": generated_content},
                 )
                 speech = validation.payload.get("content") if validation else "（未发言）"
 
-            payload = build_speech_log(seat, speech, self.extract_speech_meta)
+            payload = build_speech_log(
+                seat,
+                speech,
+                self.extract_speech_meta,
+                generation_meta=generation_meta,
+            )
             self.add_log(payload["type"], payload["content"], seat=payload["seat"], meta=payload["meta"])
             await self.emit_state()
             await resumable_sleep(self, 0.5)  # Brief pause between speeches

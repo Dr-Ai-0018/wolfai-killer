@@ -32,6 +32,24 @@ class GameDayTests(unittest.TestCase):
         self.assertEqual(payload["content"], "我是3号，身份是预言家。")
         self.assertEqual(payload["meta"], {"claimed_role": "预言家", "raw": "我是3号，身份是预言家。"})
 
+    def test_build_speech_log_merges_generation_status(self):
+        payload = build_speech_log(
+            4,
+            "我是4号，先听大家发言。",
+            lambda _speech: {"claimed_role": None},
+            generation_meta={
+                "speaker_kind": "ai",
+                "generation_status": "degraded",
+                "generation_source": "fallback_template",
+                "degraded": True,
+            },
+        )
+
+        self.assertEqual(payload["meta"]["claimed_role"], None)
+        self.assertEqual(payload["meta"]["speaker_kind"], "ai")
+        self.assertEqual(payload["meta"]["generation_status"], "degraded")
+        self.assertTrue(payload["meta"]["degraded"])
+
 
 if __name__ == "__main__":
     unittest.main()

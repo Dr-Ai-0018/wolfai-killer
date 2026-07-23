@@ -6,10 +6,81 @@ from __future__ import annotations
 
 import random
 import re
+from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from app.domain.catalog import Camp, Role
 from app.services.prompt_repo import render
+
+
+@dataclass(frozen=True)
+class SpeechGeneration:
+    """AI 发言结果，以及公开展示所需的安全生成状态。"""
+
+    content: str
+    source: str = "llm"
+    degraded: bool = False
+    degraded_reason: Optional[str] = None
+    fallback_template_id: Optional[str] = None
+    fallback_target: Optional[int] = None
+
+    def to_log_meta(self) -> Dict[str, Any]:
+        meta: Dict[str, Any] = {
+            "speaker_kind": "ai",
+            "generation_status": "degraded" if self.degraded else "normal",
+            "generation_source": self.source,
+            "degraded": self.degraded,
+        }
+        if self.degraded_reason:
+            meta["degraded_reason"] = self.degraded_reason
+        if self.fallback_template_id:
+            meta["fallback_template_id"] = self.fallback_template_id
+        if self.fallback_target is not None:
+            meta["fallback_target"] = self.fallback_target
+        return meta
+
+
+_TARGETED_SPEECH_FALLBACKS = (
+    (
+        "observe_viewpoint",
+        "我是{seat}号，这轮信息还不完整，我先记一下{target}号的视角，等他后续补充再判断。",
+    ),
+    (
+        "request_reasoning",
+        "我是{seat}号，暂时不站死边。{target}号可以把自己的怀疑链和准备怎么投讲完整一点。",
+    ),
+    (
+        "avoid_rush_vote",
+        "我是{seat}号，前置位信息还薄，我不会因为一句短发言就冲票；先听完{target}号再比较。",
+    ),
+    (
+        "soft_watch",
+        "我是{seat}号，先把{target}号放在观察位，但这只是留意，不是现在就认定他有问题。",
+    ),
+    (
+        "check_consistency",
+        "我是{seat}号，这轮更想看大家前后逻辑是否一致，{target}号后面发言时可以回应一下前面的观点。",
+    ),
+    (
+        "ask_vote_plan",
+        "我是{seat}号，目前没有足够证据出人。{target}号可以说清楚自己最想听谁、最后可能投谁。",
+    ),
+    (
+        "resist_bandwagon",
+        "我是{seat}号，先别形成惯性票，我会把{target}号和其他人的逻辑横向比较后再决定。",
+    ),
+    (
+        "wait_independent_read",
+        "我是{seat}号，我更看重后置位有没有独立判断；等{target}号聊完，我再给更明确的倾向。",
+    ),
+)
+
+_TARGETLESS_SPEECH_FALLBACKS = (
+    ("listen_first", "我是{seat}号，现在公开信息有限，我先听大家把各自的判断依据讲清楚。"),
+    ("compare_logic", "我是{seat}号，这轮先不急着定人，我会重点比较每个人前后说法是否一致。"),
+    ("avoid_bandwagon", "我是{seat}号，场上暂时没有足够线索，先避免跟风，等更多信息出来再投。"),
+    ("request_detail", "我是{seat}号，我目前没有明确怀疑对象，后面发言尽量带上理由和票型。"),
+)
 
 
 def build_day_speech_user_prompt(seat: int, context: str, extra_info: str) -> str:
@@ -77,15 +148,52 @@ def normalize_ai_speech(response: Optional[str], max_chars: int = 96) -> Optiona
     return cut.rstrip("，,。！？!？；; ") + "。"
 
 
-def choose_speech_fallback(seat: int, alive_candidates: List[int]) -> str:
-    """为无法获得模型输出时提供保守的白天发言 fallback。"""
-    fallback_target = alive_candidates[0] if alive_candidates else None
-    if fallback_target is None:
-        return f"我是{seat}号，信息不多，但我会继续听大家把逻辑讲清楚。"
-    return (
-        f"我是{seat}号，先轻踩一下{fallback_target}号吧。"
-        " 现在信息不多，我先听后面怎么聊，别太早冲票。"
+def build_speech_fallback(
+    seat: int,
+    alive_candidates: List[int],
+    *,
+    day_count: int = 0,
+    degraded_reason: str = "llm_unavailable",
+) -> SpeechGeneration:
+    """构建确定性但分散的保守发言，避免整桌复读或集中踩最低座位。"""
+
+    normalized_seat = max(1, int(seat))
+    normalized_day = max(0, int(day_count))
+    candidates: List[int] = []
+    for candidate in alive_candidates:
+        try:
+            normalized_candidate = int(candidate)
+        except (TypeError, ValueError):
+            continue
+        if normalized_candidate > 0 and normalized_candidate != normalized_seat:
+            candidates.append(normalized_candidate)
+    candidates = sorted(set(candidates))
+
+    if candidates:
+        template_index = ((normalized_seat - 1) * 3 + normalized_day * 5) % len(_TARGETED_SPEECH_FALLBACKS)
+        template_id, template = _TARGETED_SPEECH_FALLBACKS[template_index]
+        target = candidates[(normalized_seat + normalized_day - 1) % len(candidates)]
+        content = template.format(seat=normalized_seat, target=target)
+    else:
+        template_index = ((normalized_seat - 1) * 3 + normalized_day) % len(_TARGETLESS_SPEECH_FALLBACKS)
+        template_id, template = _TARGETLESS_SPEECH_FALLBACKS[template_index]
+        target = None
+        content = template.format(seat=normalized_seat)
+
+    return SpeechGeneration(
+        content=content,
+        source="fallback_template",
+        degraded=True,
+        degraded_reason=degraded_reason,
+        fallback_template_id=template_id,
+        fallback_target=target,
     )
+
+
+def choose_speech_fallback(seat: int, alive_candidates: List[int], *, day_count: int = 0) -> str:
+    """兼容旧调用方：只返回降级发言文本。"""
+
+    return build_speech_fallback(seat, alive_candidates, day_count=day_count).content
 
 
 def choose_vote_fallback(

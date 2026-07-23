@@ -17,10 +17,11 @@ from app.domain.day_ai import (
     build_day_vote_user_prompt,
     build_llm_messages,
     build_llm_messages_with_params,
-    choose_speech_fallback,
+    build_speech_fallback,
     choose_vote_fallback,
     normalize_ai_speech,
     parse_ai_vote_response,
+    SpeechGeneration,
 )
 from app.domain.night.ai import (
     build_beauty_messages,
@@ -342,7 +343,7 @@ class _AIGeneratorsMixin:
         response = await self.call_llm(white_wolf, messages, cache_namespace="white-wolf-explode")
         return parse_white_wolf_explode_response(response, candidates)
 
-    async def generate_ai_speech(self, player: Player) -> str:
+    async def generate_ai_speech(self, player: Player) -> SpeechGeneration:
         """Generate AI player speech"""
         context = self.build_context_for_player(player)
         sys_prompt = self.build_system_prompt(player)
@@ -354,10 +355,16 @@ class _AIGeneratorsMixin:
         response = await self.call_llm(player, messages, cache_namespace="day-speech")
         speech = normalize_ai_speech(response)
         if speech:
-            return speech
+            return SpeechGeneration(content=speech)
 
         alive_candidates = [seat for seat in sorted(self.get_alive_seats()) if seat != player.seat]
-        return choose_speech_fallback(player.seat, alive_candidates)
+        degraded_reason = "llm_unavailable" if response is None else "invalid_llm_output"
+        return build_speech_fallback(
+            player.seat,
+            alive_candidates,
+            day_count=self.day_count,
+            degraded_reason=degraded_reason,
+        )
 
     async def generate_ai_vote(self, player: Player, candidates: List[int], current_votes: Dict[int, int]) -> Optional[int]:
         """AI玩家投票决策 - 使用LLM"""

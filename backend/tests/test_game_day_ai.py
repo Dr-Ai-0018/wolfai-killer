@@ -15,6 +15,7 @@ from app.domain.day_ai import (
     build_day_vote_scores,
     build_day_vote_user_prompt,
     build_llm_messages,
+    build_speech_fallback,
     choose_speech_fallback,
     choose_vote_fallback,
     normalize_ai_speech,
@@ -50,13 +51,52 @@ class GameDayAiTests(unittest.TestCase):
         self.assertIsNone(parse_ai_vote_response(None, [1, 2, 3]))
 
     def test_choose_speech_fallback_handles_no_targets(self):
-        self.assertIn("信息不多", choose_speech_fallback(4, []))
+        self.assertIn("我是4号", choose_speech_fallback(4, []))
 
-    def test_choose_speech_fallback_uses_first_alive_candidate(self):
-        speech = choose_speech_fallback(1, [3, 5])
+    def test_speech_fallback_is_deterministic_for_same_game_position(self):
+        first = build_speech_fallback(3, [1, 2, 4, 5], day_count=2)
+        second = build_speech_fallback(3, [5, 4, 2, 1], day_count=2)
 
-        self.assertIn("3号", speech)
-        self.assertIn("先听", speech)
+        self.assertEqual(first, second)
+        self.assertTrue(first.degraded)
+        self.assertEqual(first.source, "fallback_template")
+
+    def test_speech_fallback_varies_templates_and_targets_across_table(self):
+        seats = list(range(1, 8))
+        fallbacks = [
+            build_speech_fallback(
+                seat,
+                [candidate for candidate in seats if candidate != seat],
+                day_count=1,
+            )
+            for seat in seats
+        ]
+
+        self.assertEqual(len({fallback.fallback_template_id for fallback in fallbacks}), len(seats))
+        self.assertEqual(len({fallback.fallback_target for fallback in fallbacks}), len(seats))
+        self.assertNotEqual({fallback.fallback_target for fallback in fallbacks}, {1})
+        self.assertTrue(all("先轻踩一下1号" not in fallback.content for fallback in fallbacks))
+
+    def test_speech_fallback_exposes_safe_degraded_metadata(self):
+        fallback = build_speech_fallback(
+            2,
+            [1, 3, 4],
+            day_count=1,
+            degraded_reason="invalid_llm_output",
+        )
+
+        self.assertEqual(
+            fallback.to_log_meta(),
+            {
+                "speaker_kind": "ai",
+                "generation_status": "degraded",
+                "generation_source": "fallback_template",
+                "degraded": True,
+                "degraded_reason": "invalid_llm_output",
+                "fallback_template_id": fallback.fallback_template_id,
+                "fallback_target": fallback.fallback_target,
+            },
+        )
 
     def test_normalize_ai_speech_keeps_only_a_few_short_sentences(self):
         speech = normalize_ai_speech(
