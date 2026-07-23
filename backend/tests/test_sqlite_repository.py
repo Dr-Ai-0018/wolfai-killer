@@ -9,6 +9,8 @@ import unittest
 from datetime import UTC, datetime
 from typing import Any, Dict
 
+import sqlalchemy as sa
+
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
@@ -86,6 +88,24 @@ def _good(seat: int, role: str = "村民", *, model: str = "gpt-test", personali
 
 
 class SqliteRepoBasicTests(unittest.TestCase):
+    def test_repository_adds_audience_column_to_legacy_game_logs_table(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            engine = create_engine(os.path.join(tmpdir, "legacy.db"))
+            with engine.begin() as conn:
+                conn.execute(sa.text(
+                    "CREATE TABLE game_logs ("
+                    "id INTEGER PRIMARY KEY, game_id VARCHAR(64) NOT NULL, seq INTEGER NOT NULL, "
+                    "type VARCHAR(64) NOT NULL, content TEXT NOT NULL, seat INTEGER, "
+                    "is_public BOOLEAN NOT NULL DEFAULT 1, meta JSON NOT NULL DEFAULT '{}', created_at DATETIME)"
+                ))
+
+            repo = SqliteGameRepository(engine)
+            try:
+                columns = {column["name"] for column in sa.inspect(engine).get_columns("game_logs")}
+                self.assertIn("audience", columns)
+            finally:
+                repo.close()
+
     def test_record_and_get_overview(self):
         with _RepoCtx() as repo:
             repo.record_game(_make_record("g1", winner="好人阵营", duration=120, rounds=4))
@@ -332,7 +352,14 @@ class SqliteRepoAggregationTests(unittest.TestCase):
     def test_get_game_detail_returns_players_and_logs(self):
         with _RepoCtx() as repo:
             logs = [
-                {"type": "wolf", "content": "狼人开会", "seat": 1, "is_public": False, "meta": {"victim": 2}},
+                {
+                    "type": "wolf",
+                    "content": "狼人开会",
+                    "seat": 1,
+                    "is_public": False,
+                    "audience": [{"type": "wolf_team", "seats": [1]}],
+                    "meta": {"victim": 2},
+                },
                 {"type": "vote", "content": "投票出 3 号", "is_public": True, "meta": {"target": 3}},
             ]
             repo.record_game(_make_record("g1", players=[_wolf(1), _good(2), _good(3)], logs=logs))
@@ -346,6 +373,10 @@ class SqliteRepoAggregationTests(unittest.TestCase):
             self.assertEqual(detail["public_logs"][0]["type"], "vote")
             self.assertEqual(len(detail["private_logs"]), 1)
             self.assertEqual(detail["private_logs"][0]["type"], "wolf")
+            self.assertEqual(
+                detail["private_logs"][0]["audience"],
+                [{"type": "wolf_team", "seats": [1]}],
+            )
             # logs 与 public_logs 一致（保留旧字段名兼容）
             self.assertEqual(detail["logs"], detail["public_logs"])
             self.assertEqual(detail["day_summary"], {"summary": "ok"})

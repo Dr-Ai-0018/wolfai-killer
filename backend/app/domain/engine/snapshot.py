@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Any, Callable, Dict, Optional
 
 from app.domain.catalog import PERSONALITY_MAP
+from app.domain.log_audience import normalize_log_entry
 from .state import GamePhase, Player
 
 
@@ -125,7 +126,7 @@ class _SnapshotMixin:
             int(seat): Player.from_snapshot_dict(player_data, PERSONALITY_MAP)
             for seat, player_data in (snap.get("players") or {}).items()
         }
-        engine.logs = list(snap.get("logs") or [])
+        engine.logs = [normalize_log_entry(log) for log in (snap.get("logs") or [])]
         engine.takeover_log = list(snap.get("takeover_log") or [])
         engine.observer_dead_seats = {int(seat) for seat in (snap.get("observer_dead_seats") or [])}
         engine.log_sequence = int(snap.get("log_sequence") or len(engine.logs))

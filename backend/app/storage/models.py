@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import sqlalchemy as sa
 from pydantic import ConfigDict
@@ -83,6 +83,7 @@ class GameLog(SQLModel, table=True):
     content: str = Field(sa_column=Column(sa.Text, nullable=False))
     seat: Optional[int] = Field(default=None, sa_column=Column(sa.Integer, nullable=True, index=True))
     is_public: bool = Field(default=True, sa_column=Column(sa.Boolean, nullable=False, default=True))
+    audience: Optional[List[Dict[str, Any]]] = Field(default=None, sa_column=Column(sa.JSON, nullable=True))
     meta: Dict[str, Any] = Field(default_factory=dict, sa_column=_json_column())
     created_at: Optional[datetime] = Field(default=None, sa_column=_datetime_column(nullable=True))
 

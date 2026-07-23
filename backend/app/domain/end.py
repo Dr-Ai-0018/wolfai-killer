@@ -7,6 +7,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from app.domain.log_audience import log_is_public, normalize_log_entry
+
 
 def build_end_game_logs(players: Dict[int, Any], winner: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     content = "游戏已手动终止" if winner == "手动终止" else f"游戏结束！{winner}获胜！"
@@ -41,10 +43,11 @@ def split_logs_by_visibility(logs: Iterable[Dict[str, Any]]) -> Tuple[List[Dict[
     public_logs: List[Dict[str, Any]] = []
     private_logs: List[Dict[str, Any]] = []
     for log in logs:
-        if log.get("is_public", True):
-            public_logs.append(log)
+        normalized = normalize_log_entry(log)
+        if log_is_public(normalized):
+            public_logs.append(normalized)
         else:
-            private_logs.append(log)
+            private_logs.append(normalized)
     return public_logs, private_logs
 
 

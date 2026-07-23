@@ -30,7 +30,7 @@ from app.schemas.requests import (
     validate_role_balance,
 )
 from app.domain.presets import apply_game_preset_to_request, get_game_preset
-from app.services.god_mode import build_phantom_actions_payload, get_engine_or_404, verify_god_mode_access
+from app.services.god_mode import build_god_logs_payload, build_phantom_actions_payload, get_engine_or_404, verify_god_mode_access
 from app.services.takeover_service import build_takeover_log_payload, release_seat, takeover_seat
 from app.services.seat_access import verify_player_view_access
 from app.domain.action_pipeline import ActionSource
@@ -186,7 +186,7 @@ async def get_god_mode_logs(
     """获取上帝模式日志（含私密）。密码走 X-God-Password header，避免泄漏到 access log / browser history。"""
     engine = get_engine_or_404(game_manager, game_id)
     verify_god_mode_access(engine, x_god_password)
-    return {"logs": engine.logs[offset:offset+limit], "total": len(engine.logs)}
+    return build_god_logs_payload(engine, offset, limit)
 
 
 @router.get("/{game_id}/god-mode/players")

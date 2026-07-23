@@ -3,6 +3,7 @@
 import asyncio
 from typing import Any, Callable, Dict, Optional
 
+from app.domain.log_audience import normalize_log_audience
 from app.domain.review import ROLE_CLAIM_KEYWORDS, extract_speech_meta as extract_public_speech_meta
 from app.services.visible_state import build_private_player_view, build_visible_state_for_seat
 from .state import _utc_now_iso
@@ -64,9 +65,12 @@ class _LoggingMixin:
         seat: Optional[int] = None,
         is_public: bool = True,
         meta: Optional[Dict[str, Any]] = None,
+        audience: Any = None,
     ):
         """Add log entry"""
         self.log_sequence += 1
+        normalized_audience = normalize_log_audience(audience, is_public=is_public)
+        resolved_public = any(scope["type"] == "public" for scope in normalized_audience)
         entry = {
             "seq": self.log_sequence,
             "type": log_type,
@@ -76,8 +80,9 @@ class _LoggingMixin:
             "day": self.day_count,
             "night": self.night_count,
             "time": _utc_now_iso(),
-            "is_public": is_public,
-            "visibility": "public" if is_public else "private",
+            "is_public": resolved_public,
+            "visibility": "public" if resolved_public else "private",
+            "audience": normalized_audience,
             "meta": meta or {},
         }
         self.logs.append(entry)

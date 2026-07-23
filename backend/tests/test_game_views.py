@@ -11,6 +11,7 @@ if str(ROOT) not in sys.path:
 
 from app.services.god_mode import (
     build_game_status_payload,
+    build_god_logs_payload,
     build_phantom_actions_payload,
     build_public_logs_payload,
     get_engine_or_404,
@@ -46,7 +47,10 @@ class DummyEngine:
         self.waiting_for_human = 2
         self.human_action_type = "speech"
         self.human_action_options = {"candidates": [1, 2]}
-        self.logs = [{"type": "speech", "is_public": True, "content": "hello"}]
+        self.logs = [
+            {"type": "speech", "is_public": True, "content": "hello"},
+            {"type": "audit", "is_public": False, "content": "secret"},
+        ]
         self.phantom_actions = [{"seat": 3}]
         self.players = {1: DummyPlayer(1)}
         self.god_mode_password = "gm-pass"
@@ -82,6 +86,7 @@ class GameViewsTests(unittest.TestCase):
 
         status = build_game_status_payload(engine, "game-1")
         logs = build_public_logs_payload(engine, 0, 10)
+        god_logs = build_god_logs_payload(engine, 0, 10)
         phantom_waiting = build_phantom_actions_payload(engine)
 
         self.assertEqual(status["phase"], "waiting")
@@ -90,6 +95,8 @@ class GameViewsTests(unittest.TestCase):
         self.assertEqual(status["human_action_options"], {})
         self.assertIsNone(status["human_action_phase_id"])
         self.assertEqual(logs["total"], 1)
+        self.assertEqual(god_logs["total"], 2)
+        self.assertEqual(god_logs["logs"][1]["audience"], [{"type": "god"}])
         self.assertFalse(phantom_waiting["available"])
 
         engine.phase = DummyPhase("ended")

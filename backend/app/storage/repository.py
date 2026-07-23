@@ -17,6 +17,7 @@ from sqlalchemy.engine import Engine
 from sqlmodel import Session, select
 
 from app.domain.catalog import PERSONALITIES, ROLE_CODE_MAP
+from app.domain.log_audience import normalize_log_entry
 from app.storage.models import Game, GameLog, GamePlayer
 
 
@@ -192,20 +193,24 @@ class SqliteGameRepository:
 
     def __init__(self, engine: Engine) -> None:
         self.engine = engine
-        self._ensure_snapshot_columns()
+        self._ensure_schema_columns()
 
-    def _ensure_snapshot_columns(self) -> None:
+    def _ensure_schema_columns(self) -> None:
         inspector = sa.inspect(self.engine)
-        if "games" not in inspector.get_table_names():
-            return
-        existing = {col["name"] for col in inspector.get_columns("games")}
+        table_names = set(inspector.get_table_names())
         statements = []
-        if "snapshot" not in existing:
-            statements.append("ALTER TABLE games ADD COLUMN snapshot JSON")
-        if "snapshot_at" not in existing:
-            statements.append("ALTER TABLE games ADD COLUMN snapshot_at DATETIME")
-        if "is_active" not in existing:
-            statements.append("ALTER TABLE games ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1")
+        if "games" in table_names:
+            existing = {col["name"] for col in inspector.get_columns("games")}
+            if "snapshot" not in existing:
+                statements.append("ALTER TABLE games ADD COLUMN snapshot JSON")
+            if "snapshot_at" not in existing:
+                statements.append("ALTER TABLE games ADD COLUMN snapshot_at DATETIME")
+            if "is_active" not in existing:
+                statements.append("ALTER TABLE games ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1")
+        if "game_logs" in table_names:
+            log_columns = {col["name"] for col in inspector.get_columns("game_logs")}
+            if "audience" not in log_columns:
+                statements.append("ALTER TABLE game_logs ADD COLUMN audience JSON")
         if not statements:
             return
         with self.engine.begin() as conn:
@@ -287,15 +292,17 @@ class SqliteGameRepository:
                 logs_combined = list(game_record.get("logs") or [])
 
             for seq, log in enumerate(logs_combined):
+                normalized_log = normalize_log_entry(log)
                 session.add(GameLog(
                     game_id=game_id,
                     seq=seq,
-                    type=str(log.get("type") or "unknown"),
-                    content=str(log.get("content") or ""),
-                    seat=log.get("seat") if isinstance(log.get("seat"), int) else None,
-                    is_public=bool(log.get("is_public", True)),
-                    meta=log.get("meta") or {},
-                    created_at=_parse_iso(log.get("timestamp")),
+                    type=str(normalized_log.get("type") or "unknown"),
+                    content=str(normalized_log.get("content") or ""),
+                    seat=normalized_log.get("seat") if isinstance(normalized_log.get("seat"), int) else None,
+                    is_public=bool(normalized_log.get("is_public", True)),
+                    audience=normalized_log.get("audience"),
+                    meta=normalized_log.get("meta") or {},
+                    created_at=_parse_iso(normalized_log.get("timestamp")),
                 ))
 
             session.commit()
@@ -1014,15 +1021,16 @@ class SqliteGameRepository:
         }
 
     def _serialize_log(self, log: GameLog) -> Dict[str, Any]:
-        return {
+        return normalize_log_entry({
             "type": log.type,
             "content": log.content,
             "seat": log.seat,
             "is_public": log.is_public,
+            "audience": log.audience,
             "meta": log.meta or {},
             "timestamp": _serialize_dt(log.created_at),
             "seq": log.seq,
-        }
+        })
 
     def _serialize_game_for_admin(
         self,

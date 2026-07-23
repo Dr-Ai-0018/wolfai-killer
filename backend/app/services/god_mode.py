@@ -6,6 +6,7 @@ from typing import Any, Dict, List
 
 from fastapi import HTTPException
 
+from app.domain.log_audience import filter_logs_for_viewer
 from app.services.visible_state import build_visible_state_for_seat
 
 
@@ -42,8 +43,14 @@ def build_game_status_payload(engine: Any, game_id: str) -> Dict[str, Any]:
 
 def build_public_logs_payload(engine: Any, offset: int, limit: int) -> Dict[str, Any]:
     """构建公开日志响应。"""
-    public_logs = [log for log in engine.logs if log.get("is_public", True)]
+    public_logs = filter_logs_for_viewer(engine.logs)
     return {"logs": public_logs[offset:offset + limit], "total": len(public_logs)}
+
+
+def build_god_logs_payload(engine: Any, offset: int, limit: int) -> Dict[str, Any]:
+    """构建上帝日志响应，并把历史日志归一为 audience 结构。"""
+    logs = filter_logs_for_viewer(engine.logs, is_god=True)
+    return {"logs": logs[offset:offset + limit], "total": len(logs)}
 
 
 def build_phantom_actions_payload(engine: Any) -> Dict[str, Any]:

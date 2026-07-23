@@ -9,6 +9,7 @@ if str(ROOT) not in sys.path:
 
 from app.domain.catalog import Camp, Role
 from app.domain.engine import GameEngine, GamePhase, Player
+from app.domain.log_audience import audience_scope
 from app.services.visible_state import (
     build_private_player_view,
     build_visible_state_for_seat,
@@ -40,7 +41,12 @@ def make_engine() -> GameEngine:
     engine.logs = [
         {"type": "system", "content": "public", "is_public": True},
         {"type": "wolf", "content": "secret", "is_public": False, "seat": 2},
+        {"type": "witch", "content": "seat one", "audience": audience_scope("seat", [1])},
+        {"type": "wolf-team", "content": "wolf team", "audience": audience_scope("wolf_team", [2, 3])},
+        {"type": "lovers", "content": "lover pair", "audience": audience_scope("lovers", [1, 3])},
+        {"type": "afterlife", "content": "dead chat", "audience": "afterlife"},
     ]
+    engine.observer_dead_seats = {4}
     return engine
 
 
@@ -93,6 +99,17 @@ class VisibleStateTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(other["human_action_type"])
         self.assertEqual(other["human_action_options"], {})
         self.assertIsNone(other["human_action_phase_id"])
+        self.assertEqual(
+            [log["content"] for log in owner["logs"]],
+            ["public", "seat one", "lover pair"],
+        )
+        self.assertEqual(
+            [log["content"] for log in other["logs"]],
+            ["public", "wolf team"],
+        )
+
+        dead = build_visible_state_for_seat(engine, 4)
+        self.assertEqual([log["content"] for log in dead["logs"]], ["public", "dead chat"])
 
     def test_private_role_projection_is_limited_to_requested_seat(self):
         engine = make_engine()

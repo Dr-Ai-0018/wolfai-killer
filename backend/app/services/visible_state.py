@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
+from app.domain.log_audience import filter_logs_for_viewer
+
 
 def _phase_value(engine: Any) -> str:
     phase = getattr(engine, "phase", "waiting")
@@ -33,11 +35,11 @@ def build_visible_state_for_seat(engine: Any, seat: Optional[int]) -> Dict[str, 
     players = getattr(engine, "players", {})
     waiting_for_human = getattr(engine, "waiting_for_human", None)
     owns_pending = seat is not None and waiting_for_human == seat
-    logs = [
-        log
-        for log in getattr(engine, "logs", [])
-        if log.get("is_public", True)
-    ][-50:]
+    logs = filter_logs_for_viewer(
+        getattr(engine, "logs", []),
+        seat=seat,
+        observer_dead_seats=getattr(engine, "observer_dead_seats", ()),
+    )[-50:]
     get_alive_seats = getattr(engine, "get_alive_seats", None)
     alive_seats = (
         list(get_alive_seats())
