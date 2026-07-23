@@ -11,10 +11,7 @@ BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
-import app.domain.engine.orchestration as orchestration_module  # noqa: E402
-import app.domain.first_night as first_night_module  # noqa: E402
-import app.domain.night.flow as night_flow_module  # noqa: E402
-import app.domain.phantom as phantom_module  # noqa: E402
+import app.domain.cancellation as cancellation_module  # noqa: E402
 from app.domain.catalog import Camp, PERSONALITIES, Role  # noqa: E402
 from app.domain.engine import GameEngine, GamePhase, Player  # noqa: E402
 from app.domain.loop import run_game_round  # noqa: E402
@@ -111,12 +108,7 @@ async def _continue_until_ended(engine: GameEngine) -> str:
 
 class CrashRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_mid_game_restart_reaches_same_winner_as_uninterrupted_control(self):
-        with (
-            mock.patch.object(night_flow_module.asyncio, "sleep", side_effect=_fast_sleep),
-            mock.patch.object(first_night_module.asyncio, "sleep", side_effect=_fast_sleep),
-            mock.patch.object(phantom_module.asyncio, "sleep", side_effect=_fast_sleep),
-            mock.patch.object(orchestration_module.asyncio, "sleep", side_effect=_fast_sleep),
-        ):
+        with mock.patch.object(cancellation_module.asyncio, "sleep", side_effect=_fast_sleep):
             control = _build_engine("crash-control")
             _install_deterministic_ai(control)
             await control.run_night()

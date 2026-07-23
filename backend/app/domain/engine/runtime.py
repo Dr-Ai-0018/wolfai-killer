@@ -1,8 +1,8 @@
 """运行时广播与日志 mixin。"""
 
-import asyncio
 from typing import Any, Callable, Dict, Optional
 
+from app.domain.cancellation import resumable_sleep, wait_if_paused_or_ended
 from app.domain.log_audience import normalize_log_audience
 from app.domain.review import ROLE_CLAIM_KEYWORDS, extract_speech_meta as extract_public_speech_meta
 from app.services.visible_state import build_private_player_view, build_visible_state_for_seat
@@ -34,13 +34,15 @@ class _WsGatewayMixin:
 class _LoggingMixin:
     async def announce_role_action(self, role_name: str, message: str, duration: float = 2.0):
         """广播角色行动提示（例如 '预言家请睁眼'）"""
+        await wait_if_paused_or_ended(self)
         self.current_action_role = role_name
         self.current_action_message = message
         await self.emit_state()
-        await asyncio.sleep(duration)
+        await resumable_sleep(self, duration)
 
     async def clear_role_announcement(self):
         """清除角色行动提示"""
+        await wait_if_paused_or_ended(self)
         self.current_action_role = None
         self.current_action_message = None
         await self.emit_state()

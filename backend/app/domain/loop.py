@@ -4,10 +4,10 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections import Counter
 from typing import Any
 
+from app.domain.cancellation import wait_if_paused_or_ended
 from app.services.visible_state import build_private_player_view
 
 
@@ -26,21 +26,24 @@ async def emit_initial_roles(engine: Any) -> None:
 
 
 async def wait_if_paused(engine: Any) -> None:
-    while engine.paused:
-        await asyncio.sleep(1)
+    """兼容旧调用名；统一实现位于 cancellation 模块。"""
+
+    await wait_if_paused_or_ended(engine)
 
 
 async def run_game_round(engine: Any) -> bool:
-    await wait_if_paused(engine)
+    await wait_if_paused_or_ended(engine)
     await engine.run_night()
+    await wait_if_paused_or_ended(engine)
 
     winner = engine.check_winner()
     if winner:
         await engine.end_game(winner)
         return True
 
-    await wait_if_paused(engine)
+    await wait_if_paused_or_ended(engine)
     await engine.run_day()
+    await wait_if_paused_or_ended(engine)
 
     winner = engine.check_winner()
     if winner:

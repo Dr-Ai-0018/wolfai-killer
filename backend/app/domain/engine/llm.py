@@ -5,7 +5,8 @@ import json
 import random
 from typing import Dict, List, Optional
 
-from app.services.llm_client import LLMError, LLMResult, split_instructions
+from app.services.llm_client import LLMError, LLMRequestAbortedError, LLMResult, split_instructions
+from app.domain.cancellation import wait_if_paused_or_ended
 from app.domain.ai_context import build_extra_role_info, build_vote_context
 from app.domain.catalog import Camp, Role
 from app.domain.lovers import lovers_know_each_other_seat
@@ -59,6 +60,7 @@ class _LLMMixin:
 
     async def call_llm(self, player: Player, messages: List[Dict], cache_namespace: str = "generic") -> Optional[str]:
         """走 LLMClient 调真模型；失败时记 llm_failure 日志，返回 None 让上层自行决定降级。"""
+        await wait_if_paused_or_ended(self)
         if not self.llm_client.is_configured:
             return None
 
@@ -66,37 +68,44 @@ class _LLMMixin:
         instructions, input_messages = split_instructions(filtered_messages)
         prompt_cache_key = self.build_prompt_cache_key(player, cache_namespace)
 
-        try:
-            result: LLMResult = await self.llm_client.complete_with_retry(
-                model=player.model_name,
-                instructions=instructions,
-                input_messages=input_messages,
-                prompt_cache_key=prompt_cache_key,
-                cache_namespace=cache_namespace,
-                **llm_params,
-            )
-        except LLMError as e:
-            error_type = type(e).__name__
-            status_code = getattr(e, "status_code", None)
-            self.add_log(
-                "llm_failure",
-                (
-                    f"seat={player.seat} model={player.model_name} ns={cache_namespace} "
-                    f"err={error_type}: {e}"
-                ),
-                seat=player.seat,
-                is_public=False,
-                meta={
-                    "seat": player.seat,
-                    "model": player.model_name,
-                    "cache_namespace": cache_namespace,
-                    "error_type": error_type,
-                    "error": str(e),
-                    "status_code": status_code,
-                },
-            )
-            return None
+        while True:
+            try:
+                result: LLMResult = await self.llm_client.complete_with_retry(
+                    model=player.model_name,
+                    instructions=instructions,
+                    input_messages=input_messages,
+                    prompt_cache_key=prompt_cache_key,
+                    cache_namespace=cache_namespace,
+                    **llm_params,
+                )
+                break
+            except LLMRequestAbortedError:
+                # 排队/退避期间遇到暂停时不把整局误判为失败；恢复后重新发起。
+                await wait_if_paused_or_ended(self)
+            except LLMError as e:
+                error_type = type(e).__name__
+                status_code = getattr(e, "status_code", None)
+                self.add_log(
+                    "llm_failure",
+                    (
+                        f"seat={player.seat} model={player.model_name} ns={cache_namespace} "
+                        f"err={error_type}: {e}"
+                    ),
+                    seat=player.seat,
+                    is_public=False,
+                    meta={
+                        "seat": player.seat,
+                        "model": player.model_name,
+                        "cache_namespace": cache_namespace,
+                        "error_type": error_type,
+                        "error": str(e),
+                        "status_code": status_code,
+                    },
+                )
+                return None
 
+        # 请求在途时可能发生暂停/终止；结果只能在恢复后且对局仍活动时落日志与状态。
+        await wait_if_paused_or_ended(self)
         self.add_log(
             "llm_trace",
             (

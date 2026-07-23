@@ -80,6 +80,7 @@ class GameStorageTests(unittest.TestCase):
         self.assertEqual(history["games"][0]["game_id"], "test-game-1")
         self.assertEqual(history["games"][0]["raw_record_path"], raw_path)
         self.assertEqual(history["games"][0]["winner_camp"], "好人阵营")
+        self.assertEqual(history["games"][0]["end_reason"], "completed")
 
         # 旧 JSON 散写不再存在
         self.assertFalse(os.path.exists(manager.history_file))

@@ -63,6 +63,7 @@ class VisibleStateTests(unittest.IsolatedAsyncioTestCase):
                 "night_count",
                 "paused",
                 "winner",
+                "end_reason",
                 "viewer_mode",
                 "players",
                 "alive_seats",

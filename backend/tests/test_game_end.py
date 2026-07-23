@@ -9,7 +9,11 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.domain.catalog import Camp, Personality, Role
-from app.domain.end import build_end_game_logs, build_game_record
+from app.domain.end import (
+    END_REASON_MANUAL_TERMINATION,
+    build_end_game_logs,
+    build_game_record,
+)
 from app.domain.engine import Player
 
 
@@ -30,7 +34,11 @@ class GameEndHelpersTests(unittest.TestCase):
             1: Player(seat=1, role=Role.SEER, camp=Camp.GOOD, is_human=True),
         }
 
-        end_log, _ = build_end_game_logs(players, "手动终止")
+        end_log, _ = build_end_game_logs(
+            players,
+            None,
+            END_REASON_MANUAL_TERMINATION,
+        )
 
         self.assertEqual(end_log, {"type": "end", "content": "游戏已手动终止"})
 
@@ -63,6 +71,7 @@ class GameEndHelpersTests(unittest.TestCase):
             end_time=datetime(2026, 5, 27, 10, 2, 5),
             players=players,
             winner="狼人阵营",
+            end_reason="completed",
             day_count=2,
             night_count=2,
             logs=logs,
@@ -74,6 +83,7 @@ class GameEndHelpersTests(unittest.TestCase):
         self.assertEqual(record["num_wolves"], 1)
         self.assertEqual(record["num_humans"], 1)
         self.assertEqual(record["total_rounds"], 2)
+        self.assertEqual(record["end_reason"], "completed")
         self.assertEqual(len(record["public_logs"]), 1)
         self.assertEqual(len(record["private_logs"]), 2)
         self.assertEqual(record["logs"], record["public_logs"])
@@ -83,6 +93,23 @@ class GameEndHelpersTests(unittest.TestCase):
             {"request_count": 2, "input_tokens": 16, "cached_tokens": 3, "output_tokens": 9},
         )
         self.assertEqual(record["players"][1]["personality_name"], "分析师")
+
+    def test_manual_termination_record_has_no_winner(self):
+        record = build_game_record(
+            game_id="manual-stop",
+            start_time=None,
+            end_time=datetime(2026, 5, 27, 10, 2, 5),
+            players={},
+            winner=None,
+            end_reason=END_REASON_MANUAL_TERMINATION,
+            day_count=0,
+            logs=[],
+            day_summary={},
+            phantom_actions=[],
+        )
+
+        self.assertIsNone(record["winner_camp"])
+        self.assertEqual(record["end_reason"], "manual_termination")
 
 
 if __name__ == "__main__":

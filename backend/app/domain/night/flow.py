@@ -4,9 +4,9 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
+from app.domain.cancellation import resumable_sleep, wait_if_paused_or_ended
 from app.domain.catalog import Role, WOLF_ROLES
 
 
@@ -20,6 +20,7 @@ def has_any_role_in_setup(engine: Any, roles: set[Role]) -> bool:
     return any(player.role in roles for player in getattr(engine, "players", {}).values())
 
 async def prepare_night_phase(engine: Any) -> None:
+    await wait_if_paused_or_ended(engine)
     engine.night_count += 1
     engine.phase = engine.phase.NIGHT if hasattr(engine.phase, "NIGHT") else engine.phase
     engine.night_kill_target = None
@@ -27,10 +28,11 @@ async def prepare_night_phase(engine: Any) -> None:
     engine.night_poisoned = None
     engine.add_log("phase", f"第{engine.night_count}夜：天黑请闭眼")
     await engine.emit_state()
-    await asyncio.sleep(1.5)
+    await resumable_sleep(engine, 1.5)
 
 
 async def run_night_role_sequence(engine: Any) -> None:
+    await wait_if_paused_or_ended(engine)
     if engine.night_count == 1 and has_role_in_setup(engine, Role.WILD_CHILD):
         await engine.announce_role_action("野孩子", "野孩子请睁眼，请选择一名玩家作为你的榜样")
         await engine.wild_child_action()
@@ -75,6 +77,8 @@ async def run_night_role_sequence(engine: Any) -> None:
 
 
 async def execute_night_phase(engine: Any) -> None:
+    await wait_if_paused_or_ended(engine)
     await prepare_night_phase(engine)
     await run_night_role_sequence(engine)
+    await wait_if_paused_or_ended(engine)
     await engine.resolve_night()

@@ -1,11 +1,10 @@
 """GameEngine 对局编排 mixin。"""
 
-import asyncio
 from datetime import UTC, datetime
 from typing import Any, Dict, List, Optional
 
 from app.domain.catalog import Role
-from app.domain.end import build_end_game_logs, build_game_record
+from app.domain.end import END_REASON_COMPLETED, build_end_game_logs, build_game_record
 from app.domain.loop import emit_initial_roles, run_game_round
 from app.domain.night.flow import execute_night_phase
 from app.domain.night.resolution import build_night_announcement, build_night_settlement_events
@@ -17,6 +16,7 @@ from app.schemas.requests import CreateGameRequest
 from app.services.stats_facade import stats_manager
 from app.domain.human import submit_human_action_response, wait_for_human_action
 from app.domain.action_pipeline import ActionSource, ActionValidationResult, validate_automatic_payload
+from app.domain.cancellation import resumable_sleep, wait_if_paused_or_ended
 from .controller import Controller
 from .state import GamePhase, Player
 
@@ -91,14 +91,18 @@ class _OrchestrationMixin:
 
     async def run_night(self):
         """Execute night phase with role announcements and phantom actions"""
+        await wait_if_paused_or_ended(self)
         await self._maybe_snapshot()
+        await wait_if_paused_or_ended(self)
         self.phase = GamePhase.NIGHT
         await execute_night_phase(self)
 
     async def resolve_night(self):
         """Resolve night actions and announce deaths"""
+        await wait_if_paused_or_ended(self)
         events = build_night_settlement_events(self)
         deaths = await self.settle_elimination_events(events) if events else []
+        await wait_if_paused_or_ended(self)
         
         # Announce
         self.day_count += 1
@@ -111,13 +115,16 @@ class _OrchestrationMixin:
 
     async def run_day(self):
         """Execute day phase - speeches and voting"""
+        await wait_if_paused_or_ended(self)
         await self._maybe_snapshot()
+        await wait_if_paused_or_ended(self)
         self.add_log("phase", "开始白天发言环节")
         self.day_aborted = False
         await self.emit_state()
 
         # Speeches
         for seat in sorted(self.get_alive_seats()):
+            await wait_if_paused_or_ended(self)
             if self.day_aborted:
                 break
             player = self.players[seat]
@@ -150,6 +157,7 @@ class _OrchestrationMixin:
                 speech = resolve_human_speech(response)
             else:
                 generated_speech = await self.generate_ai_speech(player)
+                await wait_if_paused_or_ended(self)
                 validation = validate_automatic_payload(
                     self,
                     seat,
@@ -161,21 +169,23 @@ class _OrchestrationMixin:
             payload = build_speech_log(seat, speech, self.extract_speech_meta)
             self.add_log(payload["type"], payload["content"], seat=payload["seat"], meta=payload["meta"])
             await self.emit_state()
-            await asyncio.sleep(0.5)  # Brief pause between speeches
+            await resumable_sleep(self, 0.5)  # Brief pause between speeches
 
         # Voting（若白天因自爆中断则跳过）
         if not self.day_aborted:
             # 让最后一人发言在大屏 linger 完成 · 跟前面人节奏对齐
-            await asyncio.sleep(2.5)
+            await resumable_sleep(self, 2.5)
             await self.run_vote()
 
     async def run_vote(self):
         """Execute voting phase - 顺序执行，每个投票后实时广播"""
+        await wait_if_paused_or_ended(self)
         self.phase = GamePhase.VOTE
         self.add_log("phase", "开始投票环节")
         await self.emit_state()
 
         votes, last_voter_by_target = await collect_vote_round(self)
+        await wait_if_paused_or_ended(self)
         await resolve_vote_outcome(self, votes, last_voter_by_target)
 
         await self.emit_state()
@@ -195,11 +205,20 @@ class _OrchestrationMixin:
             if await run_game_round(self):
                 return
 
-    async def end_game(self, winner: str):
+    async def end_game(self, winner: Optional[str], *, end_reason: str = END_REASON_COMPLETED):
         """End the game"""
         self.phase = GamePhase.ENDED
+        self.paused = False
         self.winner = winner
-        end_log, reveal_log = build_end_game_logs(self.players, winner)
+        self.end_reason = end_reason
+        self.waiting_for_human = None
+        self.human_action_type = None
+        self.human_action_options = {}
+        self.human_action_phase_id = None
+        self.current_action_role = None
+        self.current_action_message = None
+        self.human_response_event.set()
+        end_log, reveal_log = build_end_game_logs(self.players, winner, end_reason)
         self.add_log(end_log["type"], end_log["content"])
         self.add_log(reveal_log["type"], reveal_log["content"])
         
@@ -207,7 +226,7 @@ class _OrchestrationMixin:
         await self._maybe_snapshot()
         
         # 记录游戏统计
-        await self._record_game_stats(winner)
+        await self._record_game_stats(winner, end_reason)
 
     def pause(self):
         self.paused = True
@@ -215,7 +234,7 @@ class _OrchestrationMixin:
     def resume(self):
         self.paused = False
 
-    async def _record_game_stats(self, winner: str):
+    async def _record_game_stats(self, winner: Optional[str], end_reason: str):
         """记录游戏统计到持久化存储"""
         try:
             from app.services.stats_facade import stats_manager
@@ -227,6 +246,7 @@ class _OrchestrationMixin:
                 end_time=end_time,
                 players=self.players,
                 winner=winner,
+                end_reason=end_reason,
                 day_count=self.day_count,
                 night_count=self.night_count,
                 logs=self.logs,

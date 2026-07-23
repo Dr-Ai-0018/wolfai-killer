@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any, Dict, Optional
 
 from app.domain.action_pipeline import (
@@ -15,6 +14,7 @@ from app.domain.action_pipeline import (
     submit_validated_action,
     validate_action_with_audit,
 )
+from app.domain.cancellation import game_has_ended, wait_for_resumable_event
 
 
 async def wait_for_human_action(
@@ -46,49 +46,43 @@ async def wait_for_human_action(
         to_seat=seat,
     )
 
-    deadline = timeout
-    while deadline > 0:
-        if engine.phase.value == "ended":
-            raise asyncio.CancelledError()
-        if engine.paused:
-            await asyncio.sleep(1)
-            continue
-        try:
-            await asyncio.wait_for(engine.human_response_event.wait(), timeout=1)
-            if engine.phase.value == "ended":
-                raise asyncio.CancelledError()
-            response = engine.human_response
-            break
-        except asyncio.TimeoutError:
-            deadline -= 1
-    else:
-        validate_action_with_audit(
+    try:
+        submitted = await wait_for_resumable_event(
             engine,
-            GameAction(
-                actor_seat=int(seat),
-                action_type=str(action_type),
-                payload={},
-                source=ActionSource.TIMEOUT,
-                phase_id=phase_id,
-            ),
+            engine.human_response_event,
+            timeout,
         )
-        # timeout 的统一行动只用于规则校验与审计；对现有角色解析层仍返回 None，
-        # 保持“自动跳过”的既有语义。
-        response = None
-        message = (
-            timeout_log_message
-            if isinstance(timeout_log_message, str)
-            else f"{seat}号玩家超时，自动跳过"
-        )
-        engine.add_log("system", message, seat=seat)
-
-    if engine.waiting_for_human == seat and engine.human_action_type == action_type:
-        engine.waiting_for_human = None
-        engine.human_action_type = None
-        engine.human_action_options = {}
-        engine.human_action_phase_id = None
-        await engine.emit_state()
-    return response
+        if submitted:
+            response = engine.human_response
+        else:
+            validate_action_with_audit(
+                engine,
+                GameAction(
+                    actor_seat=int(seat),
+                    action_type=str(action_type),
+                    payload={},
+                    source=ActionSource.TIMEOUT,
+                    phase_id=phase_id,
+                ),
+            )
+            # timeout 的统一行动只用于规则校验与审计；对现有角色解析层仍返回 None，
+            # 保持“自动跳过”的既有语义。
+            response = None
+            message = (
+                timeout_log_message
+                if isinstance(timeout_log_message, str)
+                else f"{seat}号玩家超时，自动跳过"
+            )
+            engine.add_log("system", message, seat=seat)
+        return response
+    finally:
+        if engine.waiting_for_human == seat and engine.human_action_type == action_type:
+            engine.waiting_for_human = None
+            engine.human_action_type = None
+            engine.human_action_options = {}
+            engine.human_action_phase_id = None
+            if not game_has_ended(engine):
+                await engine.emit_state()
 
 
 def submit_human_action_response(

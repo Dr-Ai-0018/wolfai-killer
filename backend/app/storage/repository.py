@@ -207,6 +207,8 @@ class SqliteGameRepository:
                 statements.append("ALTER TABLE games ADD COLUMN snapshot_at DATETIME")
             if "is_active" not in existing:
                 statements.append("ALTER TABLE games ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1")
+            if "end_reason" not in existing:
+                statements.append("ALTER TABLE games ADD COLUMN end_reason VARCHAR(64)")
         if "game_logs" in table_names:
             log_columns = {col["name"] for col in inspector.get_columns("game_logs")}
             if "audience" not in log_columns:
@@ -251,6 +253,10 @@ class SqliteGameRepository:
                 }.items()
                 if v is not None
             }
+            winner_camp = game_record.get("winner_camp")
+            end_reason = game_record.get("end_reason") or (
+                "completed" if winner_camp else None
+            )
 
             game = Game(
                 id=game_id,
@@ -261,7 +267,8 @@ class SqliteGameRepository:
                 num_wolves=int(game_record.get("num_wolves") or 0),
                 num_humans=int(game_record.get("num_humans") or 0),
                 total_rounds=int(game_record.get("total_rounds") or 0),
-                winner_camp=game_record.get("winner_camp"),
+                winner_camp=winner_camp,
+                end_reason=end_reason,
                 raw_record_path=game_record.get("raw_record_path"),
                 is_active=False,
                 meta=meta,
@@ -601,6 +608,7 @@ class SqliteGameRepository:
                         "game_id": game.id,
                         "ended_at": _serialize_dt(game.ended_at),
                         "winner": game.winner_camp,
+                        "end_reason": game.end_reason,
                         "rounds": _effective_total_rounds(
                             game.total_rounds,
                             phase_contents_by_game.get(game.id, []),
@@ -1011,6 +1019,7 @@ class SqliteGameRepository:
             "num_wolves": game.num_wolves,
             "num_humans": game.num_humans,
             "winner_camp": game.winner_camp,
+            "end_reason": game.end_reason,
             "total_rounds": _effective_total_rounds(game.total_rounds, phase_contents or []),
             "players": players_payload,
             "raw_record_path": game.raw_record_path,

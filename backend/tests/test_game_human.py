@@ -124,6 +124,24 @@ class GameHumanTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response, {"target": 5})
         self.assertFalse(any("超时，自动跳过" in log["content"] for log in engine.logs))
 
+    async def test_wait_for_human_action_clears_pending_when_game_ends(self):
+        engine = HumanActionEngineStub()
+
+        task = asyncio.create_task(
+            wait_for_human_action(engine, 2, "vote", {"candidates": [5]}, timeout=1)
+        )
+        while engine.waiting_for_human is None:
+            await asyncio.sleep(0)
+        engine.phase.value = "ended"
+
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+
+        self.assertIsNone(engine.waiting_for_human)
+        self.assertIsNone(engine.human_action_type)
+        self.assertEqual(engine.human_action_options, {})
+        self.assertIsNone(engine.human_action_phase_id)
+
     def test_submit_human_action_response_validates_waiting_seat(self):
         engine = HumanActionEngineStub()
         engine.waiting_for_human = 4

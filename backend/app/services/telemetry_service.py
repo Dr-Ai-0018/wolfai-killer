@@ -88,7 +88,7 @@ def build_usage_report(
 
 def usage_report_csv(rows: List[Dict[str, Any]]) -> str:
     output = io.StringIO()
-    fieldnames = ["game_id", "ended_at", "winner", "rounds", "duration_s", "total_players"]
+    fieldnames = ["game_id", "ended_at", "winner", "end_reason", "rounds", "duration_s", "total_players"]
     writer = csv.DictWriter(output, fieldnames=fieldnames, extrasaction="ignore", lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)

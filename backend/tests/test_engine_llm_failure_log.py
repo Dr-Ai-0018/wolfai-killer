@@ -19,7 +19,7 @@ if BACKEND_DIR not in sys.path:
 
 from app.services.llm_client import LLMHttpError, LLMResult, LLMTimeoutError  # noqa: E402
 from app.domain.catalog import Camp, PERSONALITIES, Role  # noqa: E402
-from app.domain.engine import GameEngine, Player  # noqa: E402
+from app.domain.engine import GameEngine, GamePhase, Player  # noqa: E402
 
 
 def _build_engine() -> GameEngine:
@@ -144,6 +144,56 @@ class EngineLLMFailureLogTests(unittest.TestCase):
         self.assertEqual(meta["output_tokens"], 2)
         self.assertEqual(meta["cached_tokens"], 10)
         self.assertEqual(meta["prompt_cache_key"], "wolf-deadbeef")
+
+    def test_inflight_llm_result_waits_for_resume_before_writing_trace(self):
+        engine = _build_engine()
+
+        async def scenario():
+            request_started = asyncio.Event()
+            release_response = asyncio.Event()
+
+            async def complete_with_retry(**_kwargs):
+                request_started.set()
+                await release_response.wait()
+                return LLMResult(text="pick 3")
+
+            engine.llm_client.complete_with_retry = complete_with_retry
+            task = asyncio.create_task(engine.call_llm(
+                engine.players[1],
+                [{"role": "user", "content": "hi"}],
+                cache_namespace="night-wolf",
+            ))
+            await request_started.wait()
+            engine.paused = True
+            release_response.set()
+            await asyncio.sleep(0.03)
+
+            self.assertFalse(task.done())
+            self.assertEqual([log for log in engine.logs if log.get("type") == "llm_trace"], [])
+
+            engine.paused = False
+            result = await asyncio.wait_for(task, timeout=0.2)
+            self.assertEqual(result, "pick 3")
+            self.assertEqual(len([log for log in engine.logs if log.get("type") == "llm_trace"]), 1)
+
+        asyncio.run(scenario())
+
+    def test_inflight_llm_result_is_discarded_after_game_ends(self):
+        engine = _build_engine()
+
+        async def complete_with_retry(**_kwargs):
+            engine.phase = GamePhase.ENDED
+            return LLMResult(text="pick 3")
+
+        engine.llm_client.complete_with_retry = complete_with_retry
+
+        with self.assertRaises(asyncio.CancelledError):
+            asyncio.run(engine.call_llm(
+                engine.players[1],
+                [{"role": "user", "content": "hi"}],
+                cache_namespace="night-wolf",
+            ))
+        self.assertEqual([log for log in engine.logs if log.get("type") == "llm_trace"], [])
 
     def test_call_llm_passes_template_override_params(self):
         engine = _build_engine()

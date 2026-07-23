@@ -10,8 +10,21 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from app.domain.log_audience import log_is_public, normalize_log_entry
 
 
-def build_end_game_logs(players: Dict[int, Any], winner: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    content = "游戏已手动终止" if winner == "手动终止" else f"游戏结束！{winner}获胜！"
+END_REASON_COMPLETED = "completed"
+END_REASON_MANUAL_TERMINATION = "manual_termination"
+
+
+def build_end_game_logs(
+    players: Dict[int, Any],
+    winner: Optional[str],
+    end_reason: str = END_REASON_COMPLETED,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    if end_reason == END_REASON_MANUAL_TERMINATION:
+        content = "游戏已手动终止"
+    elif winner:
+        content = f"游戏结束！{winner}获胜！"
+    else:
+        content = "游戏已结束"
     end_log = {
         "type": "end",
         "content": content,
@@ -80,7 +93,8 @@ def build_game_record(
     start_time: Optional[datetime],
     end_time: datetime,
     players: Dict[int, Any],
-    winner: str,
+    winner: Optional[str],
+    end_reason: str = END_REASON_COMPLETED,
     day_count: int,
     night_count: int = 0,
     logs: List[Dict[str, Any]],
@@ -103,6 +117,7 @@ def build_game_record(
         "num_wolves": len([player for player in players.values() if player.camp.value == "狼人阵营"]),
         "num_humans": len([player for player in players.values() if player.is_human]),
         "winner_camp": winner,
+        "end_reason": end_reason,
         "total_rounds": count_game_rounds(day_count, night_count),
         "players": players_info,
         "logs": public_logs,

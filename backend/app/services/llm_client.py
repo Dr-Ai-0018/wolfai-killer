@@ -700,8 +700,12 @@ class LLMClient:
         for endpoint_index, endpoint in enumerate(self.endpoints):
             retry_delay = 0.0
             for attempt in range(max_attempts):
+                if self._should_abort is not None and self._should_abort():
+                    raise LLMRequestAbortedError("game paused or ended before LLM attempt")
                 if attempt > 0:
                     await self._sleep(retry_delay)
+                    if self._should_abort is not None and self._should_abort():
+                        raise LLMRequestAbortedError("game paused or ended during LLM retry backoff")
                 try:
                     return await self.complete(
                         model=model,

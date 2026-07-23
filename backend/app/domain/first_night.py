@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import random
 from typing import Any, List, Optional
 
@@ -24,6 +23,7 @@ from app.domain.special_roles import (
     parse_wild_child_target_response,
 )
 from app.domain.action_pipeline import validate_automatic_payload
+from app.domain.cancellation import resumable_sleep, wait_if_paused_or_ended
 from app.domain.lovers import (
     build_lover_link_content,
     build_lover_private_payload,
@@ -33,9 +33,10 @@ from app.domain.log_audience import private_audience_with_god
 
 
 async def run_cupid_action(engine: Any) -> None:
+    await wait_if_paused_or_ended(engine)
     cupid = engine.get_player_by_role_any(Role.CUPID)
     if not cupid:
-        await asyncio.sleep(random.uniform(2.0, 4.0))
+        await resumable_sleep(engine, random.uniform(2.0, 4.0))
         return
 
     candidates = engine.get_alive_seats()
@@ -63,9 +64,10 @@ async def run_cupid_action(engine: Any) -> None:
             pair = choose_cupid_pair(candidates)
             engine.add_phantom_action("丘比特", cupid.seat, "cupid", None, build_cupid_phantom_decision(pair), engine.night_count)
         else:
-            await asyncio.sleep(random.uniform(2.0, 4.0))
+            await resumable_sleep(engine, random.uniform(2.0, 4.0))
         return
 
+    await wait_if_paused_or_ended(engine)
     # 真人超时/非法提交不再随机替其做不可逆配对；AI 结果已通过统一校验。
     if not requested_pair:
         return
@@ -118,9 +120,10 @@ async def run_cupid_action(engine: Any) -> None:
 
 
 async def run_wild_child_action(engine: Any) -> None:
+    await wait_if_paused_or_ended(engine)
     wild_child = engine.get_player_by_role_any(Role.WILD_CHILD)
     if not wild_child or wild_child.idol is not None:
-        await asyncio.sleep(random.uniform(2.0, 4.0))
+        await resumable_sleep(engine, random.uniform(2.0, 4.0))
         return
 
     candidates = [seat for seat in engine.get_alive_seats() if seat != wild_child.seat]
@@ -160,9 +163,10 @@ async def run_wild_child_action(engine: Any) -> None:
                 engine.night_count,
             )
         else:
-            await asyncio.sleep(random.uniform(2.0, 4.0))
+            await resumable_sleep(engine, random.uniform(2.0, 4.0))
         return
 
+    await wait_if_paused_or_ended(engine)
     # 真人超时/非法提交不再随机替其选择不可逆榜样；AI 结果已通过统一校验。
     if requested_idol is None:
         return

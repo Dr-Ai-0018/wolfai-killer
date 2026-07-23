@@ -33,6 +33,7 @@ def _build_engine() -> GameEngine:
     engine.night_count = 1
     engine.paused = True
     engine.winner = None
+    engine.end_reason = "manual_termination"
     engine.day_aborted = True
     engine.powers_disabled = True
     engine.angel_victory_seat = 7
@@ -134,6 +135,7 @@ class EngineSnapshotTests(unittest.TestCase):
         self.assertEqual(restored.human_action_phase_id, "vote:2:1:witch:7")
         self.assertEqual(restored.human_action_sequence, 7)
         self.assertEqual(restored.automatic_action_sequence, 11)
+        self.assertEqual(restored.end_reason, "manual_termination")
         self.assertEqual(restored.to_snapshot(), engine.to_snapshot())
         self.assertEqual(restored.players[1].role, Role.WOLF_KING)
         self.assertEqual(restored.players[2].has_heal, False)

@@ -48,6 +48,7 @@ class Game(SQLModel, table=True):
     num_humans: int = Field(default=0, sa_column=Column(sa.Integer, nullable=False, default=0))
     total_rounds: int = Field(default=0, sa_column=Column(sa.Integer, nullable=False, default=0))
     winner_camp: Optional[str] = Field(default=None, sa_column=Column(sa.String(32), nullable=True, index=True))
+    end_reason: Optional[str] = Field(default=None, sa_column=Column(sa.String(64), nullable=True, index=True))
     raw_record_path: Optional[str] = Field(default=None, sa_column=Column(sa.String(512), nullable=True))
     snapshot: Optional[Dict[str, Any]] = Field(default=None, sa_column=Column(sa.JSON, nullable=True))
     snapshot_at: Optional[datetime] = Field(default=None, sa_column=_datetime_column(nullable=True))

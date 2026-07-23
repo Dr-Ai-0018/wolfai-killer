@@ -36,9 +36,9 @@ class DummyEngine:
     async def start(self):
         self.start_called = True
 
-    async def end_game(self, winner):
+    async def end_game(self, winner, *, end_reason="completed"):
         self.phase.value = "ended"
-        self.end_calls.append(winner)
+        self.end_calls.append({"winner": winner, "end_reason": end_reason})
 
     def pause(self):
         self.pause_called = True
@@ -107,7 +107,10 @@ class AppGameControlTests(unittest.IsolatedAsyncioTestCase):
         payload = await terminate_game_response(manager, "game-1")
 
         self.assertEqual(payload, {"success": True, "message": "对局已终止"})
-        self.assertEqual(engine.end_calls, ["手动终止"])
+        self.assertEqual(
+            engine.end_calls,
+            [{"winner": None, "end_reason": "manual_termination"}],
+        )
         self.assertIsNone(engine.waiting_for_human)
         self.assertIsNone(engine.human_action_type)
         self.assertEqual(engine.human_action_options, {})

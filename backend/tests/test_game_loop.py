@@ -1,3 +1,4 @@
+import asyncio
 import pathlib
 import sys
 import unittest
@@ -20,9 +21,15 @@ class DummyLoopPlayer:
         return {"seat": self.seat, "role": self.role.value}
 
 
+class DummyPhase:
+    def __init__(self, value="day"):
+        self.value = value
+
+
 class LoopEngineStub:
     def __init__(self):
         self.players = {}
+        self.phase = DummyPhase()
         self.paused = False
         self.night_runs = 0
         self.day_runs = 0
@@ -30,6 +37,7 @@ class LoopEngineStub:
         self.logs = []
         self.end_calls = []
         self._winner_sequence = []
+        self.end_during_night = False
 
     def add_log(self, log_type, content, **kwargs):
         self.logs.append({"type": log_type, "content": content, **kwargs})
@@ -42,6 +50,8 @@ class LoopEngineStub:
 
     async def run_night(self):
         self.night_runs += 1
+        if self.end_during_night:
+            self.phase.value = "ended"
 
     async def run_day(self):
         self.day_runs += 1
@@ -104,6 +114,17 @@ class GameLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ended)
         self.assertEqual(engine.night_runs, 1)
         self.assertEqual(engine.day_runs, 1)
+        self.assertEqual(engine.end_calls, [])
+
+    async def test_run_game_round_does_not_advance_after_external_termination(self):
+        engine = LoopEngineStub()
+        engine.end_during_night = True
+
+        with self.assertRaises(asyncio.CancelledError):
+            await run_game_round(engine)
+
+        self.assertEqual(engine.night_runs, 1)
+        self.assertEqual(engine.day_runs, 0)
         self.assertEqual(engine.end_calls, [])
 
 

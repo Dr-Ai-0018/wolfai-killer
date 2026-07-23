@@ -73,7 +73,7 @@ async def run_guard_action(engine: Any) -> None:
             engine.night_count,
         )
 
-    await run_phantom_role_action(guard, (3.0, 6.0), run_live_action, run_dead_ai_phantom)
+    await run_phantom_role_action(engine, guard, (3.0, 6.0), run_live_action, run_dead_ai_phantom)
 
 
 async def run_wolf_action(engine: Any) -> None:
@@ -150,7 +150,7 @@ async def run_beauty_action(engine: Any) -> None:
                 engine.night_count,
             )
 
-    await run_phantom_role_action(beauty, (2.5, 5.0), run_live_action, run_dead_ai_phantom)
+    await run_phantom_role_action(engine, beauty, (2.5, 5.0), run_live_action, run_dead_ai_phantom)
 
 
 async def run_fox_action(engine: Any) -> None:
@@ -204,7 +204,7 @@ async def run_fox_action(engine: Any) -> None:
         if phantom_target:
             engine.add_phantom_action("狐狸", fox.seat, "fox", phantom_target, build_fox_phantom_summary(phantom_target), engine.night_count)
 
-    await run_phantom_role_action(fox, (3.0, 6.0), run_live_action, run_dead_ai_phantom)
+    await run_phantom_role_action(engine, fox, (3.0, 6.0), run_live_action, run_dead_ai_phantom)
 
 
 async def run_seer_action(engine: Any) -> None:
@@ -248,7 +248,7 @@ async def run_seer_action(engine: Any) -> None:
                 engine.night_count,
             )
 
-    await run_phantom_role_action(seer, (3.0, 6.0), run_live_action, run_dead_ai_phantom)
+    await run_phantom_role_action(engine, seer, (3.0, 6.0), run_live_action, run_dead_ai_phantom)
 
 
 async def run_witch_action(engine: Any) -> None:
@@ -329,4 +329,4 @@ async def run_witch_action(engine: Any) -> None:
             engine.night_count,
         )
 
-    await run_phantom_role_action(witch, (4.0, 8.0), run_live_action, run_dead_ai_phantom)
+    await run_phantom_role_action(engine, witch, (4.0, 8.0), run_live_action, run_dead_ai_phantom)

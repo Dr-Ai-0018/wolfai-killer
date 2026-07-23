@@ -1,4 +1,3 @@
-import asyncio
 import pathlib
 import sys
 import unittest
@@ -18,6 +17,11 @@ class DummyRolePlayer:
         self.is_human = is_human
 
 
+class DummyEngine:
+    paused = False
+    phase = type("Phase", (), {"value": "night"})()
+
+
 class GamePhantomTests(unittest.IsolatedAsyncioTestCase):
     async def test_run_phantom_role_action_handles_missing_live_dead_ai_and_dead_human(self):
         calls: list[str] = []
@@ -31,20 +35,21 @@ class GamePhantomTests(unittest.IsolatedAsyncioTestCase):
         async def fake_sleep(*_args, **_kwargs):
             return None
 
-        with patch("app.domain.phantom.asyncio.sleep", side_effect=fake_sleep):
-            exists = await run_phantom_role_action(None, (1.0, 2.0), live_action, dead_ai_action)
+        engine = DummyEngine()
+        with patch("app.domain.phantom.resumable_sleep", side_effect=fake_sleep):
+            exists = await run_phantom_role_action(engine, None, (1.0, 2.0), live_action, dead_ai_action)
             self.assertFalse(exists)
             self.assertEqual(calls, [])
 
-            exists = await run_phantom_role_action(DummyRolePlayer(alive=True, is_human=False), (1.0, 2.0), live_action, dead_ai_action)
+            exists = await run_phantom_role_action(engine, DummyRolePlayer(alive=True, is_human=False), (1.0, 2.0), live_action, dead_ai_action)
             self.assertTrue(exists)
             self.assertEqual(calls, ["live"])
 
-            exists = await run_phantom_role_action(DummyRolePlayer(alive=False, is_human=False), (1.0, 2.0), live_action, dead_ai_action)
+            exists = await run_phantom_role_action(engine, DummyRolePlayer(alive=False, is_human=False), (1.0, 2.0), live_action, dead_ai_action)
             self.assertTrue(exists)
             self.assertEqual(calls, ["live", "dead_ai"])
 
-            exists = await run_phantom_role_action(DummyRolePlayer(alive=False, is_human=True), (1.0, 2.0), live_action, dead_ai_action)
+            exists = await run_phantom_role_action(engine, DummyRolePlayer(alive=False, is_human=True), (1.0, 2.0), live_action, dead_ai_action)
             self.assertTrue(exists)
             self.assertEqual(calls, ["live", "dead_ai"])
 
@@ -61,6 +66,7 @@ class GamePhantomTests(unittest.IsolatedAsyncioTestCase):
             state["summary"] = "heal;poison"
 
         exists = await run_phantom_role_action(
+            DummyEngine(),
             DummyRolePlayer(alive=False, is_human=False),
             (1.0, 2.0),
             live_action,

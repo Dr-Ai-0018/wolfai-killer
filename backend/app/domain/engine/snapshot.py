@@ -55,6 +55,7 @@ class _SnapshotMixin:
             "night_count": self.night_count,
             "paused": self.paused,
             "winner": self.winner,
+            "end_reason": self.end_reason,
             "day_aborted": self.day_aborted,
             "powers_disabled": self.powers_disabled,
             "angel_victory_seat": self.angel_victory_seat,
@@ -111,6 +112,7 @@ class _SnapshotMixin:
         engine.night_count = int(snap.get("night_count") or 0)
         engine.paused = bool(snap.get("paused", False))
         engine.winner = snap.get("winner")
+        engine.end_reason = snap.get("end_reason")
         engine.day_aborted = bool(snap.get("day_aborted", False))
         engine.powers_disabled = bool(snap.get("powers_disabled", False))
         engine.angel_victory_seat = snap.get("angel_victory_seat")

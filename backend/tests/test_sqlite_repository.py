@@ -48,7 +48,8 @@ class _RepoCtx:
 def _make_record(
     game_id: str,
     *,
-    winner: str = "好人阵营",
+    winner: str | None = "好人阵营",
+    end_reason: str = "completed",
     duration: int = 100,
     rounds: int = 5,
     start_time: str = "2026-06-25T10:00:00Z",
@@ -65,6 +66,7 @@ def _make_record(
         "num_wolves": sum(1 for p in (players or []) if p.get("camp") == "狼人阵营"),
         "num_humans": sum(1 for p in (players or []) if p.get("is_human")),
         "winner_camp": winner,
+        "end_reason": end_reason,
         "total_rounds": rounds,
         "players": players or [],
         "logs": logs or [],
@@ -88,6 +90,23 @@ def _good(seat: int, role: str = "村民", *, model: str = "gpt-test", personali
 
 
 class SqliteRepoBasicTests(unittest.TestCase):
+    def test_repository_adds_end_reason_column_to_legacy_games_table(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            engine = create_engine(os.path.join(tmpdir, "legacy-games.db"))
+            with engine.begin() as conn:
+                conn.execute(sa.text(
+                    "CREATE TABLE games ("
+                    "id VARCHAR(64) PRIMARY KEY, winner_camp VARCHAR(32), "
+                    "snapshot JSON, snapshot_at DATETIME, is_active BOOLEAN NOT NULL DEFAULT 1)"
+                ))
+
+            repo = SqliteGameRepository(engine)
+            try:
+                columns = {column["name"] for column in sa.inspect(engine).get_columns("games")}
+                self.assertIn("end_reason", columns)
+            finally:
+                repo.close()
+
     def test_repository_adds_audience_column_to_legacy_game_logs_table(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             engine = create_engine(os.path.join(tmpdir, "legacy.db"))
@@ -119,6 +138,22 @@ class SqliteRepoBasicTests(unittest.TestCase):
             self.assertAlmostEqual(overview["wolf_win_rate"], 0.5)
             self.assertAlmostEqual(overview["avg_duration"], 100.0)
             self.assertAlmostEqual(overview["avg_rounds"], 5.0)
+
+    def test_manual_termination_has_end_reason_without_winner(self):
+        with _RepoCtx() as repo:
+            repo.record_game(_make_record(
+                "manual",
+                winner=None,
+                end_reason="manual_termination",
+            ))
+
+            detail = repo.get_game_detail("manual")
+            self.assertIsNotNone(detail)
+            self.assertIsNone(detail["winner_camp"])
+            self.assertEqual(detail["end_reason"], "manual_termination")
+            overview = repo.get_overview()
+            self.assertEqual(overview["good_wins"], 0)
+            self.assertEqual(overview["wolf_wins"], 0)
 
     def test_overview_history_and_detail_count_only_night_phase_logs_for_rounds(self):
         with _RepoCtx() as repo:

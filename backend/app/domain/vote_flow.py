@@ -4,9 +4,9 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any, Dict, List, Optional, Tuple
 
+from app.domain.cancellation import resumable_sleep, wait_if_paused_or_ended
 from app.domain.catalog import Role
 from app.domain.lovers import forbidden_lover_vote_targets
 from app.domain.vote import (
@@ -39,12 +39,13 @@ async def collect_vote_round(engine: Any, candidates_override: Optional[List[int
         engine.restricted_voters_next_day = None
 
     for seat in sorted(engine.get_alive_seats()):
+        await wait_if_paused_or_ended(engine)
         player = engine.players[seat]
         if not player.can_vote:
             payload = build_skipped_vote_log(seat)
             engine.add_log(payload["type"], payload["content"], seat=payload["seat"], meta=payload["meta"])
             await engine.emit_state()
-            await asyncio.sleep(0.3)
+            await resumable_sleep(engine, 0.3)
             continue
 
         valid_targets = build_valid_vote_targets(
@@ -69,16 +70,18 @@ async def collect_vote_round(engine: Any, candidates_override: Optional[List[int
                 engine.current_vote_candidates = None
 
         if target and target in valid_targets:
+            await wait_if_paused_or_ended(engine)
             record_vote_choice(votes, last_voter_by_target, seat, target)
             payload = build_cast_vote_log(seat, target)
             engine.add_log(payload["type"], payload["content"], seat=payload["seat"], meta=payload["meta"])
             await engine.emit_state()
-            await asyncio.sleep(0.3)
+            await resumable_sleep(engine, 0.3)
 
     return votes, last_voter_by_target
 
 
 async def resolve_vote_outcome(engine: Any, votes: Dict[int, int], last_voter_by_target: Dict[int, int]) -> None:
+    await wait_if_paused_or_ended(engine)
     resolution = resolve_vote_round(votes)
     if not resolution:
         return

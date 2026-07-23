@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 import app.routers.admin as admin_router_module
 import app.routers.ws as ws_router_module
+import app.domain.cancellation as cancellation_module
 from app.core.runtime import get_game_manager
 from app.services.stats_facade import stats_manager
 
@@ -602,6 +603,7 @@ class ApiSmokeTests(unittest.TestCase):
         assert engine is not None
 
         original_sleep = GAME_ENGINE_MODULE.asyncio.sleep
+        original_cancellation_sleep = cancellation_module.asyncio.sleep
         original_wolf = engine.generate_ai_wolf_action
         original_seer = engine.generate_ai_seer_action
         original_speech = engine.generate_ai_speech
@@ -641,6 +643,7 @@ class ApiSmokeTests(unittest.TestCase):
             return wolf_targets[0] if wolf_targets else candidates[0]
 
         GAME_ENGINE_MODULE.asyncio.sleep = fast_sleep
+        cancellation_module.asyncio.sleep = fast_sleep
         engine.generate_ai_wolf_action = fake_wolf_action
         engine.generate_ai_seer_action = fake_seer_action
         engine.generate_ai_speech = fake_speech
@@ -677,6 +680,7 @@ class ApiSmokeTests(unittest.TestCase):
             self.assertTrue(phantom.json()["available"])
         finally:
             GAME_ENGINE_MODULE.asyncio.sleep = original_sleep
+            cancellation_module.asyncio.sleep = original_cancellation_sleep
             engine.generate_ai_wolf_action = original_wolf
             engine.generate_ai_seer_action = original_seer
             engine.generate_ai_speech = original_speech
