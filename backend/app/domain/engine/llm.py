@@ -154,7 +154,7 @@ class _AIGeneratorsMixin:
         return target if target is not None else random.choice(candidates)
 
     async def generate_ai_wolf_action(self, wolves: List[Player], candidates: List[int]) -> Optional[int]:
-        """AI狼人决策 - 由第一个存活的狼人代表决策"""
+        """生成 wolves[0] 的独立狼刀意向；无有效模型结果时返回无意见。"""
         if not candidates or not wolves:
             return None
         leader = wolves[0]
@@ -172,7 +172,7 @@ class _AIGeneratorsMixin:
         )
         response = await self.call_llm(leader, messages, cache_namespace="night-wolf")
         target = parse_night_target_response(response, candidates)
-        return target if target is not None else random.choice(candidates)
+        return target
 
     async def generate_ai_seer_action(self, seer: Player, candidates: List[int]) -> Optional[int]:
         """AI预言家决策"""

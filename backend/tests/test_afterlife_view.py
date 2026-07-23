@@ -119,13 +119,18 @@ class AfterlifeViewTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(action_type, "wolf")
             return {"target": 3}
 
+        async def wolf_ai_suggestion(_wolves, _candidates):
+            return 3
+
         wolf_engine.wait_for_human = wolf_response  # type: ignore[method-assign]
+        wolf_engine.generate_ai_wolf_action = wolf_ai_suggestion  # type: ignore[method-assign]
         await wolf_engine.wolf_action()
         wolf_log = next(log for log in wolf_engine.logs if log["type"] == "wolf_action")
         self.assertEqual(
             wolf_log["audience"],
             [{"type": "wolf_team", "seats": [1, 2]}, {"type": "god"}],
         )
+        self.assertEqual(wolf_log["meta"]["resolution"], "single_human_confirm")
         self.assertEqual(len(filter_logs_for_viewer([wolf_log], seat=1)), 1)
         self.assertEqual(len(filter_logs_for_viewer([wolf_log], seat=2)), 1)
         self.assertEqual(filter_logs_for_viewer([wolf_log], seat=3), [])

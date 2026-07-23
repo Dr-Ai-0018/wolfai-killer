@@ -177,6 +177,10 @@ def _validate_payload(
 ) -> ActionValidationResult:
     if source == ActionSource.TIMEOUT and not payload:
         return ActionValidationResult(True, "ok", payload={})
+    if action_type == "wolf" and payload.get("skip") is True:
+        if not bool(options.get("allow_skip", False)):
+            return _reject("skip_not_allowed", "当前规则不允许狼队主动空刀")
+        return ActionValidationResult(True, "ok", payload={"skip": True})
     if action_type == "speech":
         if payload.get("self_explode") is True:
             target = _coerce_seat(payload.get("target"))

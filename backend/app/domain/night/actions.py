@@ -113,11 +113,29 @@ def build_witch_phantom_summary(night_kill_target: Optional[int], heal: bool, po
     return "；".join(decisions)
 
 
-def build_wolf_action_log(target: int) -> Dict[str, Any]:
+def build_wolf_action_log(target: int, decision_meta: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     return {
         "type": "wolf_action",
         "content": f"狼队选择击杀{target}号",
-        "meta": {"actor_role": "狼人", "target": target, "action": "kill"},
+        "meta": {
+            "actor_role": "狼人",
+            "target": target,
+            "action": "kill",
+            **dict(decision_meta or {}),
+        },
+    }
+
+
+def build_wolf_no_kill_log(decision_meta: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    return {
+        "type": "wolf_action",
+        "content": "狼队本夜没有形成有效击杀决定，选择空刀。",
+        "meta": {
+            "actor_role": "狼人",
+            "target": None,
+            "action": "no_kill",
+            **dict(decision_meta or {}),
+        },
     }
 
 

@@ -24,12 +24,14 @@ from app.domain.night.actions import (
     build_witch_phantom_summary,
     build_witch_poison_log,
     build_wolf_action_log,
+    build_wolf_no_kill_log,
     parse_human_target_response,
     parse_human_witch_heal_response,
 )
 from app.domain.phantom import pick_random_candidate, run_phantom_role_action
 from app.domain.action_pipeline import validate_automatic_payload
 from app.domain.log_audience import private_audience_with_god
+from app.domain.wolf_team import WolfTeamDecisionProtocol
 
 
 async def run_guard_action(engine: Any) -> None:
@@ -80,32 +82,20 @@ async def run_wolf_action(engine: Any) -> None:
         return
 
     candidates = [s for s in engine.get_alive_seats() if engine.players[s].camp != Camp.WOLF]
-    human_wolf = next((w for w in wolves if w.is_human), None)
+    decision = await WolfTeamDecisionProtocol(engine, wolves, candidates).decide()
+    target = decision.target
+    decision_meta = decision.to_log_meta()
 
-    if human_wolf:
-        response = await engine.wait_for_human(
-            human_wolf.seat,
-            "wolf",
-            {
-                "candidates": candidates,
-                "teammates": [w.seat for w in wolves if w.seat != human_wolf.seat],
-                "message": "请选择今晚要击杀的目标",
-            },
-        )
-        target = parse_human_target_response(response, candidates)
-    else:
-        generated_target = await engine.generate_ai_wolf_action(wolves, candidates)
-        validation = validate_automatic_payload(engine, wolves[0].seat, "wolf", {"target": generated_target})
-        target = validation.payload.get("target") if validation else None
-
-    if target and target in candidates:
+    if target is not None and target in candidates:
         engine.night_kill_target = target
-        payload = build_wolf_action_log(target)
-        engine.add_log(
-            payload["type"], payload["content"],
-            audience=private_audience_with_god("wolf_team", [wolf.seat for wolf in wolves]),
-            meta=payload["meta"],
-        )
+        payload = build_wolf_action_log(target, decision_meta)
+    else:
+        payload = build_wolf_no_kill_log(decision_meta)
+    engine.add_log(
+        payload["type"], payload["content"],
+        audience=private_audience_with_god("wolf_team", [wolf.seat for wolf in wolves]),
+        meta=payload["meta"],
+    )
 
 
 async def run_beauty_action(engine: Any) -> None:

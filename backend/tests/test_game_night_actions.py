@@ -21,6 +21,7 @@ from app.domain.night.actions import (
     build_witch_phantom_summary,
     build_witch_poison_log,
     build_wolf_action_log,
+    build_wolf_no_kill_log,
     parse_human_target_response,
     parse_human_witch_heal_response,
 )
@@ -72,11 +73,15 @@ class GameNightActionsTests(unittest.TestCase):
         self.assertEqual(build_witch_phantom_summary(None, False, None), "不使用毒药")
 
     def test_build_wolf_payloads(self):
-        action_payload = build_wolf_action_log(4)
+        action_payload = build_wolf_action_log(4, {"resolution": "majority"})
+        no_kill_payload = build_wolf_no_kill_log({"resolution": "no_valid_opinion"})
 
         self.assertEqual(action_payload["type"], "wolf_action")
         self.assertEqual(action_payload["meta"]["action"], "kill")
         self.assertEqual(action_payload["meta"]["target"], 4)
+        self.assertEqual(action_payload["meta"]["resolution"], "majority")
+        self.assertEqual(no_kill_payload["meta"]["action"], "no_kill")
+        self.assertIsNone(no_kill_payload["meta"]["target"])
 
 
 if __name__ == "__main__":

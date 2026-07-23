@@ -122,6 +122,20 @@ class ActionPipelineTests(unittest.TestCase):
         engine.human_action_options = {"candidates": []}
         self.assertEqual(validate_action(engine, make_action(engine)).code, "target_not_allowed")
 
+    def test_wolf_can_explicitly_skip_only_when_pending_contract_allows_it(self):
+        engine = DummyEngine("wolf", {"candidates": [5, 6], "allow_skip": True})
+        engine.phase.value = "night"
+        engine.players[3].camp = Camp.WOLF
+        engine.players[3].role = Role.WOLF
+
+        allowed = validate_action(engine, make_action(engine, payload={"skip": True}))
+        self.assertTrue(allowed)
+        self.assertEqual(allowed.payload, {"skip": True})
+
+        engine.human_action_options["allow_skip"] = False
+        denied = validate_action(engine, make_action(engine, payload={"skip": True}))
+        self.assertEqual(denied.code, "skip_not_allowed")
+
     def test_rejects_duplicate_submission(self):
         engine = DummyEngine()
         first = submit_validated_action(engine, make_action(engine))

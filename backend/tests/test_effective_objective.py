@@ -235,7 +235,7 @@ class EffectiveObjectiveAITests(unittest.IsolatedAsyncioTestCase):
 
         target = await engine.generate_ai_wolf_action([engine.players[1]], [2, 3])
 
-        self.assertEqual(target, 3)
+        self.assertIsNone(target)
         prompt_text = "\n".join(str(message.get("content") or "") for message in captured["messages"])
         self.assertIn("存活的好人：3", prompt_text)
         self.assertIn("与2号共同作为情侣第三方", prompt_text)
