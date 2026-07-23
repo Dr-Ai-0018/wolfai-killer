@@ -770,7 +770,14 @@ onUnmounted(() => {
             }"
           >
             <span class="llr-seat">{{ log.seat ? pad2(log.seat) : '—' }}</span>
-            <span class="llr-content">{{ log.content }}</span>
+            <span class="llr-content">
+              {{ log.content }}
+              <span
+                v-if="log.type === 'speech' && log.meta && log.meta.degraded === true"
+                class="deg-badge"
+                title="模型输出不可用，本条为安全模板兜底"
+              >AI 降级 · 临时模板</span>
+            </span>
           </div>
         </template>
         <div v-if="!displayLogs.length" class="ll-empty">月尚未升起,卷上无字。</div>
@@ -896,7 +903,14 @@ onUnmounted(() => {
 
             <!-- 白昼发言 -->
             <template v-else-if="lastSpeech">
-              <div class="ac-label">座 {{ pad2(lastSpeech.seat) }} 发 言</div>
+              <div class="ac-label">
+                座 {{ pad2(lastSpeech.seat) }} 发 言
+                <span
+                  v-if="lastSpeech.meta && lastSpeech.meta.degraded === true"
+                  class="deg-badge"
+                  title="模型输出不可用，本条为安全模板兜底"
+                >AI 降级 · 临时模板</span>
+              </div>
               <p class="ac-speech">{{ lastSpeech.content }}</p>
             </template>
             <template v-else>
@@ -1212,6 +1226,26 @@ onUnmounted(() => {
   line-height: var(--leading-normal);
   color: var(--color-text-2);
   overflow-wrap: break-word;
+}
+/* AI 发言降级徽标 · chat #0050 · 不展示 degraded_reason / 上游错误 */
+.deg-badge {
+  display: inline-block;
+  margin-left: var(--space-2);
+  padding: 1px 6px;
+  vertical-align: middle;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--tracking-mono-sm);
+  line-height: 1.4;
+  color: var(--color-text-muted);
+  background: var(--color-surface-2);
+  border: var(--border-hair) solid var(--color-border);
+  border-radius: 2px;
+  white-space: nowrap;
+}
+.ac-label .deg-badge {
+  margin-left: var(--space-3);
+  color: var(--color-gold-dim, var(--color-text-muted));
 }
 .ll-row.is-blood .llr-content { color: var(--color-blood-hover); }
 .ll-row.is-gold  .llr-content { color: var(--color-gold); }
