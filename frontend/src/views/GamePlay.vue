@@ -7,7 +7,7 @@ import {
   getPhaseText, formatCountdown, getPlayerPositionStyle, getVoteLineCoords,
   canSelectTarget, rolePortrait, roleGlyph, campKind,
 } from '@/gamePlayUi'
-import { applyRoleResult, fetchInitialPlayerContext } from '@/gameRealtime'
+import { applyLoverInfo, applyRoleResult, fetchInitialPlayerContext } from '@/gameRealtime'
 import { explainPublicEvent, extractPublicRoleEvents } from '@/gameReview'
 import { buildGodModeDisplayState, fetchAfterlifeActions } from '@/gameSpectator'
 import {
@@ -466,6 +466,14 @@ const handleWsActionRequired = (data) => {
   applyActionRequiredEvent(data, mySeat, pendingAction, selectedAllowedVoters, timer)
 }
 const handleWsRole = (data) => { myRole.value = data }
+const handleWsLoverInfo = (data) => {
+  myRole.value = applyLoverInfo(myRole.value, data)
+}
+const handleWsPrivateRoleUpdate = (data) => {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return
+  if (data.seat != null && Number(data.seat) !== Number(mySeat.value)) return
+  myRole.value = data
+}
 const handleWsSeerResult = (data) => { myRole.value = applyRoleResult(myRole.value, data, 'seer') }
 const handleWsFoxResult = (data) => { myRole.value = applyRoleResult(myRole.value, data, 'fox') }
 const handleWsControllerChanged = (data) => {
@@ -588,6 +596,8 @@ onMounted(async () => {
       onState: handleWsState,
       onActionRequired: handleWsActionRequired,
       onRole: handleWsRole,
+      onLoverInfo: handleWsLoverInfo,
+      onPrivateRoleUpdate: handleWsPrivateRoleUpdate,
       onSeerResult: handleWsSeerResult,
       onFoxResult: handleWsFoxResult,
       onControllerChanged: handleWsControllerChanged,

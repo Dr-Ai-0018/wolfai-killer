@@ -408,8 +408,8 @@ export class GameWebSocket {
     this.ws.onmessage = (event) => {
       try {
         const message = JSON.parse(event.data)
-        // 不打印可能含敏感字段的整包时仍安全：服务端 error/connected 不含 secret
-        console.log('收到实时消息：', message)
+        // 私密身份、情侣关系等 payload 不落浏览器控制台，只记录事件名便于排障。
+        console.log('收到实时消息：', message.event)
 
         if (this.callbacks.onMessage) {
           this.callbacks.onMessage(message)
@@ -445,6 +445,12 @@ export class GameWebSocket {
         }
         if (message.event === 'your_role' && this.callbacks.onRole) {
           this.callbacks.onRole(message.data)
+        }
+        if (message.event === 'lover_info' && this.callbacks.onLoverInfo) {
+          this.callbacks.onLoverInfo(message.data)
+        }
+        if (message.event === 'private_role_update' && this.callbacks.onPrivateRoleUpdate) {
+          this.callbacks.onPrivateRoleUpdate(message.data)
         }
         if (message.event === 'seer_result' && this.callbacks.onSeerResult) {
           this.callbacks.onSeerResult(message.data)

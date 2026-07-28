@@ -71,6 +71,34 @@ export function applyRoleResult(roleState, data, type) {
   }
 }
 
+export function applyLoverInfo(roleState, data) {
+  if (!roleState || !data || typeof data !== 'object' || Array.isArray(data)) {
+    return roleState
+  }
+
+  const nextRole = { ...roleState }
+  if (data.lover_hidden === true) {
+    delete nextRole.lover
+    delete nextRole.lover_role
+    nextRole.lover_hidden = true
+    return nextRole
+  }
+
+  const loverSeat = Number(data.lover)
+  if (!Number.isInteger(loverSeat) || loverSeat <= 0) {
+    return roleState
+  }
+
+  delete nextRole.lover_hidden
+  nextRole.lover = loverSeat
+  if (typeof data.lover_role === 'string' && data.lover_role.trim()) {
+    nextRole.lover_role = data.lover_role
+  } else {
+    delete nextRole.lover_role
+  }
+  return nextRole
+}
+
 export async function fetchInitialPlayerContext(api, gameId, seatHint = null) {
   const playersRes = await api.getPlayers(gameId)
   const players = playersRes.data

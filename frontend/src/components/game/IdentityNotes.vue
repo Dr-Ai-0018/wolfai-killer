@@ -15,7 +15,12 @@ const pad2 = n => String(n).padStart(2, '0')
       狼阵队友:<span v-for="seat in myRole.wolf_peers" :key="`wp-${seat}`" class="idn-chip is-wolf">座 {{ pad2(seat) }}</span>
     </div>
     <div v-if="myRole.lover" class="idn-row">
-      情侣:<span class="idn-chip is-gold">座 {{ pad2(myRole.lover) }}</span> · 共生共死
+      情侣:<span class="idn-chip is-gold">座 {{ pad2(myRole.lover) }}</span>
+      <template v-if="myRole.lover_role"> · {{ myRole.lover_role }}</template>
+      · 共生共死
+    </div>
+    <div v-else-if="myRole.lover_hidden" class="idn-row">
+      情侣:已相认 · 对方座位按本局规则隐藏 · 共生共死
     </div>
     <div v-if="myRole.mason_peers && myRole.mason_peers.length" class="idn-row">
       共济会兄弟:<span v-for="seat in myRole.mason_peers" :key="`mp-${seat}`" class="idn-chip is-good">座 {{ pad2(seat) }}</span>
