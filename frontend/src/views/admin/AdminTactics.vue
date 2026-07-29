@@ -587,7 +587,8 @@ function onUnauthorized() {
 .veil {
   position: fixed;
   inset: 0;
-  z-index: 35;
+  /* Block the admin shell navigation while the editor has unsaved changes. */
+  z-index: calc(var(--z-modal) - 1);
   background: rgba(0, 0, 0, 0.35);
 }
 

@@ -360,7 +360,8 @@ function setLlmParam(key, raw) {
   right: 0;
   width: min(480px, 100vw);
   height: 100vh;
-  z-index: 40;
+  /* The admin shell header is --z-nav (100); keep the drawer controls above it. */
+  z-index: var(--z-modal);
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.02) 0%, transparent 8%),
     var(--color-surface-1);
@@ -368,10 +369,14 @@ function setLlmParam(key, raw) {
   box-shadow: -24px 0 48px -28px rgba(0, 0, 0, 0.75);
   transform: translateX(104%);
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
   display: flex;
   flex-direction: column;
 }
-.drawer.is-open { transform: translateX(0); }
+.drawer.is-open {
+  transform: translateX(0);
+  pointer-events: auto;
+}
 .drawer-head {
   display: flex;
   align-items: flex-start;
