@@ -309,7 +309,7 @@ class LLMClientRetryTests(unittest.TestCase):
                 prompt_cache_key="k",
             ))
 
-    def test_primary_circuit_opens_then_fails_over_to_fallback(self):
+    def test_primary_exhausts_retry_budget_then_fails_over_to_fallback(self):
         attempts = {"primary": 0, "fallback": 0}
         logs = []
 
@@ -340,7 +340,7 @@ class LLMClientRetryTests(unittest.TestCase):
         ))
 
         self.assertEqual(result.text, "fallback-ok")
-        self.assertEqual(attempts, {"primary": 2, "fallback": 1})
+        self.assertEqual(attempts, {"primary": 3, "fallback": 1})
         self.assertEqual(logs[0][0][0], "llm_trace")
         self.assertEqual(logs[0][1]["meta"]["from_endpoint"], "primary")
         self.assertEqual(logs[0][1]["meta"]["to_endpoint"], "backup")
@@ -376,12 +376,124 @@ class LLMClientRetryTests(unittest.TestCase):
         self.assertIn("still slow", str(cm.exception))
         self.assertEqual(attempts["n"], 4)
 
+    def test_model_route_skips_channel_without_binding(self):
+        hosts = []
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            hosts.append(request.url.host)
+            return httpx.Response(200, content=_sse_completed("backup-only"))
+
+        transport = httpx.MockTransport(handler)
+        client = LLMClient(
+            endpoints=[
+                Endpoint(
+                    id="primary",
+                    label="Primary",
+                    base_url="https://primary.test/v1",
+                    api_key="sk-primary",
+                    priority=0,
+                    supported_models=frozenset({"m2"}),
+                ),
+                Endpoint(
+                    id="backup",
+                    label="Backup",
+                    base_url="https://fallback.test/v1",
+                    api_key="sk-fallback",
+                    priority=10,
+                    supported_models=frozenset({"m1"}),
+                ),
+            ],
+            http_client_factory=lambda: httpx.AsyncClient(transport=transport),
+            runtime=LLMRuntime(circuit_failure_threshold=99),
+        )
+
+        result = _run(client.complete_with_retry(
+            model="m1",
+            instructions="",
+            input_messages=[{"role": "user", "content": "?"}],
+            prompt_cache_key="k",
+        ))
+
+        self.assertEqual(result.text, "backup-only")
+        self.assertEqual(hosts, ["fallback.test"])
+
+    def test_model_priority_override_beats_default_channel_priority(self):
+        hosts = []
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            hosts.append(request.url.host)
+            return httpx.Response(200, content=_sse_completed("ok"))
+
+        transport = httpx.MockTransport(handler)
+        client = LLMClient(
+            endpoints=[
+                Endpoint(
+                    id="primary",
+                    label="Primary",
+                    base_url="https://primary.test/v1",
+                    api_key="sk-primary",
+                    priority=0,
+                    supported_models=frozenset({"m1"}),
+                ),
+                Endpoint(
+                    id="backup",
+                    label="Backup",
+                    base_url="https://fallback.test/v1",
+                    api_key="sk-fallback",
+                    priority=10,
+                    supported_models=frozenset({"m1"}),
+                    model_priority_overrides={"m1": -1},
+                ),
+            ],
+            http_client_factory=lambda: httpx.AsyncClient(transport=transport),
+            runtime=LLMRuntime(circuit_failure_threshold=99),
+        )
+
+        _run(client.complete_with_retry(
+            model="m1",
+            instructions="",
+            input_messages=[{"role": "user", "content": "?"}],
+            prompt_cache_key="k",
+        ))
+
+        self.assertEqual(hosts, ["fallback.test"])
+
+    def test_model_without_route_fails_before_network(self):
+        attempts = {"n": 0}
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            attempts["n"] += 1
+            return httpx.Response(200, content=_sse_completed("unexpected"))
+
+        transport = httpx.MockTransport(handler)
+        client = LLMClient(
+            endpoints=[
+                Endpoint(
+                    id="primary",
+                    label="Primary",
+                    base_url="https://primary.test/v1",
+                    api_key="sk-primary",
+                    supported_models=frozenset({"other"}),
+                ),
+            ],
+            http_client_factory=lambda: httpx.AsyncClient(transport=transport),
+        )
+
+        with self.assertRaisesRegex(LLMProtocolError, "model_has_no_route"):
+            _run(client.complete_with_retry(
+                model="m1",
+                instructions="",
+                input_messages=[{"role": "user", "content": "?"}],
+                prompt_cache_key="k",
+            ))
+        self.assertEqual(attempts["n"], 0)
+
 
 class LLMSharedRuntimeTests(unittest.IsolatedAsyncioTestCase):
     @staticmethod
-    def _request(client: LLMClient):
+    def _request(client: LLMClient, model: str = "m1"):
         return client.complete_with_retry(
-            model="m1",
+            model=model,
             instructions="",
             input_messages=[{"role": "user", "content": "?"}],
             prompt_cache_key="k",
@@ -408,8 +520,9 @@ class LLMSharedRuntimeTests(unittest.IsolatedAsyncioTestCase):
         ]
         results = await asyncio.gather(*(self._request(client) for client in clients))
 
-        endpoint_key = clients[0].endpoints[0].runtime_key
-        snapshot = runtime.snapshot(endpoint_key)
+        endpoint = clients[0].endpoints[0]
+        endpoint_key = endpoint.runtime_key
+        snapshot = runtime.snapshot(endpoint_key, circuit_key=endpoint.circuit_key("m1"))
         self.assertEqual([result.text for result in results], ["ok"] * 6)
         self.assertLessEqual(max_active, 2)
         self.assertLessEqual(snapshot["max_active_requests"], 2)
@@ -440,19 +553,210 @@ class LLMSharedRuntimeTests(unittest.IsolatedAsyncioTestCase):
             return_exceptions=True,
         )
 
-        endpoint_key = clients[0].endpoints[0].runtime_key
-        snapshot = runtime.snapshot(endpoint_key)
-        self.assertEqual(attempts, 2)
-        self.assertTrue(all(isinstance(result, LLMCircuitOpenError) for result in results))
+        endpoint = clients[0].endpoints[0]
+        endpoint_key = endpoint.runtime_key
+        snapshot = runtime.snapshot(endpoint_key, circuit_key=endpoint.circuit_key("m1"))
+        self.assertEqual(attempts, 6)
+        self.assertEqual(
+            sum(isinstance(result, LLMHttpError) for result in results),
+            2,
+        )
+        self.assertEqual(
+            sum(isinstance(result, LLMCircuitOpenError) for result in results),
+            1,
+        )
         self.assertEqual(snapshot["state"], "open")
         self.assertEqual(snapshot["circuit_opened"], 1)
-        self.assertGreaterEqual(snapshot["circuit_rejected"], 3)
+        self.assertGreaterEqual(snapshot["circuit_rejected"], 1)
         aggregate = runtime.snapshot_all()["aggregates"][0]
         self.assertEqual(aggregate["endpoint_id"], "primary")
         self.assertEqual(aggregate["model"], "m1")
         self.assertEqual(aggregate["cache_namespace"], "generic")
-        self.assertEqual(aggregate["http_statuses"], {"503": 2})
+        self.assertEqual(aggregate["http_statuses"], {"503": 6})
         self.assertEqual(aggregate["success_rate"], 0.0)
+
+    async def test_model_503_circuit_does_not_reject_other_models_on_same_endpoint(self):
+        runtime = LLMRuntime(
+            max_concurrent_requests=1,
+            circuit_failure_threshold=2,
+            circuit_cooldown_seconds=60,
+        )
+        attempts = {"bad": 0, "good": 0}
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            model = json.loads(request.content)["model"]
+            attempts[model] += 1
+            if model == "bad":
+                return httpx.Response(503, text="unsupported model")
+            return httpx.Response(200, content=_sse_completed("good-ok"))
+
+        client = _make_client(handler, max_attempts=3, runtime=runtime)
+        with self.assertRaises(LLMHttpError):
+            await self._request(client, "bad")
+
+        result = await self._request(client, "good")
+        endpoint = client.endpoints[0]
+        bad_snapshot = runtime.snapshot(
+            endpoint.runtime_key,
+            circuit_key=endpoint.circuit_key("bad"),
+        )
+        good_snapshot = runtime.snapshot(
+            endpoint.runtime_key,
+            circuit_key=endpoint.circuit_key("good"),
+        )
+
+        self.assertEqual(result.text, "good-ok")
+        self.assertEqual(attempts, {"bad": 3, "good": 1})
+        self.assertEqual(bad_snapshot["state"], "open")
+        self.assertEqual(good_snapshot["state"], "closed")
+        endpoint_snapshot = runtime.snapshot_all()["endpoints"][endpoint.runtime_key]
+        self.assertEqual(endpoint_snapshot["state"], "closed")
+        self.assertEqual(endpoint_snapshot["open_model_circuits"], 1)
+
+    async def test_cross_model_503_opens_transport_circuit_and_skips_channel(self):
+        runtime = LLMRuntime(
+            circuit_failure_threshold=99,
+            endpoint_failure_model_threshold=2,
+            circuit_cooldown_seconds=60,
+        )
+        primary_models = []
+        fallback_models = []
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            model = json.loads(request.content)["model"]
+            if request.url.host == "primary.test":
+                primary_models.append(model)
+                return httpx.Response(503, text="channel unavailable")
+            fallback_models.append(model)
+            return httpx.Response(200, content=_sse_completed(f"{model}-ok"))
+
+        transport = httpx.MockTransport(handler)
+        endpoints = [
+            Endpoint("primary", "Primary", "https://primary.test/v1", "sk-primary", priority=0),
+            Endpoint("backup", "Backup", "https://fallback.test/v1", "sk-backup", priority=10),
+        ]
+        client = LLMClient(
+            endpoints=endpoints,
+            max_attempts_per_endpoint=1,
+            http_client_factory=lambda: httpx.AsyncClient(transport=transport),
+            runtime=runtime,
+        )
+
+        self.assertEqual((await self._request(client, "bad-a")).text, "bad-a-ok")
+        self.assertEqual((await self._request(client, "bad-b")).text, "bad-b-ok")
+        self.assertEqual((await self._request(client, "good-c")).text, "good-c-ok")
+
+        self.assertEqual(primary_models, ["bad-a", "bad-b"])
+        self.assertEqual(fallback_models, ["bad-a", "bad-b", "good-c"])
+        primary_snapshot = runtime.snapshot_all()["endpoints"][endpoints[0].runtime_key]
+        self.assertEqual(primary_snapshot["transport_state"], "open")
+
+    async def test_network_failures_open_transport_circuit_for_later_models(self):
+        runtime = LLMRuntime(
+            circuit_failure_threshold=2,
+            circuit_cooldown_seconds=60,
+        )
+        primary_attempts = 0
+        fallback_models = []
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal primary_attempts
+            model = json.loads(request.content)["model"]
+            if request.url.host == "primary.test":
+                primary_attempts += 1
+                raise httpx.ConnectError("gateway offline", request=request)
+            fallback_models.append(model)
+            return httpx.Response(200, content=_sse_completed("fallback-ok"))
+
+        transport = httpx.MockTransport(handler)
+        endpoints = [
+            Endpoint("primary", "Primary", "https://primary.test/v1", "sk-primary", priority=0),
+            Endpoint("backup", "Backup", "https://fallback.test/v1", "sk-backup", priority=10),
+        ]
+        client = LLMClient(
+            endpoints=endpoints,
+            max_attempts_per_endpoint=2,
+            backoff_schedule=(0.0,),
+            http_client_factory=lambda: httpx.AsyncClient(transport=transport),
+            runtime=runtime,
+        )
+
+        await self._request(client, "m1")
+        await self._request(client, "m2")
+
+        self.assertEqual(primary_attempts, 2)
+        self.assertEqual(fallback_models, ["m1", "m2"])
+        primary_snapshot = runtime.snapshot_all()["endpoints"][endpoints[0].runtime_key]
+        self.assertEqual(primary_snapshot["transport_state"], "open")
+
+    async def test_transport_half_open_success_restores_channel(self):
+        now = [100.0]
+        runtime = LLMRuntime(
+            circuit_failure_threshold=2,
+            circuit_cooldown_seconds=30,
+            clock=lambda: now[0],
+        )
+        primary_attempts = 0
+        primary_recovered = False
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal primary_attempts
+            if request.url.host == "primary.test":
+                primary_attempts += 1
+                if not primary_recovered:
+                    raise httpx.ConnectError("offline", request=request)
+                return httpx.Response(200, content=_sse_completed("primary-ok"))
+            return httpx.Response(200, content=_sse_completed("backup-ok"))
+
+        transport = httpx.MockTransport(handler)
+        endpoint = Endpoint("primary", "Primary", "https://primary.test/v1", "sk-primary", priority=0)
+        client = LLMClient(
+            endpoints=[
+                endpoint,
+                Endpoint("backup", "Backup", "https://fallback.test/v1", "sk-backup", priority=10),
+            ],
+            max_attempts_per_endpoint=2,
+            backoff_schedule=(0.0,),
+            http_client_factory=lambda: httpx.AsyncClient(transport=transport),
+            runtime=runtime,
+        )
+
+        self.assertEqual((await self._request(client, "m1")).text, "backup-ok")
+        self.assertEqual(runtime.snapshot_all()["endpoints"][endpoint.runtime_key]["transport_state"], "open")
+
+        now[0] += 31
+        primary_recovered = True
+        self.assertEqual((await self._request(client, "m2")).text, "primary-ok")
+        self.assertEqual(runtime.snapshot_all()["endpoints"][endpoint.runtime_key]["transport_state"], "closed")
+
+    async def test_admitted_request_can_recover_after_circuit_opens_during_retries(self):
+        runtime = LLMRuntime(
+            max_concurrent_requests=1,
+            circuit_failure_threshold=2,
+            circuit_cooldown_seconds=30,
+        )
+        attempts = 0
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            if attempts <= 2:
+                return httpx.Response(503, text="overloaded")
+            return httpx.Response(200, content=_sse_completed("recovered"))
+
+        client = _make_client(handler, max_attempts=3, runtime=runtime)
+        result = await self._request(client)
+        endpoint = client.endpoints[0]
+
+        self.assertEqual(result.text, "recovered")
+        self.assertEqual(attempts, 3)
+        self.assertEqual(
+            runtime.snapshot(
+                endpoint.runtime_key,
+                circuit_key=endpoint.circuit_key("m1"),
+            )["state"],
+            "closed",
+        )
 
     async def test_cooldown_allows_one_half_open_probe_and_success_closes_circuit(self):
         now = [100.0]
@@ -467,22 +771,24 @@ class LLMSharedRuntimeTests(unittest.IsolatedAsyncioTestCase):
         async def handler(request: httpx.Request) -> httpx.Response:
             nonlocal attempts
             attempts += 1
-            if attempts <= 2:
+            if attempts <= 3:
                 return httpx.Response(503, text="overloaded")
             return httpx.Response(200, content=_sse_completed("recovered"))
 
         client = _make_client(handler, max_attempts=3, runtime=runtime)
-        with self.assertRaises(LLMCircuitOpenError):
+        with self.assertRaises(LLMHttpError):
             await self._request(client)
 
-        endpoint_key = client.endpoints[0].runtime_key
-        self.assertEqual(runtime.snapshot(endpoint_key)["state"], "open")
+        endpoint = client.endpoints[0]
+        endpoint_key = endpoint.runtime_key
+        circuit_key = endpoint.circuit_key("m1")
+        self.assertEqual(runtime.snapshot(endpoint_key, circuit_key=circuit_key)["state"], "open")
         now[0] += 31
 
         result = await self._request(client)
         self.assertEqual(result.text, "recovered")
-        self.assertEqual(attempts, 3)
-        self.assertEqual(runtime.snapshot(endpoint_key)["state"], "closed")
+        self.assertEqual(attempts, 4)
+        self.assertEqual(runtime.snapshot(endpoint_key, circuit_key=circuit_key)["state"], "closed")
 
     async def test_paused_game_aborts_while_waiting_for_shared_slot(self):
         runtime = LLMRuntime(max_concurrent_requests=1, circuit_failure_threshold=99)

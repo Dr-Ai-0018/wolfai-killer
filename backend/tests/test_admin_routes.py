@@ -21,16 +21,25 @@ from app.routers.admin import (
     create_admin_role,
     delete_admin_temper,
     delete_admin_rule_preset,
+    discover_gateway_models,
     get_admin_tactic_variables,
     get_admin_tactics,
     get_admin_roles,
     get_admin_rules,
     preview_admin_tactic,
     probe_gateway_endpoint,
+    update_gateway_model_channels,
     update_admin_rules,
     update_admin_role_prompt,
 )
-from app.schemas.requests import RoleCreateRequest, RolePromptUpdateRequest, RulesUpdateRequest, TacticPreviewRequest
+from app.schemas.requests import (
+    GatewayDiscoveryRequest,
+    GatewayModelChannelsUpdate,
+    RoleCreateRequest,
+    RolePromptUpdateRequest,
+    RulesUpdateRequest,
+    TacticPreviewRequest,
+)
 
 
 class AdminRoutesTests(unittest.TestCase):
@@ -57,7 +66,8 @@ class AdminRoutesTests(unittest.TestCase):
 
         payload = build_fetch_models_error_response(error)
 
-        self.assertEqual(payload, {"success": False, "message": "HTTP 401: unauthorized-body"})
+        self.assertEqual(payload, {"success": False, "message": "HTTP 401: 上游认证失败"})
+        self.assertNotIn("unauthorized-body", payload["message"])
 
     def test_build_god_mode_verify_response(self):
         self.assertEqual(
@@ -253,11 +263,19 @@ class AdminRoutesTests(unittest.TestCase):
 
     def test_gateway_endpoint_primary_happy_path(self):
         class FakeResponse:
+            status_code = 200
+
             def raise_for_status(self):
                 return None
 
             def json(self):
                 return {"data": [{"id": "m1"}]}
+
+        class FakeCompletionResponse:
+            status_code = 200
+
+            def json(self):
+                return {"output_text": "OK"}
 
         class FakeAsyncClient:
             def __init__(self, *args, **kwargs):
@@ -274,6 +292,11 @@ class AdminRoutesTests(unittest.TestCase):
                 self.headers = headers
                 return FakeResponse()
 
+            async def post(self, url, headers=None, json=None, timeout=None):
+                self.post_url = url
+                self.post_json = json
+                return FakeCompletionResponse()
+
         original = __import__("app.routers.admin", fromlist=["httpx"]).httpx.AsyncClient
         __import__("app.routers.admin", fromlist=["httpx"]).httpx.AsyncClient = FakeAsyncClient
         try:
@@ -282,16 +305,47 @@ class AdminRoutesTests(unittest.TestCase):
             payload = asyncio.run(probe_gateway_endpoint(
                 {"api_key": "sk-primary"},
                 {"id": "primary", "base_url": "https://primary.example/v1", "api_key_ref": "WEREWOLF_API_KEY"},
+                ["m1", "missing-model"],
             ))
         finally:
             __import__("app.routers.admin", fromlist=["httpx"]).httpx.AsyncClient = original
 
-        self.assertTrue(payload["success"])
+        self.assertFalse(payload["success"])
+        self.assertTrue(payload["catalog_reachable"])
+        self.assertIn("missing-model", payload["message"])
         self.assertEqual(payload["endpoint"], "primary")
         self.assertEqual(payload["model_ids"], ["m1"])
+        self.assertEqual(payload["configured_model_ids"], ["m1", "missing-model"])
+        self.assertEqual(payload["unsupported_configured_model_ids"], ["missing-model"])
+        self.assertFalse(payload["configuration_valid"])
+        self.assertEqual(payload["completion_successful_models"], ["m1"])
+        self.assertEqual(payload["completion_failed_models"], ["missing-model"])
+        self.assertFalse(payload["generation_valid"])
+        self.assertFalse(payload["gateway_valid"])
+        self.assertEqual(
+            payload["completion_probes"],
+            [
+                {
+                    "model": "m1",
+                    "success": True,
+                    "category": "ok",
+                    "status_code": 200,
+                    "content_nonempty": True,
+                },
+                {
+                    "model": "missing-model",
+                    "success": False,
+                    "category": "model_not_listed",
+                    "status_code": None,
+                    "content_nonempty": False,
+                },
+            ],
+        )
 
     def test_gateway_endpoint_fallback_happy_path(self):
         class FakeResponse:
+            status_code = 200
+
             def raise_for_status(self):
                 return None
 
@@ -311,6 +365,9 @@ class AdminRoutesTests(unittest.TestCase):
             async def get(self, url, headers=None):
                 return FakeResponse()
 
+            async def post(self, url, headers=None, json=None, timeout=None):
+                raise AssertionError("no configured models means no completion probe")
+
         original = __import__("app.routers.admin", fromlist=["httpx"]).httpx.AsyncClient
         __import__("app.routers.admin", fromlist=["httpx"]).httpx.AsyncClient = FakeAsyncClient
         try:
@@ -324,8 +381,76 @@ class AdminRoutesTests(unittest.TestCase):
             __import__("app.routers.admin", fromlist=["httpx"]).httpx.AsyncClient = original
 
         self.assertTrue(payload["success"])
+        self.assertTrue(payload["catalog_reachable"])
         self.assertEqual(payload["endpoint"], "backup")
         self.assertEqual(payload["model_ids"], ["backup-model"])
+        self.assertTrue(payload["configuration_valid"])
+        self.assertTrue(payload["generation_valid"])
+        self.assertTrue(payload["gateway_valid"])
+
+    def test_gateway_completion_classifies_retryable_503_without_exposing_body(self):
+        class FakeResponse:
+            status_code = 200
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return {"data": [{"id": "m1"}]}
+
+        class FakeCompletionResponse:
+            status_code = 503
+
+            def json(self):
+                return {"error": {"message": "secret upstream details"}}
+
+        class FakeAsyncClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+            async def get(self, url, headers=None):
+                return FakeResponse()
+
+            async def post(self, url, headers=None, json=None, timeout=None):
+                return FakeCompletionResponse()
+
+        admin_module = __import__("app.routers.admin", fromlist=["httpx"])
+        original = admin_module.httpx.AsyncClient
+        admin_module.httpx.AsyncClient = FakeAsyncClient
+        try:
+            payload = asyncio.run(probe_gateway_endpoint(
+                {},
+                {
+                    "id": "primary",
+                    "base_url": "https://primary.example/v1",
+                    "api_key": "sk-primary",
+                },
+                ["m1"],
+            ))
+        finally:
+            admin_module.httpx.AsyncClient = original
+
+        self.assertEqual(
+            payload["completion_probes"],
+            [{
+                "model": "m1",
+                "success": False,
+                "category": "retryable_server_error",
+                "status_code": 503,
+                "content_nonempty": False,
+            }],
+        )
+        self.assertFalse(payload["generation_valid"])
+        self.assertFalse(payload["success"])
+        self.assertTrue(payload["catalog_reachable"])
+        self.assertIn("m1", payload["message"])
+        self.assertNotIn("secret upstream details", str(payload))
 
     def test_gateway_endpoint_primary_timeout(self):
         class FakeAsyncClient:
@@ -380,6 +505,258 @@ class AdminRoutesTests(unittest.TestCase):
                 ))
         finally:
             __import__("app.routers.admin", fromlist=["httpx"]).httpx.AsyncClient = original
+
+    def test_gateway_discovery_success_persists_safe_snapshot(self):
+        admin_module = __import__("app.routers.admin", fromlist=["fetch_remote_model_ids"])
+
+        class FakeGameManager:
+            config = {
+                "models": ["m1"],
+                "api": {
+                    "api_key": "sk-super-secret",
+                    "primary": {
+                        "base_url": "https://primary.example/v1",
+                        "api_key_ref": "WEREWOLF_API_KEY",
+                    },
+                    "fallbacks": [],
+                },
+            }
+
+        async def fake_fetch_remote_model_ids(**_kwargs):
+            return ["m1", "m2"]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = pathlib.Path(tmp) / "config.yaml"
+            config_path.write_text("{}\n", encoding="utf-8")
+            original_fetch = admin_module.fetch_remote_model_ids
+            original_paths = admin_module.get_gateway_paths
+            admin_module.fetch_remote_model_ids = fake_fetch_remote_model_ids
+            admin_module.get_gateway_paths = lambda: (
+                str(pathlib.Path(tmp) / ".env"),
+                str(config_path),
+            )
+            try:
+                payload = asyncio.run(discover_gateway_models(
+                    "primary",
+                    GatewayDiscoveryRequest(),
+                    {},
+                    FakeGameManager(),
+                ))
+                written = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+            finally:
+                admin_module.fetch_remote_model_ids = original_fetch
+                admin_module.get_gateway_paths = original_paths
+
+        self.assertTrue(payload["success"])
+        self.assertEqual(payload["model_ids"], ["m1", "m2"])
+        self.assertEqual(payload["new_model_ids"], ["m2"])
+        self.assertEqual(payload["existing_model_ids"], ["m1"])
+        self.assertEqual(
+            written["llm_registry"]["discoveries"]["primary"]["model_ids"],
+            ["m1", "m2"],
+        )
+        self.assertNotIn("sk-super-secret", str(written))
+
+    def test_gateway_discovery_failure_does_not_report_models_as_missing(self):
+        admin_module = __import__("app.routers.admin", fromlist=["fetch_remote_model_ids"])
+
+        class FakeGameManager:
+            config = {
+                "models": ["m1"],
+                "api": {
+                    "api_key": "sk-test",
+                    "primary": {
+                        "base_url": "https://primary.example/v1",
+                        "api_key_ref": "WEREWOLF_API_KEY",
+                    },
+                    "fallbacks": [],
+                },
+                "llm_registry": {
+                    "models": [{"id": "m1", "enabled": True}],
+                    "endpoint_models": {"primary": ["m1"]},
+                    "priority_overrides": {},
+                    "discoveries": {
+                        "primary": {
+                            "success": True,
+                            "model_ids": ["m1", "m2"],
+                        }
+                    },
+                    "updated_at": "v1",
+                },
+            }
+
+        async def fake_fetch_remote_model_ids(**_kwargs):
+            raise httpx.ReadTimeout("slow")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = pathlib.Path(tmp) / "config.yaml"
+            config_path.write_text("{}\n", encoding="utf-8")
+            original_fetch = admin_module.fetch_remote_model_ids
+            original_paths = admin_module.get_gateway_paths
+            admin_module.fetch_remote_model_ids = fake_fetch_remote_model_ids
+            admin_module.get_gateway_paths = lambda: (
+                str(pathlib.Path(tmp) / ".env"),
+                str(config_path),
+            )
+            try:
+                payload = asyncio.run(discover_gateway_models(
+                    "primary",
+                    GatewayDiscoveryRequest(if_updated_at="v1"),
+                    {},
+                    FakeGameManager(),
+                ))
+            finally:
+                admin_module.fetch_remote_model_ids = original_fetch
+                admin_module.get_gateway_paths = original_paths
+
+        self.assertFalse(payload["success"])
+        self.assertEqual(payload["category"], "timeout")
+        self.assertEqual(payload["missing_upstream_model_ids"], [])
+        self.assertEqual(payload["missing_since_previous_model_ids"], [])
+        self.assertEqual(payload["configured_model_ids"], ["m1"])
+
+    def test_gateway_discovery_rejects_stale_version_before_upstream_call(self):
+        admin_module = __import__("app.routers.admin", fromlist=["fetch_remote_model_ids"])
+        calls = []
+
+        class FakeGameManager:
+            config = {
+                "models": ["m1"],
+                "api": {
+                    "api_key": "sk-test",
+                    "primary": {"base_url": "https://primary.example/v1"},
+                    "fallbacks": [],
+                },
+                "llm_registry": {
+                    "models": [{"id": "m1", "enabled": True}],
+                    "endpoint_models": {"primary": ["m1"]},
+                    "priority_overrides": {},
+                    "discoveries": {},
+                    "updated_at": "fresh",
+                },
+            }
+
+        async def fake_fetch_remote_model_ids(**_kwargs):
+            calls.append(True)
+            return ["m1"]
+
+        original_fetch = admin_module.fetch_remote_model_ids
+        admin_module.fetch_remote_model_ids = fake_fetch_remote_model_ids
+        try:
+            with self.assertRaises(HTTPException) as cm:
+                asyncio.run(discover_gateway_models(
+                    "primary",
+                    GatewayDiscoveryRequest(if_updated_at="stale"),
+                    {},
+                    FakeGameManager(),
+                ))
+        finally:
+            admin_module.fetch_remote_model_ids = original_fetch
+
+        self.assertEqual(cm.exception.status_code, 409)
+        self.assertEqual(calls, [])
+
+    def test_gateway_discovery_rechecks_version_after_slow_upstream_call(self):
+        admin_module = __import__("app.routers.admin", fromlist=["fetch_remote_model_ids"])
+
+        class FakeGameManager:
+            config = {
+                "models": ["m1"],
+                "api": {
+                    "api_key": "sk-test",
+                    "primary": {"base_url": "https://primary.example/v1"},
+                    "fallbacks": [],
+                },
+                "llm_registry": {
+                    "models": [{"id": "m1", "enabled": True}],
+                    "endpoint_models": {"primary": ["m1"]},
+                    "priority_overrides": {},
+                    "discoveries": {},
+                    "updated_at": "v1",
+                },
+            }
+
+        manager = FakeGameManager()
+
+        async def fake_fetch_remote_model_ids(**_kwargs):
+            manager.config["llm_registry"]["updated_at"] = "changed-during-probe"
+            return ["m1"]
+
+        original_fetch = admin_module.fetch_remote_model_ids
+        admin_module.fetch_remote_model_ids = fake_fetch_remote_model_ids
+        try:
+            with self.assertRaises(HTTPException) as cm:
+                asyncio.run(discover_gateway_models(
+                    "primary",
+                    GatewayDiscoveryRequest(if_updated_at="v1"),
+                    {},
+                    manager,
+                ))
+        finally:
+            admin_module.fetch_remote_model_ids = original_fetch
+
+        self.assertEqual(cm.exception.status_code, 409)
+        self.assertEqual(
+            manager.config["llm_registry"]["discoveries"],
+            {},
+        )
+
+    def test_gateway_discovery_unknown_endpoint_returns_404(self):
+        class FakeGameManager:
+            config = {
+                "models": ["m1"],
+                "api": {
+                    "api_key": "sk-test",
+                    "primary": {"base_url": "https://primary.example/v1"},
+                    "fallbacks": [],
+                },
+            }
+
+        with self.assertRaises(HTTPException) as cm:
+            asyncio.run(discover_gateway_models(
+                "missing",
+                GatewayDiscoveryRequest(),
+                {},
+                FakeGameManager(),
+            ))
+
+        self.assertEqual(cm.exception.status_code, 404)
+
+    def test_gateway_model_channels_unknown_model_or_channel_returns_404(self):
+        class FakeGameManager:
+            config = {
+                "models": ["m1"],
+                "api": {
+                    "api_key": "sk-test",
+                    "primary": {"base_url": "https://primary.example/v1"},
+                    "fallbacks": [],
+                },
+            }
+
+        normalize = lambda values: list(values)
+        with self.assertRaises(HTTPException) as unknown_channel:
+            asyncio.run(update_gateway_model_channels(
+                "m1",
+                GatewayModelChannelsUpdate(
+                    channels=[{"channel_id": "missing", "enabled": True}]
+                ),
+                {},
+                FakeGameManager(),
+                normalize,
+            ))
+        with self.assertRaises(HTTPException) as unknown_model:
+            asyncio.run(update_gateway_model_channels(
+                "missing",
+                GatewayModelChannelsUpdate(
+                    channels=[{"channel_id": "primary", "enabled": True}]
+                ),
+                {},
+                FakeGameManager(),
+                normalize,
+            ))
+
+        self.assertEqual(unknown_channel.exception.status_code, 404)
+        self.assertEqual(unknown_model.exception.status_code, 404)
 
 
 if __name__ == "__main__":

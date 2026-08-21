@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 
 from app.services.admin_config import ensure_gateway_config, resolve_api_key, resolve_endpoint_base_url
 from app.services.llm_client import Endpoint, LLMClient, get_process_llm_runtime
+from app.services.llm_registry import ensure_llm_registry
 from app.services.rules import ensure_rules_config
 from app.domain.catalog import (
     Camp,
@@ -356,6 +357,7 @@ class GameEngineBase:
         
         # LLM config
         api_config = ensure_gateway_config(config)
+        llm_registry = ensure_llm_registry(config)
         primary = api_config.get("primary", {})
         self.api_base_url = str(primary.get("base_url") or api_config.get("base_url", "https://api.killerbest.com")).rstrip("/")
         self.api_v1_base_url = self.api_base_url if self.api_base_url.endswith("/v1") else f"{self.api_base_url}/v1"
@@ -375,17 +377,32 @@ class GameEngineBase:
             circuit_failure_threshold=circuit_breaker.get("failure_threshold", 2),
             circuit_cooldown_seconds=circuit_breaker.get("cooldown_seconds", 30.0),
             half_open_max_probes=circuit_breaker.get("half_open_max_probes", 1),
+            endpoint_failure_model_threshold=circuit_breaker.get("endpoint_failure_model_threshold", 2),
+            endpoint_failure_window_seconds=circuit_breaker.get("endpoint_failure_window_seconds", 15.0),
         )
-        endpoints = [
-            Endpoint(
+        endpoints = []
+        primary_base_url = resolve_endpoint_base_url(primary)
+        if (
+            primary.get("active", True)
+            and primary_base_url
+            and self.api_key
+        ):
+            endpoints.append(Endpoint(
                 id="primary",
-                label="Primary",
-                base_url=primary.get("base_url", self.api_base_url),
+                label=str(primary.get("label") or "Primary"),
+                base_url=primary_base_url,
                 api_key=self.api_key,
-                priority=0,
-                active=True,
-            )
-        ]
+                priority=int(primary.get("priority", 0) or 0),
+                active=bool(primary.get("active", True)),
+                supported_models=frozenset(
+                    llm_registry.get("endpoint_models", {}).get("primary", [])
+                ),
+                model_priority_overrides={
+                    model_id: int(overrides["primary"])
+                    for model_id, overrides in llm_registry.get("priority_overrides", {}).items()
+                    if isinstance(overrides, dict) and "primary" in overrides
+                },
+            ))
         for item in api_config.get("fallbacks", []):
             if not item.get("active", True):
                 continue
@@ -401,6 +418,14 @@ class GameEngineBase:
                     api_key=fallback_api_key,
                     priority=int(item.get("priority", 0) or 0),
                     active=bool(item.get("active", True)),
+                    supported_models=frozenset(
+                        llm_registry.get("endpoint_models", {}).get(str(item.get("id", "")), [])
+                    ),
+                    model_priority_overrides={
+                        model_id: int(overrides[str(item.get("id", ""))])
+                        for model_id, overrides in llm_registry.get("priority_overrides", {}).items()
+                        if isinstance(overrides, dict) and str(item.get("id", "")) in overrides
+                    },
                 )
             )
 

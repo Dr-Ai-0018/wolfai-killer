@@ -84,6 +84,43 @@ class EngineLLMFailureLogTests(unittest.TestCase):
         self.assertEqual(engine.llm_client.endpoints[1].base_url, "https://secondary.example/v1")
         self.assertNotIn("sk-secondary", repr(config))
 
+    def test_incomplete_primary_is_excluded_when_fallback_is_routable(self):
+        config = {
+            "models": ["gpt-test"],
+            "api": {
+                "primary": {
+                    "base_url": "https://primary.example/v1",
+                    "api_key_ref": "TEST_MISSING_PRIMARY_KEY",
+                    "priority": 20,
+                    "active": True,
+                },
+                "fallbacks": [{
+                    "id": "secondary",
+                    "label": "Secondary",
+                    "base_url_ref": "TEST_ONLY_FALLBACK_URL",
+                    "api_key_ref": "TEST_ONLY_FALLBACK_KEY",
+                    "priority": 10,
+                    "active": True,
+                }],
+            },
+        }
+        with mock.patch.dict(
+            os.environ,
+            {
+                "TEST_ONLY_FALLBACK_URL": "https://secondary.example/v1",
+                "TEST_ONLY_FALLBACK_KEY": "sk-secondary",
+            },
+            clear=False,
+        ):
+            os.environ.pop("TEST_MISSING_PRIMARY_KEY", None)
+            engine = GameEngine("fallback-only", config)
+
+        self.assertEqual(
+            [endpoint.id for endpoint in engine.llm_client.endpoints],
+            ["secondary"],
+        )
+        self.assertEqual(engine.llm_client.endpoints[0].priority, 10)
+
     def test_timeout_writes_llm_failure_log(self):
         engine = _build_engine()
         engine.llm_client.complete_with_retry = AsyncMock(

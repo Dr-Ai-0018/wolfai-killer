@@ -19,6 +19,7 @@ from app.services.admin_config import (
     resolve_api_key,
     resolve_endpoint_base_url,
     update_admin_config_state,
+    upsert_fallback_gateway,
 )
 
 
@@ -52,16 +53,19 @@ class AdminConfigTests(unittest.IsolatedAsyncioTestCase):
             config_path.write_text("models:\n  - old-model\n", encoding="utf-8")
             game_config = {}
 
-            update_admin_config_state(
-                game_config=game_config,
-                env_path=env_path,
-                config_path=str(config_path),
-                api_url="https://example.com",
-                api_key="sk-test",
-                requested_model_ids=["m1", {"id": "m2"}, "m1"],
-                normalize_model_ids=lambda raw: ["m1", "m2"],
-                set_key_fn=fake_set_key,
-            )
+            with mock.patch.dict(os.environ, {}, clear=False):
+                update_admin_config_state(
+                    game_config=game_config,
+                    env_path=env_path,
+                    config_path=str(config_path),
+                    api_url="https://example.com",
+                    api_key="sk-test",
+                    requested_model_ids=["m1", {"id": "m2"}, "m1"],
+                    normalize_model_ids=lambda raw: ["m1", "m2"],
+                    set_key_fn=fake_set_key,
+                )
+                self.assertEqual(os.environ["WEREWOLF_API_KEY"], "sk-test")
+                self.assertEqual(os.environ["WEREWOLF_API_BASE_URL"], "https://example.com/v1")
 
             self.assertEqual(game_config["api"]["base_url"], "https://example.com/v1")
             self.assertEqual(game_config["api"]["primary"]["base_url"], "https://example.com/v1")
@@ -123,6 +127,41 @@ class AdminConfigTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("sk-secondary", repr(fallback))
             self.assertEqual(payload["api_key_masked"], "***dary")
             self.assertTrue(payload["base_url_configured"])
+
+    def test_fallback_key_is_available_to_current_process_immediately(self):
+        calls = []
+
+        def fake_set_key(path, key, value):
+            calls.append((path, key, value))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_path = str(pathlib.Path(tmpdir) / ".env")
+            config_path = pathlib.Path(tmpdir) / "config.yaml"
+            config_path.write_text("{}\n", encoding="utf-8")
+            game_config = {"api": {"fallbacks": []}}
+            with mock.patch.dict(os.environ, {}, clear=False):
+                target = upsert_fallback_gateway(
+                    game_config=game_config,
+                    env_path=env_path,
+                    config_path=str(config_path),
+                    fallback_id=None,
+                    label="Secondary",
+                    base_url="https://secondary.example/v1",
+                    api_key="sk-secondary",
+                    priority=10,
+                    active=True,
+                    if_updated_at=None,
+                    set_key_fn=fake_set_key,
+                )
+                key_ref = target["api_key_ref"]
+                self.assertEqual(os.environ[key_ref], "sk-secondary")
+                self.assertEqual(
+                    resolve_api_key(game_config["api"], target),
+                    "sk-secondary",
+                )
+
+        self.assertIn((env_path, key_ref, "sk-secondary"), calls)
+        self.assertNotIn("sk-secondary", repr(target))
 
     async def test_fetch_remote_model_ids_uses_existing_key_and_parses_payload(self):
         class FakeResponse:

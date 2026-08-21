@@ -4,6 +4,7 @@
 
 import os
 import secrets
+import time
 from datetime import UTC, date, datetime
 from typing import Any, Dict, List, Optional
 
@@ -18,6 +19,7 @@ from app.services.admin_config import (
     ensure_gateway_config,
     fetch_remote_model_ids,
     resolve_api_key,
+    resolve_endpoint_base_url,
     update_admin_config_state,
     update_primary_gateway,
     upsert_fallback_gateway,
@@ -32,7 +34,11 @@ from app.schemas.requests import (
     ArchiveDeleteRequest,
     ArchiveTagRequest,
     FetchModelsRequest,
+    GatewayDiscoveryRequest,
+    GatewayEndpointModelsUpdate,
     GatewayFallbackUpsert,
+    GatewayModelCatalogUpdate,
+    GatewayModelChannelsUpdate,
     GatewayPrimaryUpdate,
     PresetCreateRequest,
     PresetUpdateRequest,
@@ -67,7 +73,17 @@ from app.services.archives_service import (
 )
 from app.services import catalog_admin, portrait_service, prompt_repo
 from app.services.lookups import build_stats_overview_payload, get_stats_game_detail_or_404
-from app.services.llm_client import LLMError
+from app.services.llm_client import LLMError, extract_response_text
+from app.services.llm_registry import (
+    check_registry_version,
+    ensure_llm_registry,
+    record_discovery,
+    set_endpoint_models,
+    set_model_channels,
+    soft_delete_model,
+    upsert_models,
+    write_llm_registry_config,
+)
 from app.services.prompt_repo import PromptRenderError
 from app.services.recovery_admin import (
     apply_recovery_action,
@@ -141,13 +157,26 @@ def build_fetch_models_success_response(model_ids: List[str]) -> Dict[str, Any]:
 
 
 def build_fetch_models_error_response(error: Exception) -> Dict[str, Any]:
-    """构建远程模型拉取失败响应。"""
+    """构建不包含上游正文、URL 或凭据的远程模型拉取失败响应。"""
     if isinstance(error, ValueError):
         message = str(error)
     elif isinstance(error, httpx.HTTPStatusError):
-        message = f"HTTP {error.response.status_code}: {error.response.text[:200]}"
+        status_code = error.response.status_code
+        if status_code in (401, 403):
+            category = "上游认证失败"
+        elif status_code in (408, 425, 429):
+            category = "上游暂时限流"
+        elif status_code >= 500:
+            category = "上游服务暂时不可用"
+        else:
+            category = "上游请求被拒绝"
+        message = f"HTTP {status_code}: {category}"
+    elif isinstance(error, httpx.TimeoutException):
+        message = "请求超时"
+    elif isinstance(error, httpx.RequestError):
+        message = "网络连接失败"
     else:
-        message = str(error)
+        message = "远程模型获取失败"
     return {"success": False, "message": message}
 
 
@@ -155,7 +184,11 @@ def get_gateway_paths() -> tuple[str, str]:
     return os.path.join(BACKEND_DIR, ".env"), os.path.join(BACKEND_DIR, "config.yaml")
 
 
-async def probe_gateway_endpoint(api_config: Dict[str, Any], endpoint: Dict[str, Any]) -> Dict[str, Any]:
+async def probe_gateway_endpoint(
+    api_config: Dict[str, Any],
+    endpoint: Dict[str, Any],
+    configured_model_ids: Optional[List[str]] = None,
+) -> Dict[str, Any]:
     base_url = str(endpoint.get("base_url") or "").rstrip("/")
     api_key = resolve_api_key(api_config, endpoint)
     if not base_url:
@@ -163,20 +196,142 @@ async def probe_gateway_endpoint(api_config: Dict[str, Any], endpoint: Dict[str,
     if not api_key:
         raise ValueError("API Key 未配置")
     url = base_url if base_url.endswith("/v1") else f"{base_url}/v1"
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
     async with httpx.AsyncClient(timeout=10) as client:
         resp = await client.get(
             f"{url}/models",
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
+            headers=headers,
         )
         resp.raise_for_status()
         data = resp.json()
-    model_ids = []
-    if isinstance(data, dict) and isinstance(data.get("data"), list):
-        model_ids = [item.get("id") for item in data["data"] if isinstance(item, dict) and item.get("id")]
-    return {"success": True, "endpoint": endpoint.get("id", "primary"), "model_ids": model_ids, "total": len(model_ids)}
+        model_ids = []
+        if isinstance(data, dict) and isinstance(data.get("data"), list):
+            model_ids = [item.get("id") for item in data["data"] if isinstance(item, dict) and item.get("id")]
+        configured_models = list(dict.fromkeys(configured_model_ids or []))
+        unsupported_models = [model for model in configured_models if model not in model_ids]
+        completion_probes = []
+        for model in configured_models:
+            if model in unsupported_models:
+                completion_probes.append({
+                    "model": model,
+                    "success": False,
+                    "category": "model_not_listed",
+                    "status_code": None,
+                    "content_nonempty": False,
+                })
+                continue
+            completion_probes.append(
+                await probe_gateway_completion(client, url, headers, model)
+            )
+    completion_failed_models = [
+        item["model"] for item in completion_probes if not item["success"]
+    ]
+    gateway_valid = not unsupported_models and not completion_failed_models
+    if unsupported_models:
+        message = f"配置模型不受支持：{', '.join(unsupported_models)}"
+    elif completion_failed_models:
+        message = f"真实生成探测失败：{', '.join(completion_failed_models)}"
+    else:
+        message = "模型目录与真实生成探测通过"
+    return {
+        "success": gateway_valid,
+        "message": message,
+        "catalog_reachable": True,
+        "endpoint": endpoint.get("id", "primary"),
+        "model_ids": model_ids,
+        "total": len(model_ids),
+        "configured_model_ids": configured_models,
+        "unsupported_configured_model_ids": unsupported_models,
+        "configuration_valid": not unsupported_models,
+        "completion_probes": completion_probes,
+        "completion_successful_models": [
+            item["model"] for item in completion_probes if item["success"]
+        ],
+        "completion_failed_models": completion_failed_models,
+        "generation_valid": not completion_failed_models,
+        "gateway_valid": gateway_valid,
+    }
+
+
+def get_gateway_endpoint_config(api_config: Dict[str, Any], endpoint_id: str) -> Dict[str, Any]:
+    if endpoint_id == "primary":
+        endpoint = dict(api_config["primary"])
+        endpoint["id"] = "primary"
+        endpoint.setdefault("label", "主渠道")
+        endpoint.setdefault("priority", 0)
+        endpoint.setdefault("active", True)
+        return endpoint
+    endpoint = next(
+        (dict(item) for item in api_config.get("fallbacks", []) if item.get("id") == endpoint_id),
+        None,
+    )
+    if endpoint is None:
+        raise KeyError(endpoint_id)
+    return endpoint
+
+
+async def probe_gateway_completion(
+    client: httpx.AsyncClient,
+    api_v1_url: str,
+    headers: Dict[str, str],
+    model: str,
+) -> Dict[str, Any]:
+    """Run one minimal real Responses probe without exposing prompt or error body."""
+
+    base_result = {
+        "model": model,
+        "success": False,
+        "category": "unknown_error",
+        "status_code": None,
+        "content_nonempty": False,
+    }
+    try:
+        response = await client.post(
+            f"{api_v1_url}/responses",
+            headers=headers,
+            json={
+                "model": model,
+                "instructions": "Return exactly OK.",
+                "input": [{"role": "user", "content": "Health check."}],
+                "temperature": 0,
+                "max_output_tokens": 8,
+                "stream": False,
+                "store": False,
+            },
+            timeout=20,
+        )
+    except httpx.TimeoutException:
+        return {**base_result, "category": "timeout"}
+    except httpx.RequestError:
+        return {**base_result, "category": "network_error"}
+
+    status_code = response.status_code
+    if status_code in (401, 403):
+        return {**base_result, "category": "authentication_error", "status_code": status_code}
+    if status_code in (408, 425, 429):
+        return {**base_result, "category": "retryable_client_error", "status_code": status_code}
+    if status_code >= 500:
+        return {**base_result, "category": "retryable_server_error", "status_code": status_code}
+    if status_code >= 400:
+        return {**base_result, "category": "request_rejected", "status_code": status_code}
+
+    try:
+        payload = response.json()
+    except (TypeError, ValueError):
+        return {**base_result, "category": "invalid_response", "status_code": status_code}
+    content_nonempty = bool(
+        extract_response_text(payload) if isinstance(payload, dict) else ""
+    )
+    return {
+        **base_result,
+        "success": content_nonempty,
+        "category": "ok" if content_nonempty else "empty_response",
+        "status_code": status_code,
+        "content_nonempty": content_nonempty,
+    }
 
 
 def build_god_mode_verify_response(password: str, expected_password: Optional[str]) -> Dict[str, Any]:
@@ -424,25 +579,225 @@ async def test_gateway(
     endpoint_id: str,
     _: dict = Depends(get_current_admin),
     game_manager = Depends(get_game_manager),
+    normalize_model_ids = Depends(get_normalize_model_ids),
 ):
     api_config = ensure_gateway_config(game_manager.config)
-    if endpoint_id == "primary":
-        endpoint = dict(api_config["primary"])
-        endpoint["id"] = "primary"
-    else:
-        endpoint = next((item for item in api_config.get("fallbacks", []) if item.get("id") == endpoint_id), None)
-        if endpoint is None:
-            raise HTTPException(status_code=404, detail="渠道不存在")
     try:
-        return await probe_gateway_endpoint(api_config, endpoint)
+        endpoint = get_gateway_endpoint_config(api_config, endpoint_id)
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail="渠道不存在") from error
+    try:
+        return await probe_gateway_endpoint(
+            api_config,
+            endpoint,
+            normalize_model_ids(game_manager.config.get("models", [])),
+        )
     except ValueError as e:
         return {"success": False, "message": str(e)}
     except httpx.TimeoutException:
         return {"success": False, "message": "请求超时"}
     except httpx.HTTPStatusError as e:
         return build_fetch_models_error_response(e)
-    except Exception as e:
-        return {"success": False, "message": str(e)}
+    except httpx.RequestError:
+        return {"success": False, "message": "网络连接失败"}
+    except Exception:
+        return {"success": False, "message": "渠道试通失败"}
+
+
+@router.post("/gateway/endpoints/{endpoint_id}/models/discover")
+async def discover_gateway_models(
+    endpoint_id: str,
+    request: GatewayDiscoveryRequest = Body(default_factory=GatewayDiscoveryRequest),
+    _: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+):
+    """从已保存渠道获取模型并保存最新安全快照。"""
+
+    api_config = ensure_gateway_config(game_manager.config)
+    registry = ensure_llm_registry(game_manager.config)
+    try:
+        check_registry_version(registry, request.if_updated_at)
+        endpoint = get_gateway_endpoint_config(api_config, endpoint_id)
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail="渠道不存在") from error
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+    base_url = resolve_endpoint_base_url(endpoint)
+    api_key = resolve_api_key(api_config, endpoint)
+    started = time.monotonic()
+    success = False
+    category = "unknown_error"
+    model_ids: List[str] = []
+    status_code: Optional[int] = None
+    try:
+        model_ids = await fetch_remote_model_ids(
+            api_config=api_config,
+            api_url=base_url,
+            api_key=api_key,
+            async_client_cls=httpx.AsyncClient,
+        )
+        success = True
+        category = "success"
+    except ValueError:
+        category = "configuration_error"
+    except httpx.TimeoutException:
+        category = "timeout"
+    except httpx.RequestError:
+        category = "network_error"
+    except httpx.HTTPStatusError as error:
+        status_code = error.response.status_code
+        category = (
+            "authentication_error"
+            if status_code in (401, 403)
+            else "upstream_error"
+        )
+    except Exception:
+        category = "unknown_error"
+
+    try:
+        snapshot = record_discovery(
+            game_manager.config,
+            endpoint_id=endpoint_id,
+            success=success,
+            model_ids=model_ids,
+            duration_ms=(time.monotonic() - started) * 1000,
+            category=category,
+            if_updated_at=request.if_updated_at,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    _, config_path = get_gateway_paths()
+    write_llm_registry_config(config_path, game_manager.config)
+    return {
+        **snapshot,
+        "endpoint_label": endpoint.get("label") or endpoint_id,
+        "status_code": status_code,
+        "configured_model_ids": list(
+            ensure_llm_registry(game_manager.config)["endpoint_models"].get(endpoint_id, [])
+        ),
+    }
+
+
+@router.put("/gateway/endpoints/{endpoint_id}/models")
+async def update_gateway_endpoint_models(
+    endpoint_id: str,
+    request: GatewayEndpointModelsUpdate,
+    _: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+    normalize_model_ids = Depends(get_normalize_model_ids),
+):
+    api_config = ensure_gateway_config(game_manager.config)
+    try:
+        get_gateway_endpoint_config(api_config, endpoint_id)
+        set_endpoint_models(
+            game_manager.config,
+            endpoint_id=endpoint_id,
+            model_ids=request.model_ids,
+            if_updated_at=request.if_updated_at,
+            publish_new=request.publish_new,
+        )
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail="渠道不存在") from error
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    _, config_path = get_gateway_paths()
+    write_llm_registry_config(config_path, game_manager.config)
+    return build_gateway_payload(
+        game_manager.config,
+        normalize_model_ids(game_manager.config.get("models", [])),
+    )
+
+
+@router.put("/gateway/model-catalog")
+async def update_gateway_model_catalog(
+    request: GatewayModelCatalogUpdate,
+    _: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+    normalize_model_ids = Depends(get_normalize_model_ids),
+):
+    try:
+        upsert_models(
+            game_manager.config,
+            models=request.models,
+            if_updated_at=request.if_updated_at,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    _, config_path = get_gateway_paths()
+    write_llm_registry_config(config_path, game_manager.config)
+    return build_gateway_payload(
+        game_manager.config,
+        normalize_model_ids(game_manager.config.get("models", [])),
+    )
+
+
+@router.delete("/gateway/models/{model_id}")
+async def delete_gateway_model(
+    model_id: str,
+    if_updated_at: Optional[str] = Query(default=None),
+    _: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+    normalize_model_ids = Depends(get_normalize_model_ids),
+):
+    try:
+        soft_delete_model(
+            game_manager.config,
+            model_id=model_id,
+            if_updated_at=if_updated_at,
+        )
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail="模型不存在") from error
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    _, config_path = get_gateway_paths()
+    write_llm_registry_config(config_path, game_manager.config)
+    return build_gateway_payload(
+        game_manager.config,
+        normalize_model_ids(game_manager.config.get("models", [])),
+    )
+
+
+@router.put("/gateway/models/{model_id}/channels")
+async def update_gateway_model_channels(
+    model_id: str,
+    request: GatewayModelChannelsUpdate,
+    _: dict = Depends(get_current_admin),
+    game_manager = Depends(get_game_manager),
+    normalize_model_ids = Depends(get_normalize_model_ids),
+):
+    try:
+        known_channel_ids = {
+            item["id"]
+            for item in build_gateway_payload(
+                game_manager.config,
+                normalize_model_ids(game_manager.config.get("models", [])),
+            )["channels"]
+        }
+        requested_channel_ids = {
+            str(item.get("channel_id") or "")
+            for item in request.channels
+            if item.get("enabled", True)
+        }
+        unknown = sorted(requested_channel_ids - known_channel_ids)
+        if unknown:
+            raise KeyError(", ".join(unknown))
+        set_model_channels(
+            game_manager.config,
+            model_id=model_id,
+            channels=request.channels,
+            if_updated_at=request.if_updated_at,
+        )
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail=f"模型或渠道不存在：{str(error).strip(chr(39))}") from error
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    _, config_path = get_gateway_paths()
+    write_llm_registry_config(config_path, game_manager.config)
+    return build_gateway_payload(
+        game_manager.config,
+        normalize_model_ids(game_manager.config.get("models", [])),
+    )
 
 
 # ---------- 司二 · roles / 司三 · tempers ----------

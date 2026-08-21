@@ -95,6 +95,8 @@ class Endpoint:
     api_key: str
     priority: int = 0
     active: bool = True
+    supported_models: Optional[frozenset[str]] = None
+    model_priority_overrides: Dict[str, int] = field(default_factory=dict, compare=False)
 
     @property
     def api_v1_base_url(self) -> str:
@@ -104,6 +106,16 @@ class Endpoint:
     @property
     def runtime_key(self) -> str:
         return f"{self.id}|{self.api_v1_base_url}"
+
+    def circuit_key(self, model: str) -> str:
+        """HTTP/model faults are isolated so one unsupported model cannot poison an endpoint."""
+        return f"{self.runtime_key}|model={model}"
+
+    def supports_model(self, model: str) -> bool:
+        return self.supported_models is None or model in self.supported_models
+
+    def priority_for(self, model: str) -> int:
+        return int(self.model_priority_overrides.get(model, self.priority))
 
 
 @dataclass
@@ -166,16 +178,23 @@ class LLMRuntime:
         circuit_failure_threshold: int = 2,
         circuit_cooldown_seconds: float = 30.0,
         half_open_max_probes: int = 1,
+        endpoint_failure_model_threshold: int = 2,
+        endpoint_failure_window_seconds: float = 15.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.max_concurrent_requests = max(1, int(max_concurrent_requests))
         self.circuit_failure_threshold = max(1, int(circuit_failure_threshold))
         self.circuit_cooldown_seconds = max(0.0, float(circuit_cooldown_seconds))
         self.half_open_max_probes = max(1, int(half_open_max_probes))
+        self.endpoint_failure_model_threshold = max(2, int(endpoint_failure_model_threshold))
+        self.endpoint_failure_window_seconds = max(1.0, float(endpoint_failure_window_seconds))
         self._clock = clock
         self._lock = threading.Lock()
         self._semaphores: Dict[asyncio.AbstractEventLoop, asyncio.Semaphore] = {}
         self._circuits: Dict[str, _CircuitState] = {}
+        self._circuit_endpoints: Dict[str, str] = {}
+        self._endpoint_circuits: Dict[str, _CircuitState] = {}
+        self._endpoint_failure_models: Dict[str, Dict[str, float]] = {}
         self._metrics: Dict[str, _RuntimeMetrics] = {}
         self._aggregates: Dict[tuple[str, str, str], _AggregateMetrics] = {}
 
@@ -186,6 +205,8 @@ class LLMRuntime:
         circuit_failure_threshold: int,
         circuit_cooldown_seconds: float,
         half_open_max_probes: int = 1,
+        endpoint_failure_model_threshold: int = 2,
+        endpoint_failure_window_seconds: float = 15.0,
     ) -> None:
         """启动阶段刷新策略；不会清空已经积累的熔断状态。"""
         with self._lock:
@@ -193,6 +214,8 @@ class LLMRuntime:
             self.circuit_failure_threshold = max(1, int(circuit_failure_threshold))
             self.circuit_cooldown_seconds = max(0.0, float(circuit_cooldown_seconds))
             self.half_open_max_probes = max(1, int(half_open_max_probes))
+            self.endpoint_failure_model_threshold = max(2, int(endpoint_failure_model_threshold))
+            self.endpoint_failure_window_seconds = max(1.0, float(endpoint_failure_window_seconds))
 
     def _semaphore_for_running_loop(self) -> asyncio.Semaphore:
         loop = asyncio.get_running_loop()
@@ -238,10 +261,18 @@ class LLMRuntime:
             metrics.active_requests = max(0, metrics.active_requests - 1)
         semaphore.release()
 
-    def begin_endpoint_request(self, endpoint_key: str) -> tuple[bool, str]:
+    def begin_endpoint_request(
+        self,
+        endpoint_key: str,
+        *,
+        circuit_key: Optional[str] = None,
+    ) -> tuple[bool, str]:
         now = self._clock()
+        selected_circuit_key = circuit_key or endpoint_key
         with self._lock:
-            circuit = self._circuits.setdefault(endpoint_key, _CircuitState())
+            self._circuit_endpoints[selected_circuit_key] = endpoint_key
+            circuit = self._circuits.setdefault(selected_circuit_key, _CircuitState())
+            endpoint_circuit = self._endpoint_circuits.setdefault(endpoint_key, _CircuitState())
             metrics = self._metrics_for(endpoint_key)
             if circuit.state == "open":
                 if now - circuit.opened_at < self.circuit_cooldown_seconds:
@@ -254,21 +285,57 @@ class LLMRuntime:
                     metrics.circuit_rejected += 1
                     return False, "half_open"
                 circuit.half_open_in_flight += 1
+            if endpoint_circuit.state == "open":
+                if now - endpoint_circuit.opened_at < self.circuit_cooldown_seconds:
+                    if circuit.state == "half_open":
+                        circuit.half_open_in_flight = max(0, circuit.half_open_in_flight - 1)
+                    metrics.circuit_rejected += 1
+                    return False, "endpoint_open"
+                endpoint_circuit.state = "half_open"
+                endpoint_circuit.half_open_in_flight = 0
+            if endpoint_circuit.state == "half_open":
+                if endpoint_circuit.half_open_in_flight >= self.half_open_max_probes:
+                    if circuit.state == "half_open":
+                        circuit.half_open_in_flight = max(0, circuit.half_open_in_flight - 1)
+                    metrics.circuit_rejected += 1
+                    return False, "endpoint_half_open"
+                endpoint_circuit.half_open_in_flight += 1
             metrics.outbound_requests += 1
             return True, circuit.state
 
-    def record_success(self, endpoint_key: str) -> None:
+    def record_retry_request(self, endpoint_key: str) -> None:
+        """Count an admitted logical request's retry without re-checking its circuit.
+
+        Once the first attempt has passed the circuit gate, that same caller must
+        be allowed to exhaust its configured retry budget. Newly arriving logical
+        requests still go through ``begin_endpoint_request`` and can be rejected
+        after the model circuit opens.
+        """
         with self._lock:
-            circuit = self._circuits.setdefault(endpoint_key, _CircuitState())
+            self._metrics_for(endpoint_key).outbound_requests += 1
+
+    def record_success(self, circuit_key: str) -> None:
+        with self._lock:
+            circuit = self._circuits.setdefault(circuit_key, _CircuitState())
             circuit.state = "closed"
             circuit.consecutive_failures = 0
             circuit.opened_at = 0.0
             circuit.half_open_in_flight = 0
+            endpoint_key = self._circuit_endpoints.get(circuit_key)
+            if endpoint_key:
+                endpoint_circuit = self._endpoint_circuits.setdefault(endpoint_key, _CircuitState())
+                endpoint_circuit.state = "closed"
+                endpoint_circuit.consecutive_failures = 0
+                endpoint_circuit.opened_at = 0.0
+                endpoint_circuit.half_open_in_flight = 0
+                self._endpoint_failure_models.pop(endpoint_key, None)
 
-    def record_failure(self, endpoint_key: str) -> bool:
+    def record_failure(self, endpoint_key: str, *, circuit_key: Optional[str] = None) -> bool:
         now = self._clock()
+        selected_circuit_key = circuit_key or endpoint_key
         with self._lock:
-            circuit = self._circuits.setdefault(endpoint_key, _CircuitState())
+            self._circuit_endpoints[selected_circuit_key] = endpoint_key
+            circuit = self._circuits.setdefault(selected_circuit_key, _CircuitState())
             metrics = self._metrics_for(endpoint_key)
             if circuit.state == "half_open":
                 circuit.state = "open"
@@ -287,18 +354,86 @@ class LLMRuntime:
                 return True
             return False
 
-    def record_inconclusive_probe(self, endpoint_key: str) -> None:
+    def record_inconclusive_probe(self, circuit_key: str) -> None:
         """取消或非熔断类错误不能把 half-open 卡在探测占用态。"""
         with self._lock:
-            circuit = self._circuits.setdefault(endpoint_key, _CircuitState())
+            circuit = self._circuits.setdefault(circuit_key, _CircuitState())
             if circuit.state == "half_open":
                 circuit.state = "open"
                 circuit.opened_at = self._clock()
                 circuit.half_open_in_flight = 0
 
-    def snapshot(self, endpoint_key: str) -> Dict[str, Any]:
+    def record_endpoint_transport_failure(
+        self,
+        endpoint_key: str,
+        model: str,
+        error: BaseException,
+    ) -> bool:
+        """记录渠道整体故障证据。
+
+        网络/超时及 502/504 可由同一模型的连续失败触发；503 只有在短窗口
+        内跨多个不同模型出现时才打开渠道层，避免不支持型号污染整个渠道。
+        """
+
+        now = self._clock()
+        direct_transport_failure = isinstance(error, (LLMTimeoutError, LLMNetworkError))
+        if isinstance(error, LLMHttpError) and error.status_code in {502, 504}:
+            direct_transport_failure = True
+        is_ambiguous_503 = isinstance(error, LLMHttpError) and error.status_code == 503
+        if not direct_transport_failure and not is_ambiguous_503:
+            return False
+
         with self._lock:
-            circuit = self._circuits.setdefault(endpoint_key, _CircuitState())
+            circuit = self._endpoint_circuits.setdefault(endpoint_key, _CircuitState())
+            metrics = self._metrics_for(endpoint_key)
+            if circuit.state == "half_open":
+                circuit.state = "open"
+                circuit.opened_at = now
+                circuit.half_open_in_flight = 0
+                metrics.circuit_opened += 1
+                return True
+            if circuit.state == "open":
+                return False
+
+            if direct_transport_failure:
+                circuit.consecutive_failures += 1
+            else:
+                recent = self._endpoint_failure_models.setdefault(endpoint_key, {})
+                cutoff = now - self.endpoint_failure_window_seconds
+                recent = {
+                    model_id: failed_at
+                    for model_id, failed_at in recent.items()
+                    if failed_at >= cutoff
+                }
+                recent[model] = now
+                self._endpoint_failure_models[endpoint_key] = recent
+                circuit.consecutive_failures = len(recent)
+
+            threshold = (
+                self.circuit_failure_threshold
+                if direct_transport_failure
+                else self.endpoint_failure_model_threshold
+            )
+            if circuit.consecutive_failures >= threshold:
+                circuit.state = "open"
+                circuit.opened_at = now
+                circuit.half_open_in_flight = 0
+                metrics.circuit_opened += 1
+                return True
+            return False
+
+    def record_endpoint_inconclusive_probe(self, endpoint_key: str) -> None:
+        with self._lock:
+            circuit = self._endpoint_circuits.setdefault(endpoint_key, _CircuitState())
+            if circuit.state == "half_open":
+                circuit.state = "open"
+                circuit.opened_at = self._clock()
+                circuit.half_open_in_flight = 0
+
+    def snapshot(self, endpoint_key: str, *, circuit_key: Optional[str] = None) -> Dict[str, Any]:
+        selected_circuit_key = circuit_key or endpoint_key
+        with self._lock:
+            circuit = self._circuits.setdefault(selected_circuit_key, _CircuitState())
             metrics = self._metrics_for(endpoint_key)
             return {
                 "state": circuit.state,
@@ -345,12 +480,47 @@ class LLMRuntime:
         with self._lock:
             endpoints = {}
             for endpoint_key, metrics in self._metrics.items():
-                circuit = self._circuits.setdefault(endpoint_key, _CircuitState())
+                circuits = [
+                    circuit
+                    for key, circuit in self._circuits.items()
+                    if self._circuit_endpoints.get(key, key) == endpoint_key
+                ]
+                open_count = sum(circuit.state == "open" for circuit in circuits)
+                half_open_count = sum(circuit.state == "half_open" for circuit in circuits)
+                transport = self._endpoint_circuits.get(endpoint_key, _CircuitState())
+                endpoint_state = (
+                    "open"
+                    if transport.state == "open"
+                    else "half_open"
+                    if transport.state == "half_open"
+                    else "open"
+                    if circuits and open_count == len(circuits)
+                    else "half_open"
+                    if half_open_count
+                    else "closed"
+                )
                 endpoints[endpoint_key] = {
-                    "state": circuit.state,
-                    "consecutive_failures": circuit.consecutive_failures,
+                    "state": endpoint_state,
+                    "consecutive_failures": max(
+                        (circuit.consecutive_failures for circuit in circuits),
+                        default=0,
+                    ),
+                    "model_circuit_count": len(circuits),
+                    "open_model_circuits": open_count,
+                    "transport_state": transport.state,
+                    "transport_consecutive_failures": transport.consecutive_failures,
                     **vars(metrics),
                 }
+            model_circuits = {
+                key: {
+                    "endpoint_key": self._circuit_endpoints.get(key, key),
+                    "state": circuit.state,
+                    "consecutive_failures": circuit.consecutive_failures,
+                    "half_open_in_flight": circuit.half_open_in_flight,
+                }
+                for key, circuit in self._circuits.items()
+                if key in self._circuit_endpoints
+            }
             aggregates = []
             for metrics in self._aggregates.values():
                 row = vars(metrics).copy()
@@ -362,7 +532,11 @@ class LLMRuntime:
                 )
                 aggregates.append(row)
             aggregates.sort(key=lambda item: (item["endpoint_id"], item["model"], item["cache_namespace"]))
-            return {"endpoints": endpoints, "aggregates": aggregates}
+            return {
+                "endpoints": endpoints,
+                "model_circuits": model_circuits,
+                "aggregates": aggregates,
+            }
 
 
 _PROCESS_LLM_RUNTIME: Optional[LLMRuntime] = None
@@ -375,6 +549,8 @@ def get_process_llm_runtime(
     circuit_failure_threshold: int = 2,
     circuit_cooldown_seconds: float = 30.0,
     half_open_max_probes: int = 1,
+    endpoint_failure_model_threshold: int = 2,
+    endpoint_failure_window_seconds: float = 15.0,
 ) -> LLMRuntime:
     global _PROCESS_LLM_RUNTIME
     with _PROCESS_LLM_RUNTIME_LOCK:
@@ -384,6 +560,8 @@ def get_process_llm_runtime(
                 circuit_failure_threshold=circuit_failure_threshold,
                 circuit_cooldown_seconds=circuit_cooldown_seconds,
                 half_open_max_probes=half_open_max_probes,
+                endpoint_failure_model_threshold=endpoint_failure_model_threshold,
+                endpoint_failure_window_seconds=endpoint_failure_window_seconds,
             )
         else:
             _PROCESS_LLM_RUNTIME.configure(
@@ -391,6 +569,8 @@ def get_process_llm_runtime(
                 circuit_failure_threshold=circuit_failure_threshold,
                 circuit_cooldown_seconds=circuit_cooldown_seconds,
                 half_open_max_probes=half_open_max_probes,
+                endpoint_failure_model_threshold=endpoint_failure_model_threshold,
+                endpoint_failure_window_seconds=endpoint_failure_window_seconds,
             )
         return _PROCESS_LLM_RUNTIME
 
@@ -555,6 +735,7 @@ class LLMClient:
         json_schema_name: Optional[str] = None,
         endpoint: Optional[Endpoint] = None,
         cache_namespace: str = "generic",
+        admitted_retry: bool = False,
     ) -> LLMResult:
         """单次调用；失败抛 LLMError 子类。"""
         selected_endpoint = endpoint or (self.endpoints[0] if self.endpoints else None)
@@ -582,19 +763,27 @@ class LLMClient:
                 raise ValueError("response_format must be one of: text, json, json_schema")
 
         timeout = self.timeout_for(model)
-        lease = await self.runtime.acquire_slot(selected_endpoint.runtime_key, self._should_abort)
+        endpoint_key = selected_endpoint.runtime_key
+        circuit_key = selected_endpoint.circuit_key(model)
+        lease = await self.runtime.acquire_slot(endpoint_key, self._should_abort)
         request_started = time.monotonic()
         request_began = False
         try:
-            allowed, circuit_state = self.runtime.begin_endpoint_request(selected_endpoint.runtime_key)
-            if not allowed:
-                self.runtime.record_event(
-                    selected_endpoint,
-                    model,
-                    cache_namespace,
-                    "circuit_rejected",
+            if admitted_retry:
+                self.runtime.record_retry_request(endpoint_key)
+            else:
+                allowed, circuit_state = self.runtime.begin_endpoint_request(
+                    endpoint_key,
+                    circuit_key=circuit_key,
                 )
-                raise LLMCircuitOpenError(selected_endpoint.id, circuit_state)
+                if not allowed:
+                    self.runtime.record_event(
+                        selected_endpoint,
+                        model,
+                        cache_namespace,
+                        "circuit_rejected",
+                    )
+                    raise LLMCircuitOpenError(selected_endpoint.id, circuit_state)
             request_began = True
             self.runtime.record_event(selected_endpoint, model, cache_namespace, "attempt")
             try:
@@ -655,8 +844,16 @@ class LLMClient:
                     status_code=status_code,
                 )
                 if self._trips_circuit(exc):
-                    opened = self.runtime.record_failure(selected_endpoint.runtime_key)
-                    if opened:
+                    model_opened = self.runtime.record_failure(
+                        endpoint_key,
+                        circuit_key=circuit_key,
+                    )
+                    endpoint_opened = self.runtime.record_endpoint_transport_failure(
+                        endpoint_key,
+                        model,
+                        exc,
+                    )
+                    if model_opened or endpoint_opened:
                         self.runtime.record_event(
                             selected_endpoint,
                             model,
@@ -664,10 +861,11 @@ class LLMClient:
                             "circuit_opened",
                         )
                 else:
-                    self.runtime.record_inconclusive_probe(selected_endpoint.runtime_key)
+                    self.runtime.record_inconclusive_probe(circuit_key)
+                    self.runtime.record_endpoint_inconclusive_probe(endpoint_key)
             raise
         else:
-            self.runtime.record_success(selected_endpoint.runtime_key)
+            self.runtime.record_success(circuit_key)
             self.runtime.record_event(selected_endpoint, model, cache_namespace, "success")
             return result
         finally:
@@ -697,7 +895,13 @@ class LLMClient:
         """带端点级退避重试；当前端点耗尽后降级到下一端点。"""
         last_exc: Optional[LLMError] = None
         max_attempts = self.attempt_budgets.get(request_class, self.max_attempts)
-        for endpoint_index, endpoint in enumerate(self.endpoints):
+        candidate_endpoints = sorted(
+            [endpoint for endpoint in self.endpoints if endpoint.supports_model(model)],
+            key=lambda endpoint: (endpoint.priority_for(model), endpoint.priority, endpoint.id),
+        )
+        if not candidate_endpoints:
+            raise LLMProtocolError(f"model_has_no_route: {model}")
+        for endpoint_index, endpoint in enumerate(candidate_endpoints):
             retry_delay = 0.0
             for attempt in range(max_attempts):
                 if self._should_abort is not None and self._should_abort():
@@ -718,6 +922,7 @@ class LLMClient:
                         json_schema_name=json_schema_name,
                         endpoint=endpoint,
                         cache_namespace=cache_namespace,
+                        admitted_retry=attempt > 0,
                     )
                 except LLMCircuitOpenError as e:
                     last_exc = e
@@ -740,7 +945,11 @@ class LLMClient:
                         retry_delay = self._retry_delay(attempt + 1, e)
                         self._log_retry(endpoint, model, cache_namespace, attempt + 1, max_attempts, retry_delay, e)
 
-            next_endpoint = self.endpoints[endpoint_index + 1] if endpoint_index + 1 < len(self.endpoints) else None
+            next_endpoint = (
+                candidate_endpoints[endpoint_index + 1]
+                if endpoint_index + 1 < len(candidate_endpoints)
+                else None
+            )
             if next_endpoint is not None:
                 self.runtime.record_event(endpoint, model, cache_namespace, "fallback")
                 self._log_endpoint_failure(endpoint, next_endpoint, model, cache_namespace, last_exc)

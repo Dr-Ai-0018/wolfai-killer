@@ -5,7 +5,7 @@ app.py 请求模型与角色配置校验辅助。
 from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class GodModeConfig(BaseModel):
@@ -78,6 +78,30 @@ class GatewayFallbackUpsert(BaseModel):
     api_key: Optional[str] = None
     priority: int = 100
     active: bool = True
+    if_updated_at: Optional[str] = None
+
+
+class GatewayDiscoveryRequest(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    if_updated_at: Optional[str] = None
+
+
+class GatewayEndpointModelsUpdate(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    model_ids: List[str] = Field(default_factory=list)
+    publish_new: bool = True
+    if_updated_at: Optional[str] = None
+
+
+class GatewayModelCatalogUpdate(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    models: List[Dict[str, Any]] = Field(default_factory=list)
+    if_updated_at: Optional[str] = None
+
+
+class GatewayModelChannelsUpdate(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    channels: List[Dict[str, Any]] = Field(default_factory=list)
     if_updated_at: Optional[str] = None
 
 

@@ -12,6 +12,8 @@ from typing import Any, Callable, Dict, List, Optional
 import httpx
 import yaml
 
+from app.services.llm_registry import build_model_catalog_payload, ensure_llm_registry
+
 
 DEFAULT_PRIMARY_API_KEY_REF = "WEREWOLF_API_KEY"
 DEFAULT_API_BASE_URL = "https://api.killerbest.com/v1"
@@ -28,6 +30,8 @@ DEFAULT_CIRCUIT_BREAKER = {
     "failure_threshold": 2,
     "cooldown_seconds": 30.0,
     "half_open_max_probes": 1,
+    "endpoint_failure_model_threshold": 2,
+    "endpoint_failure_window_seconds": 15.0,
 }
 
 
@@ -130,6 +134,20 @@ def normalize_circuit_breaker(raw: Any) -> Dict[str, Any]:
         policy["half_open_max_probes"] = max(1, int(source.get("half_open_max_probes", policy["half_open_max_probes"])))
     except (TypeError, ValueError):
         pass
+    try:
+        policy["endpoint_failure_model_threshold"] = max(
+            2,
+            int(source.get("endpoint_failure_model_threshold", policy["endpoint_failure_model_threshold"])),
+        )
+    except (TypeError, ValueError):
+        pass
+    try:
+        policy["endpoint_failure_window_seconds"] = max(
+            1.0,
+            float(source.get("endpoint_failure_window_seconds", policy["endpoint_failure_window_seconds"])),
+        )
+    except (TypeError, ValueError):
+        pass
     return policy
 
 
@@ -224,19 +242,57 @@ def gateway_endpoint_payload(api_config: Dict[str, Any], endpoint: Dict[str, Any
 
 def build_gateway_payload(game_config: Dict[str, Any], models: List[str]) -> Dict[str, Any]:
     api_config = ensure_gateway_config(game_config)
+    registry = ensure_llm_registry(game_config)
     timeouts = {
         "default_timeout": api_config.get("default_timeout", 60),
         "model_timeout_map": api_config.get("model_timeout_map", {}),
     }
+    primary_payload = gateway_endpoint_payload(api_config, api_config["primary"])
+    primary_payload.update({
+        "id": "primary",
+        "kind": "primary",
+        "label": str(api_config["primary"].get("label") or "主渠道"),
+        "priority": int(api_config["primary"].get("priority", 0) or 0),
+        "active": bool(api_config["primary"].get("active", True)),
+    })
+    fallback_payloads = []
+    for item in api_config.get("fallbacks", []):
+        payload = gateway_endpoint_payload(api_config, item)
+        payload["kind"] = "fallback"
+        payload["active"] = bool(item.get("active", True))
+        payload["priority"] = int(item.get("priority", 0) or 0)
+        fallback_payloads.append(payload)
+    channels = sorted(
+        [primary_payload, *fallback_payloads],
+        key=lambda item: (int(item.get("priority", 0) or 0), str(item.get("id") or "")),
+    )
+    discoveries = registry.get("discoveries", {})
+    for channel in channels:
+        supported_ids = list(registry.get("endpoint_models", {}).get(channel["id"], []))
+        snapshot = discoveries.get(channel["id"], {})
+        channel["supported_model_ids"] = supported_ids
+        channel["model_count"] = len(supported_ids)
+        channel["last_catalog_sync_at"] = snapshot.get("fetched_at")
+        channel["last_catalog_sync_status"] = (
+            snapshot.get("category") if snapshot else None
+        )
+    model_catalog = build_model_catalog_payload(game_config, channels=channels)
     return {
-        "primary": gateway_endpoint_payload(api_config, api_config["primary"]),
-        "fallbacks": [gateway_endpoint_payload(api_config, item) for item in api_config.get("fallbacks", [])],
+        "primary": primary_payload,
+        "fallbacks": fallback_payloads,
+        "channels": channels,
+        "endpoints": channels,
         "models": models,
+        "model_catalog": model_catalog,
+        "bindings": registry.get("endpoint_models", {}),
+        "priority_overrides": registry.get("priority_overrides", {}),
+        "discovery_snapshots": discoveries,
         "timeouts": timeouts,
         "retry_policy": api_config["retry_policy"],
         "max_concurrent_requests": api_config["max_concurrent_requests"],
         "circuit_breaker": api_config["circuit_breaker"],
         "updated_at": api_config["updated_at"],
+        "registry_updated_at": registry.get("updated_at"),
     }
 
 
@@ -293,10 +349,12 @@ def update_primary_gateway(
         primary["base_url"] = normalized_base_url
         api_config["base_url"] = primary["base_url"]
         set_key_fn(env_path, "WEREWOLF_API_BASE_URL", normalized_base_url)
+        os.environ["WEREWOLF_API_BASE_URL"] = normalized_base_url
     if api_key:
         ref = primary.get("api_key_ref") or DEFAULT_PRIMARY_API_KEY_REF
         primary["api_key_ref"] = ref
         set_key_fn(env_path, ref, api_key)
+        os.environ[ref] = api_key
         if ref == DEFAULT_PRIMARY_API_KEY_REF:
             api_config["api_key"] = api_key
     api_config["updated_at"] = utc_now_iso()
@@ -345,6 +403,7 @@ def upsert_fallback_gateway(
     target["api_key_ref"] = target.get("api_key_ref") or fallback_api_key_ref(str(target["id"]))
     if api_key:
         set_key_fn(env_path, target["api_key_ref"], api_key)
+        os.environ[target["api_key_ref"]] = api_key
 
     api_config["fallbacks"] = sorted(fallbacks, key=lambda item: int(item.get("priority", 0) or 0))
     api_config["updated_at"] = utc_now_iso()
