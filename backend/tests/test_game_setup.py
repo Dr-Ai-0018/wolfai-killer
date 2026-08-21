@@ -11,10 +11,54 @@ if str(ROOT) not in sys.path:
 from app.domain.catalog import Camp, Role
 from app.domain.engine import Player
 import app.domain.setup as setup_catalog_module
-from app.domain.setup import assign_mason_peers, build_player_specs, draw_personality, resolve_ai_model_name
+from app.domain.setup import (
+    assign_mason_peers,
+    build_player_specs,
+    build_shuffled_roles,
+    draw_personality,
+    resolve_ai_model_name,
+)
 
 
 class GameSetupTests(unittest.TestCase):
+    def test_role_shuffle_has_no_fixed_human_seat_bias(self):
+        role_config = {
+            "WOLF": 2,
+            "CUPID": 1,
+            "SEER": 1,
+            "WITCH": 1,
+            "GUARD": 1,
+            "HUNTER": 1,
+        }
+        counts = {role: 0 for role in Role}
+        samples = 7000
+        rng = random.Random(20260725)
+
+        for _ in range(samples):
+            role = build_shuffled_roles(7, 2, role_config, rng=rng)[3]
+            counts[role] += 1
+
+        expected = samples / 7
+        for role in (Role.WOLF, Role.CUPID, Role.SEER, Role.WITCH, Role.GUARD, Role.HUNTER):
+            multiplier = 2 if role == Role.WOLF else 1
+            self.assertLess(abs(counts[role] - expected * multiplier), samples * 0.04)
+
+    def test_role_shuffle_can_use_isolated_random_source(self):
+        first = build_shuffled_roles(
+            7,
+            2,
+            {"WOLF": 2, "CUPID": 1, "SEER": 1, "WITCH": 1, "GUARD": 1, "HUNTER": 1},
+            rng=random.Random(42),
+        )
+        second = build_shuffled_roles(
+            7,
+            2,
+            {"WOLF": 2, "CUPID": 1, "SEER": 1, "WITCH": 1, "GUARD": 1, "HUNTER": 1},
+            rng=random.Random(42),
+        )
+
+        self.assertEqual(first, second)
+
     def test_resolve_ai_model_name_respects_manual_random_and_fallback_priority(self):
         self.assertEqual(
             resolve_ai_model_name(

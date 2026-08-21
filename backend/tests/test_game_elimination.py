@@ -10,6 +10,10 @@ if str(ROOT) not in sys.path:
 from app.domain.catalog import Camp, Role
 from app.domain.elimination import SettlementEvent, resolve_immediate_elimination
 from app.domain.engine import GameEngine, Player
+from app.domain.log_audience import filter_logs_for_viewer
+from app.services.god_mode import build_god_logs_payload
+from app.services.visible_state import build_visible_state_for_seat
+from app.services.ws_messages import build_connected_payload
 
 
 def make_engine(game_id: str) -> tuple[GameEngine, list[dict]]:
@@ -24,6 +28,21 @@ def make_engine(game_id: str) -> tuple[GameEngine, list[dict]]:
 
 
 class GameEliminationTests(unittest.IsolatedAsyncioTestCase):
+    def assert_private_survival_projection(self, engine, emitted):
+        self.assertEqual(emitted[-1]["to_seat"], 1)
+        self.assertEqual(build_visible_state_for_seat(engine, None)["logs"], [])
+        self.assertEqual(build_visible_state_for_seat(engine, 2)["logs"], [])
+        self.assertEqual(len(build_visible_state_for_seat(engine, 1)["logs"]), 1)
+        self.assertEqual(
+            build_connected_payload(engine, 2, engine.players[2])["data"]["game_state"]["logs"],
+            [],
+        )
+        self.assertEqual(
+            len(build_connected_payload(engine, 1, engine.players[1])["data"]["game_state"]["logs"]),
+            1,
+        )
+        self.assertEqual(build_god_logs_payload(engine, 0, 10)["total"], 1)
+
     def test_settlement_event_serializes_audit_fields(self):
         event = SettlementEvent(
             target=4,
@@ -69,6 +88,7 @@ class GameEliminationTests(unittest.IsolatedAsyncioTestCase):
         engine, emitted = make_engine("test-elder-immediate")
         engine.players = {
             1: Player(seat=1, role=Role.ELDER, camp=Camp.GOOD, is_human=True),
+            2: Player(seat=2, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
         }
 
         result = await resolve_immediate_elimination(engine, 1, "wolf_kill")
@@ -76,11 +96,21 @@ class GameEliminationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, [])
         self.assertEqual(emitted[-1]["event"], "private_role_update")
         self.assertEqual(emitted[-1]["data"]["elder_lives"], 1)
+        self.assertFalse(engine.logs[-1]["is_public"])
+        self.assertEqual(
+            engine.logs[-1]["audience"],
+            [{"type": "seat", "seats": [1]}, {"type": "god"}],
+        )
+        self.assertEqual(filter_logs_for_viewer(engine.logs, seat=2), [])
+        self.assertEqual(len(filter_logs_for_viewer(engine.logs, seat=1)), 1)
+        self.assertEqual(len(filter_logs_for_viewer(engine.logs, is_god=True)), 1)
+        self.assert_private_survival_projection(engine, emitted)
 
     async def test_blessed_survive_repushes_consumed_shield_state(self):
         engine, emitted = make_engine("test-blessed-immediate")
         engine.players = {
             1: Player(seat=1, role=Role.BLESSED, camp=Camp.GOOD, is_human=True),
+            2: Player(seat=2, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
         }
 
         result = await resolve_immediate_elimination(engine, 1, "wolf_kill")
@@ -88,6 +118,15 @@ class GameEliminationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, [])
         self.assertEqual(emitted[-1]["event"], "private_role_update")
         self.assertFalse(emitted[-1]["data"]["blessed_shield_active"])
+        self.assertFalse(engine.logs[-1]["is_public"])
+        self.assertEqual(
+            engine.logs[-1]["audience"],
+            [{"type": "seat", "seats": [1]}, {"type": "god"}],
+        )
+        self.assertEqual(filter_logs_for_viewer(engine.logs, seat=2), [])
+        self.assertEqual(len(filter_logs_for_viewer(engine.logs, seat=1)), 1)
+        self.assertEqual(len(filter_logs_for_viewer(engine.logs, is_god=True)), 1)
+        self.assert_private_survival_projection(engine, emitted)
 
     async def test_cursed_turn_emits_private_notice_and_role_refresh(self):
         engine, emitted = make_engine("test-cursed-immediate")

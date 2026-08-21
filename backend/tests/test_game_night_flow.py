@@ -59,6 +59,7 @@ class NightFlowEngineStub:
 
     async def cupid_action(self):
         self.calls.append(("cupid",))
+        self.cupid_paired = True
 
     async def guard_action_with_phantom(self):
         self.calls.append(("guard",))
@@ -98,8 +99,14 @@ class GameNightFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(engine.logs[0]["type"], "phase")
         self.assertEqual(
             [call[0] for call in engine.calls if call[0] != "announce"],
-            ["wild_child", "cupid", "guard", "wolf", "beauty", "fox", "seer", "witch", "clear", "resolve"],
+            ["cupid", "wild_child", "guard", "wolf", "beauty", "fox", "seer", "witch", "clear", "resolve"],
         )
+        announcements = [call for call in engine.calls if call[0] == "announce"]
+        cupid_close_index = next(
+            index for index, call in enumerate(announcements) if call[1:3] == ("丘比特", "丘比特请闭眼")
+        )
+        self.assertEqual(announcements[cupid_close_index + 1][1:3], ("情侣", "情侣请睁眼，确认彼此"))
+        self.assertEqual(announcements[cupid_close_index + 2][1:3], ("情侣", "情侣请闭眼"))
 
     async def test_execute_night_phase_skips_power_roles_when_disabled(self):
         engine = NightFlowEngineStub()

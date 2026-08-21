@@ -33,15 +33,18 @@ async def prepare_night_phase(engine: Any) -> None:
 
 async def run_night_role_sequence(engine: Any) -> None:
     await wait_if_paused_or_ended(engine)
-    if engine.night_count == 1 and has_role_in_setup(engine, Role.WILD_CHILD):
-        await engine.announce_role_action("野孩子", "野孩子请睁眼，请选择一名玩家作为你的榜样")
-        await engine.wild_child_action()
-        await engine.announce_role_action("野孩子", "野孩子请闭眼", 1.5)
-
     if engine.night_count == 1 and not engine.cupid_paired and has_role_in_setup(engine, Role.CUPID):
         await engine.announce_role_action("丘比特", "丘比特请睁眼，请选择两名玩家成为情侣")
         await engine.cupid_action()
         await engine.announce_role_action("丘比特", "丘比特请闭眼", 1.5)
+        if engine.cupid_paired:
+            await engine.announce_role_action("情侣", "情侣请睁眼，确认彼此")
+            await engine.announce_role_action("情侣", "情侣请闭眼", 1.5)
+
+    if engine.night_count == 1 and has_role_in_setup(engine, Role.WILD_CHILD):
+        await engine.announce_role_action("野孩子", "野孩子请睁眼，请选择一名玩家作为你的榜样")
+        await engine.wild_child_action()
+        await engine.announce_role_action("野孩子", "野孩子请闭眼", 1.5)
 
     if not engine.powers_disabled and has_role_in_setup(engine, Role.GUARD):
         await engine.announce_role_action("守卫", "守卫请睁眼，请选择你要守护的人")

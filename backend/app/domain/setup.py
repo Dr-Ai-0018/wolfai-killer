@@ -20,6 +20,7 @@ def build_shuffled_roles(
     total_players: int,
     num_wolves: int,
     role_config: Optional[Dict[str, int]] = None,
+    rng: Optional[random.Random] = None,
 ) -> List[Role]:
     """构建并打乱本局角色列表。"""
     roles = build_roles_from_config(
@@ -27,7 +28,7 @@ def build_shuffled_roles(
         num_wolves=num_wolves,
         role_config=role_config,
     )
-    random.shuffle(roles)
+    (rng or random).shuffle(roles)
     return roles
 
 
