@@ -38,6 +38,8 @@ def make_engine() -> GameEngine:
     engine.human_action_type = "witch_heal"
     engine.human_action_options = {"victim": 2, "candidates": [2]}
     engine.human_action_phase_id = "night:1:2:witch_heal:7"
+    engine.current_action_role = "女巫"
+    engine.current_action_message = "女巫请睁眼"
     engine.logs = [
         {"type": "system", "content": "public", "is_public": True},
         {"type": "wolf", "content": "secret", "is_public": False, "seat": 2},
@@ -78,11 +80,13 @@ class VisibleStateTests(unittest.IsolatedAsyncioTestCase):
                 "god_mode_enabled",
             },
         )
-        self.assertEqual(state["waiting_for_human"], 1)
+        self.assertIsNone(state["waiting_for_human"])
         self.assertEqual(state["viewer_mode"], "public")
         self.assertIsNone(state["human_action_type"])
         self.assertEqual(state["human_action_options"], {})
         self.assertIsNone(state["human_action_phase_id"])
+        self.assertEqual(state["current_action_role"], "女巫")
+        self.assertEqual(state["current_action_message"], "女巫请睁眼")
         self.assertEqual([log["content"] for log in state["logs"]], ["public"])
         self.assertNotIn("role", state["players"][0])
         self.assertNotIn("camp", state["players"][0])
@@ -98,11 +102,17 @@ class VisibleStateTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(owner["human_action_type"], "witch_heal")
         self.assertEqual(owner["viewer_mode"], "player")
+        self.assertEqual(owner["waiting_for_human"], 1)
         self.assertEqual(owner["human_action_options"], {"victim": 2, "candidates": [2]})
         self.assertEqual(owner["human_action_phase_id"], "night:1:2:witch_heal:7")
+        self.assertEqual(owner["current_action_role"], "女巫")
+        self.assertEqual(owner["current_action_message"], "女巫请睁眼")
+        self.assertIsNone(other["waiting_for_human"])
         self.assertIsNone(other["human_action_type"])
         self.assertEqual(other["human_action_options"], {})
         self.assertIsNone(other["human_action_phase_id"])
+        self.assertEqual(other["current_action_role"], "女巫")
+        self.assertEqual(other["current_action_message"], "女巫请睁眼")
         self.assertEqual(
             [log["content"] for log in owner["logs"]],
             ["public", "seat one", "lover pair"],
@@ -163,7 +173,10 @@ class VisibleStateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item["to_seat"] for item in emitted], [1, 2, 3, 4])
         by_seat = {item["to_seat"]: item["data"] for item in emitted}
         self.assertEqual(by_seat[1]["human_action_options"]["victim"], 2)
+        self.assertEqual(by_seat[1]["current_action_role"], "女巫")
+        self.assertIsNone(by_seat[2]["waiting_for_human"])
         self.assertEqual(by_seat[2]["human_action_options"], {})
+        self.assertEqual(by_seat[2]["current_action_role"], "女巫")
         self.assertFalse(any(item["to_seat"] is None for item in emitted))
 
 

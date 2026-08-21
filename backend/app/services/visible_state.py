@@ -56,8 +56,12 @@ def build_visible_state_for_seat(engine: Any, seat: Optional[int]) -> Dict[str, 
     players = getattr(engine, "players", {})
     observer_dead_seats = _observer_dead_seats(engine)
     viewer_mode = "public" if seat is None else "afterlife" if seat in observer_dead_seats else "player"
+    phase_value = _phase_value(engine)
     waiting_for_human = getattr(engine, "waiting_for_human", None)
     owns_pending = viewer_mode == "player" and waiting_for_human == seat
+    # 夜间不能让旁观者或其他座位从“轮到谁操作”反推出角色座位。
+    # 通用主持词不含座位或行动结果，继续按桌面阶段广播；待操作者才收到完整 action contract。
+    hide_night_action_progress = phase_value == "night" and not owns_pending
     logs = filter_logs_for_viewer(
         getattr(engine, "logs", []),
         seat=seat,
@@ -74,7 +78,7 @@ def build_visible_state_for_seat(engine: Any, seat: Optional[int]) -> Dict[str, 
 
     return {
         "game_id": getattr(engine, "game_id", None),
-        "phase": _phase_value(engine),
+        "phase": phase_value,
         "day_count": getattr(engine, "day_count", 0),
         "night_count": getattr(engine, "night_count", 0),
         "paused": bool(getattr(engine, "paused", False)),
@@ -84,7 +88,7 @@ def build_visible_state_for_seat(engine: Any, seat: Optional[int]) -> Dict[str, 
         "players": build_public_players(engine),
         "alive_seats": alive_seats,
         "logs": logs,
-        "waiting_for_human": waiting_for_human,
+        "waiting_for_human": None if hide_night_action_progress else waiting_for_human,
         "human_action_type": getattr(engine, "human_action_type", None) if owns_pending else None,
         "human_action_options": dict(getattr(engine, "human_action_options", {}) or {}) if owns_pending else {},
         "human_action_phase_id": getattr(engine, "human_action_phase_id", None) if owns_pending else None,
