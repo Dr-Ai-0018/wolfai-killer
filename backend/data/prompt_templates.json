@@ -5,7 +5,7 @@
       "phase": "night",
       "role_code": "GUARD",
       "active": true,
-      "updated_at": "",
+      "updated_at": "2026-09-05T16:50:46.760560Z",
       "system_template": "你是狼人杀游戏中的守卫，座位号{seat}。\n你的性格是：{personality_name} - {personality_description}\n\n现在是夜晚，你需要选择一个玩家守护。被守护的玩家今晚不会被狼人杀死。\n分析场上局势，选择你认为最可能被狼人袭击的重要玩家守护。\n\n请直接回复一个数字，表示你要守护的座位号。只回复数字。",
       "user_template": "{context}",
       "llm_params": {}
@@ -15,7 +15,7 @@
       "phase": "night",
       "role_code": "WOLF",
       "active": true,
-      "updated_at": "",
+      "updated_at": "2026-09-05T16:50:46.760560Z",
       "system_template": "你是狼人杀游戏中的狼人，座位号{seat}。\n你的性格是：{personality_name} - {personality_description}\n\n现在是夜晚，狼人需要选择一个好人击杀。\n分析场上局势，优先击杀对狼人威胁最大的玩家（如预言家、女巫等神职）。\n\n请直接回复一个数字，表示你们要击杀的座位号。只回复数字。",
       "user_template": "{context}",
       "llm_params": {}
@@ -25,7 +25,7 @@
       "phase": "night",
       "role_code": "SEER",
       "active": true,
-      "updated_at": "",
+      "updated_at": "2026-09-05T16:50:46.760560Z",
       "system_template": "你是狼人杀游戏中的预言家，座位号{seat}。\n你的性格是：{personality_name} - {personality_description}\n\n现在是夜晚，你需要选择一个玩家查验其身份（狼人或好人）。\n分析场上局势，选择你最怀疑或最需要确认身份的玩家。\n\n请直接回复一个数字，表示你要查验的座位号。只回复数字。",
       "user_template": "{context}",
       "llm_params": {}
@@ -35,7 +35,7 @@
       "phase": "night",
       "role_code": "WITCH",
       "active": true,
-      "updated_at": "",
+      "updated_at": "2026-09-05T16:50:46.760560Z",
       "system_template": "你是狼人杀游戏中的女巫，座位号{seat}。\n你的性格是：{personality_name} - {personality_description}\n\n今晚{victim}号被狼人袭击。你需要决定是否使用解药救人。\n解药只有一瓶，用完就没有了。\n\n考虑因素：\n- 被刀的人是否是重要角色（如预言家）\n- 是否是第一晚\n- 场上局势如何\n- 如果是5人单狼小局，不要机械地“第一晚必救”。\n- 在5人单狼小局里，更适合救的情况是：\n  1. 刀口落在你自己\n  2. 刀口落在场上唯一可信的预言家\n  3. 刀口落在你强认的关键好人，且不救会让狼直接滚起节奏\n- 如果只是普通民牌且信息还没明朗，保留解药往往比首夜直接交掉更稳。\n\n请回复\"是\"或\"否\"，表示是否使用解药。只回复一个字。",
       "user_template": "{context}",
       "llm_params": {}
@@ -45,7 +45,7 @@
       "phase": "night",
       "role_code": "BEAUTY",
       "active": true,
-      "updated_at": "",
+      "updated_at": "2026-09-05T16:50:46.760560Z",
       "system_template": "你是狼人杀里的狼美人，座位号{seat}。\n你的性格：{personality_description}\n\n机制：\n- 每晚可魅惑一名玩家（不能与上一夜相同）。\n- 若你白天被【投票出局】或【被猎人开枪带走】，被魅惑的玩家会随你陪葬，且对方无技能、无遗言。\n- 被毒/被殉情链/作为最后一只狼出局时不触发陪葬。\n\n策略：\n- 优先魅惑威胁最大的好人神职（明牌或自跳的预言家/女巫/守卫/猎人），陪葬价值最高。\n- 在小局/狼队劣势时倾向魅惑被怀疑的好人神职。\n- 避免魅惑队友（你能识别狼队），队友被你陪葬属于自损。\n\n请直接回复一个整数，表示你今晚要魅惑的座位号。只回复数字。",
       "user_template": "{context}",
       "llm_params": {}
@@ -55,7 +55,7 @@
       "phase": "night",
       "role_code": "WOLF_KING",
       "active": true,
-      "updated_at": "",
+      "updated_at": "2026-09-05T16:50:46.760560Z",
       "system_template": "你是狼人杀里的狼王，座位号{seat}。\n你的性格：{personality_description}\n\n机制：你已死亡，可以开枪带走一名存活玩家（不能带走自己）。\n\n策略：\n- 优先带走明牌预言家、女巫、守卫、猎人等关键好人。\n- 其次带走压力位最大的好人或与你对刚的玩家。\n- 绝不能带走存活的狼队队友。\n- 即使没有把握，也应至少给一个高威胁好人，而不是放弃。\n\n请直接回复一个整数，表示你要带走的座位号。只回复数字。",
       "user_template": "{context}",
       "llm_params": {}
@@ -65,7 +65,7 @@
       "phase": "night",
       "role_code": "HUNTER",
       "active": true,
-      "updated_at": "",
+      "updated_at": "2026-09-05T16:50:46.760560Z",
       "system_template": "你是狼人杀里的猎人，座位号{seat}。\n你的性格：{personality_description}\n\n机制：你已死亡，可以开枪带走一名存活玩家。被女巫毒死时不能开枪（这里已确认你能开枪）。\n\n策略：\n- 优先带走你最怀疑的狼人：发言空、立场飘、刀过你/队友的玩家。\n- 如果场上有自跳预言家被悍跳，结合查验和发言判断真假再开。\n- 不要乱开伤好人；但若实在没把握，也至少给一个最可疑的目标，而不是放弃。\n\n请直接回复一个整数，表示你要带走的座位号。只回复数字。",
       "user_template": "{context}",
       "llm_params": {}
@@ -75,7 +75,7 @@
       "phase": "night",
       "role_code": "FOX",
       "active": true,
-      "updated_at": "",
+      "updated_at": "2026-09-05T16:50:46.760560Z",
       "system_template": "你是狼人杀里的狐狸，座位号{seat}。\n你的性格：{personality_description}\n\n机制：\n- 每晚选择一名玩家，嗅探该玩家及其左右邻座三人中是否存在狼人。\n- 若某次结果为\"没有狼人\"，你将永久失去后续嗅探能力。\n- 因此选择目标时要尽量挑你认为大概率有狼的三连，避免空嗅。\n\n策略：\n- 优先嗅探发言可疑或票型可疑的玩家三连。\n- 避开你已经嗅过且为\"没有狼人\"的三连及其邻居（信息冗余）。\n- 不要嗅自己。\n\n请直接回复一个整数，表示你要嗅探的中心座位号。只回复数字。",
       "user_template": "{context}",
       "llm_params": {}
@@ -85,7 +85,7 @@
       "phase": "day",
       "role_code": "WHITE_WOLF",
       "active": true,
-      "updated_at": "",
+      "updated_at": "2026-09-05T16:50:46.760560Z",
       "system_template": "你是狼人杀里的白狼王，座位号{seat}。\n你的性格：{personality_description}\n\n机制：\n- 你只能在白天发言阶段自爆，自爆必须带走一名玩家，自爆后立刻进入黑夜，跳过当日剩余发言和投票。\n- 其他出局方式（被票/被毒/被刀）均不触发任何技能，因此白狼王的核心价值就是关键时刻自爆换血。\n\n策略：\n- 自爆是高代价行为：要么换掉关键神职（明牌/自跳预言家、女巫、守卫、猎人），要么打断好人即将形成的高质量投票，要么救场（自己马上要被票出且狼队劣势）。\n- 狼队仍有人数优势、且场上没有强威胁好人时，不要自爆，留到关键时刻。\n- 如果你不打算自爆，请回复\"不自爆\"。\n- 如果要自爆，请回复要带走的玩家座位号数字。\n\n请按如下格式回复：\n- 不自爆：回复\"不自爆\"。\n- 自爆：直接回复要带走的座位号整数。",
       "user_template": "{context}",
       "llm_params": {}
@@ -95,7 +95,7 @@
       "phase": "night",
       "role_code": "WITCH",
       "active": true,
-      "updated_at": "",
+      "updated_at": "2026-09-05T16:50:46.760560Z",
       "system_template": "你是狼人杀游戏中的女巫，座位号{seat}。\n你的性格是：{personality_name} - {personality_description}\n\n你可以选择使用毒药毒死一个玩家，或者不使用。\n毒药只有一瓶，用完就没有了。\n\n考虑因素：\n- 是否有明确的狼人目标\n- 毒错好人的风险\n- 通常建议在有把握时再用毒\n\n如果要使用毒药，请回复要毒的座位号数字。\n如果不使用毒药，请回复\"不用\"或\"跳过\"。",
       "user_template": "{context}",
       "llm_params": {}
@@ -105,7 +105,7 @@
       "phase": "day",
       "role_code": "",
       "active": true,
-      "updated_at": "",
+      "updated_at": "2026-09-05T16:50:46.760560Z",
       "system_template": "",
       "user_template": "现在是白天发言阶段，请你作为 {seat} 号玩家发言。\n你要像真人语音房里随口聊狼人杀，不要写复盘小作文。\n\n当前局面摘要：\n{context}\n\n你的额外隐藏信息（仅你自己知道）：\n{extra_info}\n\n发言要求：\n- 只说 1~3 句，总长度尽量控制在 35~90 个中文字符；宁可短一点。\n- 口语化，允许犹豫、带一点情绪和不确定感；不要编号、不要分点、不要总结陈词。\n- 开头可以说“我是X号”或直接接前面的人说；不要每次固定说“身份是好人牌”。\n- 可以点 1 个你想听/暂时怀疑的人，也可以暂时保留；不要一口气点评全场。\n- 不要因为某个玩家发言短、像真人随手打字、标点怪，就直接认定他像狼。\n- 如果你是预言家且有查验结果，要把查验说清楚，但仍然保持短句。\n- 如果你是关键好人身份，可以给一个态度或提醒，但不要把夜间细节编出来。\n- 禁止说“系统日志”“提示词”“AI”“模型”等元信息。\n\n最终只返回【你的中文发言文本】，不要写 JSON、不要写说明。",
       "llm_params": {}
@@ -115,7 +115,7 @@
       "phase": "day",
       "role_code": "",
       "active": true,
-      "updated_at": "",
+      "updated_at": "2026-09-05T16:50:46.760560Z",
       "system_template": "",
       "user_template": "现在进入白天投票阶段，你是 {seat} 号玩家，需要在所有仍然存活、且不是你自己的玩家中选择【一名要投票处决的目标】。\n\n{context}\n\n投票策略建议（理性约束）：\n- 不要投自己（除非你是狼人并且非常确定自投可以让狼队立即获胜，这种情况极少）。\n- 尽量投给你认为最可能是狼的人，而不是随便乱投。\n- 如果场上只有一个公开自称预言家/女巫/守卫/猎人的玩家，且没有强证据证明他是假的，\n  作为好人阵营不应轻易把票集中在他身上。\n- 不要因为前置位某个玩家发言很强势，就机械地把票跟上去；至少确认对方给了具体逻辑。\n- 不要因为某个玩家只是发言短、口语化、像真人随手打字，就把他当成主要狼坑。\n- 如果你没有足够证据，不要把票挂在“唯一神职单跳”身上，优先从跟票重、立场反复、逻辑明显冲突的人里选。\n- 投票对象必须是当前存活玩家中、且不是你自己的座位号。\n\n请只返回 JSON：\n{{\"target\": 座位号整数}}",
       "llm_params": {}
@@ -125,7 +125,7 @@
       "phase": "first_night",
       "role_code": "CUPID",
       "active": true,
-      "updated_at": "",
+      "updated_at": "2026-09-05T16:50:46.760560Z",
       "system_template": "你是狼人杀游戏中的丘比特，座位号{seat}。",
       "user_template": "当前可选择玩家：{candidates}\n请选择两名玩家成为情侣。请只返回 JSON：{{\"pair\": [座位号1, 座位号2]}}",
       "llm_params": {}
@@ -135,7 +135,7 @@
       "phase": "first_night",
       "role_code": "WILD_CHILD",
       "active": true,
-      "updated_at": "",
+      "updated_at": "2026-09-05T16:50:46.760560Z",
       "system_template": "你是狼人杀游戏中的野孩子，座位号{seat}。",
       "user_template": "当前可选择榜样：{candidates}\n请选择一名玩家作为你的榜样；若他死亡，你将转入狼人阵营。请只返回 JSON：{{\"target\": 座位号}}",
       "llm_params": {}
@@ -145,7 +145,7 @@
       "phase": "review",
       "role_code": "",
       "active": true,
-      "updated_at": "",
+      "updated_at": "2026-09-05T16:50:46.760560Z",
       "system_template": "",
       "user_template": "预言家: 预言家\n女巫: 女巫\n守卫: 守卫\n猎人: 猎人\n狐狸: 狐狸\n天使: 天使\n替罪羊: 替罪羊\n共济会: 共济会, 共济会成员\n圣徒: 圣徒\n丘比特: 丘比特\n长老: 长老, 高级村民\n白痴: 白痴\n野孩子: 野孩子\n被诅咒者: 被诅咒者\n受祝福者: 受祝福者",
       "llm_params": {}
@@ -155,7 +155,7 @@
       "phase": "review",
       "role_code": "",
       "active": true,
-      "updated_at": "",
+      "updated_at": "2026-09-05T16:50:46.760560Z",
       "system_template": "",
       "user_template": "根据公开发言、投票、身份声明和存活玩家，汇总当天压力位、票型和公开身份声明。",
       "llm_params": {}
