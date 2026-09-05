@@ -17,6 +17,7 @@ from app.domain.action_pipeline import (
     validate_automatic_payload,
 )
 from app.domain.catalog import Camp, Role
+from app.domain.log_audience import normalize_log_audience
 
 
 class DummyPhase:
@@ -73,9 +74,17 @@ class DummyEngine:
     def get_alive_seats(self):
         return [seat for seat, player in self.players.items() if player.alive]
 
-    def add_log(self, log_type, content, seat=None, is_public=True, meta=None):
+    def add_log(self, log_type, content, seat=None, is_public=True, meta=None, audience=None):
+        scopes = normalize_log_audience(audience, is_public=is_public)
         self.logs.append(
-            {"type": log_type, "content": content, "seat": seat, "is_public": is_public, "meta": meta or {}}
+            {
+                "type": log_type,
+                "content": content,
+                "seat": seat,
+                "is_public": any(scope["type"] == "public" for scope in scopes),
+                "audience": scopes,
+                "meta": meta or {},
+            }
         )
 
 
@@ -214,6 +223,7 @@ class ActionPipelineTests(unittest.TestCase):
         self.assertEqual(accepted.payload, {"target": 6})
         self.assertEqual(engine.logs[0]["type"], "action_rejected")
         self.assertFalse(engine.logs[0]["is_public"])
+        self.assertEqual(engine.logs[0]["audience"], [{"type": "god"}])
 
     def test_ai_wolf_vote_cupid_and_witch_actions_are_role_checked(self):
         engine = DummyEngine("wolf")

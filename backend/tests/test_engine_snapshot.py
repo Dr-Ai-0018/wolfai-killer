@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 import unittest
@@ -123,6 +124,20 @@ def _build_engine() -> GameEngine:
 
 
 class EngineSnapshotTests(unittest.TestCase):
+    def test_snapshot_failure_is_explicitly_god_only(self):
+        class FailingSnapshotRepo:
+            def save_snapshot(self, *_args, **_kwargs):
+                raise RuntimeError("disk unavailable")
+
+        engine = _build_engine()
+        engine.snapshot_repo = FailingSnapshotRepo()
+
+        asyncio.run(engine._maybe_snapshot())
+
+        failure = next(log for log in engine.logs if log["type"] == "snapshot_failure")
+        self.assertFalse(failure["is_public"])
+        self.assertEqual(failure["audience"], [{"type": "god"}])
+
     def test_snapshot_round_trip_restores_public_state(self):
         engine = _build_engine()
 

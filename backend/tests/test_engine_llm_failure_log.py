@@ -140,6 +140,7 @@ class EngineLLMFailureLogTests(unittest.TestCase):
         self.assertEqual(meta["model"], "gpt-test")
         self.assertEqual(meta["cache_namespace"], "night-wolf")
         self.assertEqual(meta["error_type"], "LLMTimeoutError")
+        self.assertEqual(failures[0]["audience"], [{"type": "god"}])
 
     def test_http_error_records_status_code(self):
         engine = _build_engine()
@@ -157,6 +158,7 @@ class EngineLLMFailureLogTests(unittest.TestCase):
         self.assertEqual(len(failures), 1)
         self.assertEqual(failures[0]["meta"]["status_code"], 503)
         self.assertEqual(failures[0]["meta"]["error_type"], "LLMHttpError")
+        self.assertEqual(failures[0]["audience"], [{"type": "god"}])
 
     def test_success_writes_llm_trace_not_failure(self):
         engine = _build_engine()
@@ -182,6 +184,7 @@ class EngineLLMFailureLogTests(unittest.TestCase):
         self.assertEqual(meta["output_tokens"], 2)
         self.assertEqual(meta["cached_tokens"], 10)
         self.assertEqual(meta["prompt_cache_key"], "wolf-deadbeef")
+        self.assertEqual(traces[0]["audience"], [{"type": "god"}])
 
     def test_ai_speech_success_is_marked_as_normal_llm_output(self):
         engine = _build_engine()

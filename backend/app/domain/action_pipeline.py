@@ -11,6 +11,7 @@ from enum import Enum
 from typing import Any, Dict, Mapping, Optional
 
 from app.domain.catalog import Camp, Role
+from app.domain.log_audience import LogAudienceType
 from app.domain.lovers import forbidden_lover_vote_targets
 
 
@@ -442,12 +443,13 @@ def validate_action_with_audit(engine: Any, action: GameAction) -> ActionValidat
                 "action_rejected",
                 message,
                 seat=action.actor_seat,
-                is_public=False,
+                audience=LogAudienceType.GOD,
                 meta=meta,
             )
         except TypeError:
-            # 兼容只实现旧 add_log(type, content, seat, meta) 签名的轻量 engine/stub。
-            engine.add_log("action_rejected", message, seat=action.actor_seat, meta=meta)
+            # 兼容不认识 audience 的旧 add_log 签名；此时必须保留 legacy 私密位，
+            # 不能为了兼容而让拒绝审计默认公开。
+            engine.add_log("action_rejected", message, seat=action.actor_seat, is_public=False, meta=meta)
     return result
 
 

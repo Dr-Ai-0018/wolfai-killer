@@ -345,6 +345,7 @@ class LLMClientRetryTests(unittest.TestCase):
         self.assertEqual(logs[0][1]["meta"]["from_endpoint"], "primary")
         self.assertEqual(logs[0][1]["meta"]["to_endpoint"], "backup")
         self.assertEqual(logs[0][1]["meta"]["event"], "endpoint_failover")
+        self.assertEqual(logs[0][1]["audience"].value, "god")
         aggregates = {item["endpoint_id"]: item for item in runtime.snapshot_all()["aggregates"]}
         self.assertEqual(aggregates["primary"]["fallback_switches"], 1)
         self.assertEqual(aggregates["backup"]["successes"], 1)

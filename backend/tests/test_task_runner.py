@@ -11,6 +11,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app.services.task_runner import spawn_engine_task
+from app.domain.log_audience import normalize_log_audience
 
 
 class DummyEngine:
@@ -18,8 +19,17 @@ class DummyEngine:
         self.logs = []
         self.emitted = []
 
-    def add_log(self, log_type, content, is_public=True, meta=None, seat=None):
-        self.logs.append({"type": log_type, "content": content, "is_public": is_public, "meta": meta or {}})
+    def add_log(self, log_type, content, is_public=True, meta=None, seat=None, audience=None):
+        scopes = normalize_log_audience(audience, is_public=is_public)
+        self.logs.append(
+            {
+                "type": log_type,
+                "content": content,
+                "is_public": any(scope["type"] == "public" for scope in scopes),
+                "audience": scopes,
+                "meta": meta or {},
+            }
+        )
 
     async def emit(self, event, data, to_seat=None):
         self.emitted.append({"event": event, "data": data})
@@ -47,6 +57,7 @@ class TaskRunnerTests(unittest.IsolatedAsyncioTestCase):
         failures = [log for log in engine.logs if log["type"] == "task_failure"]
         self.assertEqual(len(failures), 1)
         self.assertFalse(failures[0]["is_public"])
+        self.assertEqual(failures[0]["audience"], [{"type": "god"}])
         self.assertEqual(failures[0]["meta"]["label"], "unit_test")
         self.assertEqual(failures[0]["meta"]["error_type"], "RuntimeError")
 

@@ -10,6 +10,7 @@ from app.domain.cancellation import wait_if_paused_or_ended
 from app.domain.ai_context import build_extra_role_info, build_vote_context
 from app.domain.catalog import Camp, Role
 from app.domain.lovers import lovers_know_each_other_seat
+from app.domain.log_audience import LogAudienceType
 from app.domain.day_ai import (
     build_day_speech_prompt_with_params,
     build_day_speech_user_prompt,
@@ -90,16 +91,17 @@ class _LLMMixin:
                     "llm_failure",
                     (
                         f"seat={player.seat} model={player.model_name} ns={cache_namespace} "
-                        f"err={error_type}: {e}"
+                        f"err={error_type} status_code={status_code}"
                     ),
                     seat=player.seat,
-                    is_public=False,
+                    audience=LogAudienceType.GOD,
                     meta={
                         "seat": player.seat,
                         "model": player.model_name,
                         "cache_namespace": cache_namespace,
                         "error_type": error_type,
-                        "error": str(e),
+                        # 上游异常可能包含请求凭据、Prompt 或响应正文。
+                        "error": error_type,
                         "status_code": status_code,
                     },
                 )
@@ -115,7 +117,7 @@ class _LLMMixin:
                 f"cached_tokens={result.cached_tokens} output_tokens={result.output_tokens}"
             ),
             seat=player.seat,
-            is_public=False,
+            audience=LogAudienceType.GOD,
             meta={
                 "seat": player.seat,
                 "model": player.model_name,

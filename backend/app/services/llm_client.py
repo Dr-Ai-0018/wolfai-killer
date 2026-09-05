@@ -24,6 +24,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import httpx
 
+from app.domain.log_audience import LogAudienceType
+
 logger = logging.getLogger(__name__)
 
 
@@ -1024,18 +1026,20 @@ class LLMClient:
             "model": model,
             "cache_namespace": cache_namespace,
             "error_type": error_type,
-            "error": str(error) if error else "",
+            # 不持久化异常原文：可能包含私有端点、凭据或上游响应正文。
+            "error": error_type,
             "status_code": status_code,
         }
         try:
             self._add_log(
                 "llm_trace",
                 f"endpoint={from_endpoint.id} failed, failover to {to_endpoint.id}: {error_type}",
-                is_public=False,
+                audience=LogAudienceType.GOD,
                 meta=meta,
             )
         except TypeError:
-            self._add_log("llm_trace", meta["error"], meta=meta)
+            # 外部旧回调尚未接入 audience；保持 legacy 私密位，不得默认公开错误详情。
+            self._add_log("llm_trace", meta["error"], is_public=False, meta=meta)
 
     # ---------- SSE 解析 ----------
 

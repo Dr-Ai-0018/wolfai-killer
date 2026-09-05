@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any, Callable, Dict, Optional
 
 from app.domain.catalog import PERSONALITY_MAP
-from app.domain.log_audience import normalize_log_entry
+from app.domain.log_audience import LogAudienceType, normalize_log_entry
 from .state import GamePhase, Player
 
 
@@ -42,9 +42,9 @@ class _SnapshotMixin:
         except Exception as exc:
             self.add_log(
                 "snapshot_failure",
-                f"保存对局快照失败：{exc}",
-                is_public=False,
-                meta={"error": str(exc), "error_type": type(exc).__name__},
+                f"保存对局快照失败：{type(exc).__name__}",
+                audience=LogAudienceType.GOD,
+                meta={"error": type(exc).__name__, "error_type": type(exc).__name__},
             )
 
     def to_snapshot(self) -> Dict[str, Any]:

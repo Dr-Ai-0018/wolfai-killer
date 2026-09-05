@@ -41,8 +41,17 @@ class VoteFlowEngineStub:
     def get_alive_seats(self):
         return [seat for seat, player in self.players.items() if player.alive]
 
-    def add_log(self, log_type, content, seat=None, meta=None):
-        self.logs.append({"type": log_type, "content": content, "seat": seat, "meta": meta or {}})
+    def add_log(self, log_type, content, seat=None, is_public=True, meta=None, audience=None):
+        self.logs.append(
+            {
+                "type": log_type,
+                "content": content,
+                "seat": seat,
+                "is_public": is_public,
+                "audience": audience,
+                "meta": meta or {},
+            }
+        )
 
     async def emit_state(self):
         self.state_emits += 1
