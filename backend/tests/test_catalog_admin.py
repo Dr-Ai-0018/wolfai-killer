@@ -113,6 +113,30 @@ class CatalogAdminTests(unittest.TestCase):
         self.assertFalse(deleted["active"])
         self.assertIn("sharp", {item["code"] for item in catalog_admin.list_tempers()})
 
+    def test_preview_selects_first_model_discovered_on_primary(self):
+        config = {
+            "models": ["missing-luna", "available-sol"],
+            "api": {"primary": {"base_url": "https://example.test/v1", "api_key": "sk-test"}},
+            "llm_registry": {
+                "endpoint_models": {"primary": ["missing-luna", "available-sol"]},
+                "discoveries": {"primary": {"success": True, "model_ids": ["available-sol"]}},
+            },
+        }
+        _, model = catalog_admin.build_primary_llm_client(config)
+        self.assertEqual(model, "available-sol")
+
+    def test_preview_rejects_when_no_published_model_is_discovered(self):
+        config = {
+            "models": ["missing-luna"],
+            "api": {"primary": {"base_url": "https://example.test/v1", "api_key": "sk-test"}},
+            "llm_registry": {
+                "endpoint_models": {"primary": ["missing-luna"]},
+                "discoveries": {"primary": {"success": True, "model_ids": ["other-model"]}},
+            },
+        }
+        with self.assertRaisesRegex(ValueError, "已发现模型"):
+            catalog_admin.build_primary_llm_client(config)
+
 
 if __name__ == "__main__":
     unittest.main()

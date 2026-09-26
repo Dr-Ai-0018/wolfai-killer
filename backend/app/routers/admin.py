@@ -1028,6 +1028,10 @@ async def preview_admin_temper(
         )
     except KeyError as e:
         raise _admin_catalog_error(e) from e
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    except LLMError as e:
+        raise HTTPException(status_code=502, detail="预览模型请求失败，请检查主渠道与上游模型状态") from e
 
 
 @router.get("/tactics")

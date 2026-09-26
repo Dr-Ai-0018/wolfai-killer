@@ -28,6 +28,7 @@ from app.routers.admin import (
     get_admin_roles,
     get_admin_rules,
     preview_admin_tactic,
+    preview_admin_temper,
     probe_gateway_endpoint,
     update_gateway_model_channels,
     update_gateway_model_catalog,
@@ -42,8 +43,10 @@ from app.schemas.requests import (
     RolePromptUpdateRequest,
     RulesUpdateRequest,
     TacticPreviewRequest,
+    TemperPreviewRequest,
 )
 from app.services.llm_registry import ensure_llm_registry
+from app.services.llm_client import LLMHttpError
 
 
 class AdminRoutesTests(unittest.TestCase):
@@ -190,6 +193,26 @@ class AdminRoutesTests(unittest.TestCase):
             admin_module.catalog_admin.soft_delete_temper = original
 
         self.assertEqual(payload, {"code": "calm", "active": False})
+
+    def test_admin_temper_preview_returns_sanitized_upstream_error(self):
+        admin_module = __import__("app.routers.admin", fromlist=["catalog_admin"])
+        original = admin_module.catalog_admin.preview_temper_with_role
+
+        async def fail_preview(*args):
+            raise LLMHttpError(404, "private upstream response")
+
+        admin_module.catalog_admin.preview_temper_with_role = fail_preview
+        try:
+            manager = type("FakeManager", (), {"config": {}})()
+            with self.assertRaises(HTTPException) as cm:
+                asyncio.run(preview_admin_temper(
+                    "calm", TemperPreviewRequest(role_code="VILLAGER"), {}, manager,
+                ))
+        finally:
+            admin_module.catalog_admin.preview_temper_with_role = original
+
+        self.assertEqual(cm.exception.status_code, 502)
+        self.assertNotIn("private upstream response", cm.exception.detail)
 
     def test_admin_tactics_list_keeps_inactive_for_gray_state(self):
         admin_module = __import__("app.routers.admin", fromlist=["prompt_repo"])

@@ -184,7 +184,22 @@ def build_primary_llm_client(game_config: Dict[str, Any]) -> tuple[LLMClient, st
         active=True,
     )
     models = catalog.normalize_model_ids(game_config.get("models", []))
-    model = models[0] if models else catalog.DEFAULT_MODEL_POOL[0]
+    registry = game_config.get("llm_registry") or {}
+    bindings = registry.get("endpoint_models") or {}
+    bound_ids = set(bindings.get("primary") or []) if isinstance(bindings, dict) else set()
+    discoveries = registry.get("discoveries") or {}
+    discovery = (discoveries.get("primary") or {}) if isinstance(discoveries, dict) else {}
+    discovered_ids = set(discovery.get("model_ids") or [])
+    if discovery.get("success"):
+        model = next((item for item in models if item in bound_ids and item in discovered_ids), None)
+        if model is None:
+            raise ValueError("主渠道没有与当前模型池匹配的已发现模型，请刷新上游目录")
+    elif bound_ids:
+        model = next((item for item in models if item in bound_ids), None)
+        if model is None:
+            raise ValueError("主渠道没有绑定当前模型池中的模型")
+    else:
+        model = models[0] if models else catalog.DEFAULT_MODEL_POOL[0]
     retry_policy = api_config.get("retry_policy", {})
     circuit_breaker = api_config.get("circuit_breaker", {})
     runtime = get_process_llm_runtime(
