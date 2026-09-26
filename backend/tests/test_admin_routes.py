@@ -2,6 +2,7 @@ import pathlib
 import sys
 import unittest
 import asyncio
+import json
 import tempfile
 import yaml
 
@@ -218,6 +219,53 @@ class AdminRoutesTests(unittest.TestCase):
         self.assertEqual(missing.status_code, 422)
         self.assertEqual(legacy.status_code, 200)
         self.assertEqual(versions, [""])
+
+    def test_catalog_delete_http_rejects_stale_version_without_writing(self):
+        admin_module = __import__("app.routers.admin", fromlist=["router"])
+        catalog_admin = admin_module.catalog_admin
+        prompt_repo = admin_module.prompt_repo
+        app = FastAPI()
+        app.include_router(admin_module.router)
+        app.dependency_overrides[admin_module.get_current_admin] = lambda: {}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            fixtures = (
+                ("roles", "ROLES_PATH", "roles.json", "roles", "VILLAGER", "/api/admin/roles/VILLAGER", catalog_admin),
+                ("tempers", "PERSONALITIES_PATH", "personalities.json", "personalities", "calm", "/api/admin/tempers/calm", catalog_admin),
+                ("tactics", "PROMPT_TEMPLATES_PATH", "prompt_templates.json", "templates", "sample.one", "/api/admin/tactics/sample.one", prompt_repo),
+            )
+            originals = [(owner, attr, getattr(owner, attr)) for _, attr, _, _, _, _, owner in fixtures]
+            original_cache = prompt_repo._CACHE
+            try:
+                for name, attr, filename, key, item_id, _, owner in fixtures:
+                    path = base / filename
+                    item = {"updated_at": "old", "active": True}
+                    item["id" if name == "tactics" else "code"] = item_id
+                    if name == "tactics":
+                        item.update({"phase": "day", "role_code": "", "system_template": "", "user_template": ""})
+                    else:
+                        item["name"] = item_id
+                    path.write_text(json.dumps({key: [item]}, ensure_ascii=False), encoding="utf-8")
+                    setattr(owner, attr, path)
+                prompt_repo._CACHE = None
+
+                catalog_admin.update_role("VILLAGER", {"name": "新版"}, "old")
+                catalog_admin.update_temper("calm", {"name": "新版"}, "old")
+                prompt_repo.update_template("sample.one", {"user_template": "新版"}, "old")
+                client = TestClient(app)
+                for name, attr, _, key, _, url, owner in fixtures:
+                    with self.subTest(catalog=name):
+                        path = getattr(owner, attr)
+                        before = path.read_bytes()
+                        response = client.delete(url, params={"if_updated_at": "old"})
+                        self.assertEqual(response.status_code, 409)
+                        self.assertEqual(path.read_bytes(), before)
+                        self.assertTrue(json.loads(before.decode("utf-8"))[key][0]["active"])
+            finally:
+                for owner, attr, original in originals:
+                    setattr(owner, attr, original)
+                prompt_repo._CACHE = original_cache
 
     def test_admin_temper_preview_returns_sanitized_upstream_error(self):
         admin_module = __import__("app.routers.admin", fromlist=["catalog_admin"])
