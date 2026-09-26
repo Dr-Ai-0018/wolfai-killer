@@ -147,7 +147,7 @@ function onUnauthorized() {
 </script>
 
 <template>
-  <div class="tmp" :class="{ 'has-drawer': drawerOpen }" v-if="!loading || tempers.length">
+  <div class="tmp" :class="{ 'has-drawer': drawerOpen }" v-if="tempers.length || (!loading && !err)">
     <header class="ph">
       <div class="ph-left">
         <h1 class="ph-title">性格司</h1>
@@ -300,7 +300,9 @@ function onUnauthorized() {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
 }
-.tmp > * { animation: fadeInUp 480ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.tmp > .ph,
+.tmp > .kpi-row,
+.tmp > .panel { animation: fadeInUp 480ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .tmp > *:nth-child(1) { animation-delay: 0ms; }
 .tmp > *:nth-child(2) { animation-delay: 50ms; }
 .tmp > *:nth-child(3) { animation-delay: 100ms; }

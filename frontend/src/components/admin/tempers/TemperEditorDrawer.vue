@@ -219,7 +219,7 @@ function roleLabel(opt) {
 </script>
 
 <template>
-  <aside class="drawer" :class="{ 'is-open': open }" aria-label="性格编辑">
+  <aside class="drawer" :class="{ 'is-open': open }" :aria-hidden="!open" :inert="!open" aria-label="性格编辑">
     <div class="drawer-head">
       <div class="dh-left">
         <h3 class="dh-title">{{ isCreate ? '新建性格' : '性格详札' }}</h3>
