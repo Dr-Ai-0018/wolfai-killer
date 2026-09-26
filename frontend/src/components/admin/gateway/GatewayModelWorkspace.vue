@@ -79,6 +79,9 @@ async function handleWriteError(error, fallback) {
     return
   }
   if (error?.response?.status === 409) {
+    // 抽屉仍持有冲突前的勾选，刷新后再次保存会覆盖其他会话的新绑定。
+    discoveryOpen.value = false
+    discoverySnapshot.value = null
     toast('配置已被其他会话更新 · 正在重新调档', 'error')
     emit('refresh')
     return
