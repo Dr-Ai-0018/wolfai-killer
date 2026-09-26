@@ -77,7 +77,10 @@ class PromptRepoTests(unittest.TestCase):
                 )
                 self.assertEqual(updated["user_template"], "bye {seat}")
 
-                deleted = prompt_repo.soft_delete_template("sample.two")
+                with self.assertRaisesRegex(ValueError, "刷新"):
+                    prompt_repo.soft_delete_template("sample.two", created["updated_at"])
+                self.assertTrue(prompt_repo.get("sample.two").active)
+                deleted = prompt_repo.soft_delete_template("sample.two", updated["updated_at"])
                 self.assertFalse(deleted["active"])
                 self.assertIn("sample.two", {item.id for item in prompt_repo.list_templates()})
                 self.assertNotIn("sample.two", {item.id for item in prompt_repo.list_templates(include_inactive=False)})

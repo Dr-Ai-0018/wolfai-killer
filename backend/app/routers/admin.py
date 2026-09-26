@@ -3,6 +3,7 @@
 """
 
 import os
+import logging
 import secrets
 import time
 from datetime import UTC, date, datetime
@@ -100,6 +101,7 @@ from app.services.telemetry_service import (
 )
 
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin")
 security = HTTPBearer(auto_error=False)
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
@@ -363,7 +365,12 @@ def _admin_tactic_error(error: Exception) -> HTTPException:
     if isinstance(error, ValueError):
         return HTTPException(status_code=409, detail=str(error))
     if isinstance(error, LLMError):
-        return HTTPException(status_code=502, detail=str(error))
+        logger.warning(
+            "tactic_preview_upstream_failed error_type=%s upstream_status=%s",
+            type(error).__name__,
+            getattr(error, "status_code", None),
+        )
+        return HTTPException(status_code=502, detail="预览模型请求失败，请检查主渠道与上游模型状态")
     return HTTPException(status_code=400, detail=str(error))
 
 
@@ -844,10 +851,14 @@ async def create_admin_role(
 
 
 @router.delete("/roles/{code}")
-async def delete_admin_role(code: str, _: dict = Depends(get_current_admin)):
+async def delete_admin_role(
+    code: str,
+    if_updated_at: str = Query(...),
+    _: dict = Depends(get_current_admin),
+):
     try:
-        return catalog_admin.soft_delete_role(code)
-    except KeyError as e:
+        return catalog_admin.soft_delete_role(code, if_updated_at)
+    except (KeyError, ValueError) as e:
         raise _admin_catalog_error(e) from e
 
 
@@ -1005,10 +1016,14 @@ async def create_admin_temper(
 
 
 @router.delete("/tempers/{code}")
-async def delete_admin_temper(code: str, _: dict = Depends(get_current_admin)):
+async def delete_admin_temper(
+    code: str,
+    if_updated_at: str = Query(...),
+    _: dict = Depends(get_current_admin),
+):
     try:
-        return catalog_admin.soft_delete_temper(code)
-    except KeyError as e:
+        return catalog_admin.soft_delete_temper(code, if_updated_at)
+    except (KeyError, ValueError) as e:
         raise _admin_catalog_error(e) from e
 
 
@@ -1088,10 +1103,14 @@ async def update_admin_tactic(
 
 
 @router.delete("/tactics/{template_id}")
-async def delete_admin_tactic(template_id: str, _: dict = Depends(get_current_admin)):
+async def delete_admin_tactic(
+    template_id: str,
+    if_updated_at: str = Query(...),
+    _: dict = Depends(get_current_admin),
+):
     try:
-        return prompt_repo.soft_delete_template(template_id)
-    except KeyError as e:
+        return prompt_repo.soft_delete_template(template_id, if_updated_at)
+    except (KeyError, ValueError) as e:
         raise _admin_tactic_error(e) from e
 
 

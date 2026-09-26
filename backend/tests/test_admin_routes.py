@@ -186,13 +186,13 @@ class AdminRoutesTests(unittest.TestCase):
     def test_admin_temper_delete_endpoint_uses_soft_delete(self):
         admin_module = __import__("app.routers.admin", fromlist=["catalog_admin"])
         original = admin_module.catalog_admin.soft_delete_temper
-        admin_module.catalog_admin.soft_delete_temper = lambda code: {"code": code, "active": False}
+        admin_module.catalog_admin.soft_delete_temper = lambda code, version: {"code": code, "active": False, "version": version}
         try:
-            payload = asyncio.run(delete_admin_temper("calm", {}))
+            payload = asyncio.run(delete_admin_temper("calm", "v1", {}))
         finally:
             admin_module.catalog_admin.soft_delete_temper = original
 
-        self.assertEqual(payload, {"code": "calm", "active": False})
+        self.assertEqual(payload, {"code": "calm", "active": False, "version": "v1"})
 
     def test_admin_temper_preview_returns_sanitized_upstream_error(self):
         admin_module = __import__("app.routers.admin", fromlist=["catalog_admin"])
@@ -259,6 +259,27 @@ class AdminRoutesTests(unittest.TestCase):
 
         self.assertEqual(cm.exception.status_code, 400)
         self.assertIn("context", cm.exception.detail)
+
+    def test_admin_tactic_preview_hides_upstream_body(self):
+        admin_module = __import__("app.routers.admin", fromlist=["prompt_repo"])
+        original = admin_module.prompt_repo.preview_template
+
+        async def fail_preview(**kwargs):
+            raise LLMHttpError(503, "private upstream response sk-test-secret")
+
+        admin_module.prompt_repo.preview_template = fail_preview
+        try:
+            manager = type("FakeManager", (), {"config": {}})()
+            with self.assertRaises(HTTPException) as cm:
+                asyncio.run(preview_admin_tactic(
+                    "day.speech", TacticPreviewRequest(mock_context={}), {}, manager,
+                ))
+        finally:
+            admin_module.prompt_repo.preview_template = original
+
+        self.assertEqual(cm.exception.status_code, 502)
+        self.assertNotIn("private upstream response", cm.exception.detail)
+        self.assertNotIn("sk-test-secret", cm.exception.detail)
 
     def test_admin_rules_deep_merge_preserves_unmentioned_fields(self):
         admin_module = __import__("app.routers.admin", fromlist=["get_gateway_paths"])

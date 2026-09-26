@@ -81,13 +81,22 @@ class CatalogAdminTests(unittest.TestCase):
         self.assertEqual(updated["description"], "已更新")
         self.assertEqual(updated["night_action"], "inspect")
 
-        deleted = catalog_admin.soft_delete_role("CUSTOM_ROLE")
+        deleted = catalog_admin.soft_delete_role("CUSTOM_ROLE", updated["updated_at"])
         self.assertFalse(deleted["active"])
         self.assertIn("CUSTOM_ROLE", {item["code"] for item in catalog_admin.list_roles()})
 
     def test_update_role_rejects_stale_if_updated_at(self):
         with self.assertRaisesRegex(ValueError, "刷新"):
             catalog_admin.update_role("VILLAGER", {"name": "新村民"}, "stale")
+
+    def test_soft_delete_role_rejects_stale_empty_version(self):
+        roles = json.loads(self.roles_path.read_text(encoding="utf-8"))
+        del roles["roles"][0]["updated_at"]
+        self.roles_path.write_text(json.dumps(roles, ensure_ascii=False), encoding="utf-8")
+        catalog_admin.update_role("VILLAGER", {"name": "已修改"}, "")
+        with self.assertRaisesRegex(ValueError, "刷新"):
+            catalog_admin.soft_delete_role("VILLAGER", "")
+        self.assertTrue(catalog_admin.get_role("VILLAGER")["active"])
 
     def test_create_update_and_soft_delete_temper(self):
         created = catalog_admin.create_temper(
@@ -109,9 +118,15 @@ class CatalogAdminTests(unittest.TestCase):
         )
         self.assertEqual(updated["weight"], 0)
 
-        deleted = catalog_admin.soft_delete_temper("sharp")
+        deleted = catalog_admin.soft_delete_temper("sharp", updated["updated_at"])
         self.assertFalse(deleted["active"])
         self.assertIn("sharp", {item["code"] for item in catalog_admin.list_tempers()})
+
+    def test_soft_delete_temper_rejects_stale_version(self):
+        catalog_admin.update_temper("calm", {"name": "新版"}, "old")
+        with self.assertRaisesRegex(ValueError, "刷新"):
+            catalog_admin.soft_delete_temper("calm", "old")
+        self.assertTrue(catalog_admin.get_temper("calm")["active"])
 
     def test_preview_selects_first_model_discovered_on_primary(self):
         config = {
@@ -136,6 +151,20 @@ class CatalogAdminTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "已发现模型"):
             catalog_admin.build_primary_llm_client(config)
+
+    def test_preview_model_override_requires_published_bound_and_discovered(self):
+        config = {
+            "models": ["available-sol", "unbound-luna"],
+            "llm_registry": {
+                "endpoint_models": {"primary": ["available-sol", "unpublished-astra"]},
+                "discoveries": {"primary": {"success": True, "model_ids": ["available-sol", "unbound-luna"]}},
+            },
+        }
+        self.assertEqual(catalog_admin.select_primary_preview_model(config), "available-sol")
+        self.assertEqual(catalog_admin.select_primary_preview_model(config, "available-sol"), "available-sol")
+        for model in ("unbound-luna", "unpublished-astra", "arbitrary-model"):
+            with self.subTest(model=model), self.assertRaisesRegex(ValueError, "预览模型"):
+                catalog_admin.select_primary_preview_model(config, model)
 
 
 if __name__ == "__main__":

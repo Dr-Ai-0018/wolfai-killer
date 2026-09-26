@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 
 from app.domain import catalog
 from app.services.admin_config import ensure_gateway_config, resolve_api_key
+from app.services.atomic_json import write_json_with_backup
 from app.services.llm_client import Endpoint, LLMClient, get_process_llm_runtime
 
 
@@ -32,13 +33,11 @@ def _read_catalog(path: Path, root_key: str) -> List[Dict[str, Any]]:
 
 
 def _write_catalog(path: Path, root_key: str, items: List[Dict[str, Any]]) -> None:
-    with path.open("w", encoding="utf-8", newline="\n") as f:
-        json.dump({root_key: items}, f, ensure_ascii=False, indent=2)
-        f.write("\n")
+    write_json_with_backup(path, {root_key: items})
 
 
 def _check_updated_at(item: Dict[str, Any], if_updated_at: Optional[str]) -> None:
-    if if_updated_at and if_updated_at != item.get("updated_at", ""):
+    if if_updated_at is not None and if_updated_at != item.get("updated_at", ""):
         raise ValueError("配置已被更新，请刷新后重试")
 
 
@@ -105,8 +104,8 @@ def update_role(code: str, data: Dict[str, Any], if_updated_at: Optional[str]) -
     raise KeyError(code)
 
 
-def soft_delete_role(code: str) -> Dict[str, Any]:
-    return update_role(code, {"active": False}, None)
+def soft_delete_role(code: str, if_updated_at: str) -> Dict[str, Any]:
+    return update_role(code, {"active": False}, if_updated_at)
 
 
 def get_role_prompt(code: str) -> Dict[str, Any]:
@@ -168,11 +167,35 @@ def update_temper(code: str, data: Dict[str, Any], if_updated_at: Optional[str])
     raise KeyError(code)
 
 
-def soft_delete_temper(code: str) -> Dict[str, Any]:
-    return update_temper(code, {"active": False}, None)
+def soft_delete_temper(code: str, if_updated_at: str) -> Dict[str, Any]:
+    return update_temper(code, {"active": False}, if_updated_at)
+
+
+def select_primary_preview_model(game_config: Dict[str, Any], requested_model: Optional[str] = None) -> str:
+    models = catalog.normalize_model_ids(game_config.get("models", []))
+    registry = game_config.get("llm_registry") or {}
+    bindings = registry.get("endpoint_models") or {}
+    bound_ids = set(bindings.get("primary") or []) if isinstance(bindings, dict) else set()
+    if not bound_ids:
+        raise ValueError("主渠道没有绑定当前模型池中的模型")
+    candidates = [item for item in models if item in bound_ids]
+    if not candidates:
+        raise ValueError("主渠道没有绑定当前模型池中的模型")
+    discoveries = registry.get("discoveries") or {}
+    discovery = (discoveries.get("primary") or {}) if isinstance(discoveries, dict) else {}
+    discovered_ids = set(discovery.get("model_ids") or [])
+    if discovery.get("success"):
+        candidates = [item for item in candidates if item in discovered_ids]
+        if not candidates:
+            raise ValueError("主渠道没有与当前模型池匹配的已发现模型，请刷新上游目录")
+    selected = (requested_model or "").strip()
+    if selected and selected not in candidates:
+        raise ValueError("预览模型未发布、未绑定主渠道或不在已发现目录中")
+    return selected or candidates[0]
 
 
 def build_primary_llm_client(game_config: Dict[str, Any]) -> tuple[LLMClient, str]:
+    model = select_primary_preview_model(game_config)
     api_config = ensure_gateway_config(game_config)
     primary = api_config.get("primary", {})
     endpoint = Endpoint(
@@ -183,23 +206,6 @@ def build_primary_llm_client(game_config: Dict[str, Any]) -> tuple[LLMClient, st
         priority=0,
         active=True,
     )
-    models = catalog.normalize_model_ids(game_config.get("models", []))
-    registry = game_config.get("llm_registry") or {}
-    bindings = registry.get("endpoint_models") or {}
-    bound_ids = set(bindings.get("primary") or []) if isinstance(bindings, dict) else set()
-    discoveries = registry.get("discoveries") or {}
-    discovery = (discoveries.get("primary") or {}) if isinstance(discoveries, dict) else {}
-    discovered_ids = set(discovery.get("model_ids") or [])
-    if discovery.get("success"):
-        model = next((item for item in models if item in bound_ids and item in discovered_ids), None)
-        if model is None:
-            raise ValueError("主渠道没有与当前模型池匹配的已发现模型，请刷新上游目录")
-    elif bound_ids:
-        model = next((item for item in models if item in bound_ids), None)
-        if model is None:
-            raise ValueError("主渠道没有绑定当前模型池中的模型")
-    else:
-        model = models[0] if models else catalog.DEFAULT_MODEL_POOL[0]
     retry_policy = api_config.get("retry_policy", {})
     circuit_breaker = api_config.get("circuit_breaker", {})
     runtime = get_process_llm_runtime(

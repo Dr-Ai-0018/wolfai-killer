@@ -12,8 +12,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from app.domain.catalog import DEFAULT_MODEL_POOL, normalize_model_ids
 from app.services.admin_config import ensure_gateway_config, resolve_api_key
+from app.services.atomic_json import write_json_with_backup
+from app.services.catalog_admin import select_primary_preview_model
 from app.services.llm_client import Endpoint, LLMClient
 
 
@@ -112,9 +113,7 @@ def _read_template_items() -> List[Dict[str, Any]]:
 
 def _write_template_items(items: List[Dict[str, Any]]) -> None:
     global _CACHE
-    with PROMPT_TEMPLATES_PATH.open("w", encoding="utf-8", newline="\n") as f:
-        json.dump({"templates": items}, f, ensure_ascii=False, indent=2)
-        f.write("\n")
+    write_json_with_backup(PROMPT_TEMPLATES_PATH, {"templates": items})
     _CACHE = None
 
 
@@ -138,7 +137,7 @@ def _normalize_template_item(item: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def _check_updated_at(item: Mapping[str, Any], if_updated_at: Optional[str]) -> None:
-    if if_updated_at and if_updated_at != item.get("updated_at", ""):
+    if if_updated_at is not None and if_updated_at != item.get("updated_at", ""):
         raise ValueError("模板已被更新，请刷新后重试")
 
 
@@ -168,8 +167,8 @@ def update_template(template_id: str, data: Mapping[str, Any], if_updated_at: Op
     raise KeyError(template_id)
 
 
-def soft_delete_template(template_id: str) -> Dict[str, Any]:
-    return update_template(template_id, {"active": False}, None)
+def soft_delete_template(template_id: str, if_updated_at: str) -> Dict[str, Any]:
+    return update_template(template_id, {"active": False}, if_updated_at)
 
 
 def _render_text(template_id: str, template_text: str, variables: Mapping[str, Any]) -> str:
@@ -233,7 +232,8 @@ def sample_context() -> Dict[str, Any]:
     }
 
 
-def _primary_preview_client(game_config: Dict[str, Any]) -> tuple[LLMClient, str]:
+def _primary_preview_client(game_config: Dict[str, Any], requested_model: Optional[str] = None) -> tuple[LLMClient, str]:
+    model = select_primary_preview_model(game_config, requested_model)
     api_config = ensure_gateway_config(game_config)
     primary = api_config.get("primary", {})
     endpoint = Endpoint(
@@ -244,8 +244,6 @@ def _primary_preview_client(game_config: Dict[str, Any]) -> tuple[LLMClient, str
         priority=0,
         active=True,
     )
-    models = normalize_model_ids(game_config.get("models", []))
-    model = models[0] if models else DEFAULT_MODEL_POOL[0]
     return LLMClient(endpoints=[endpoint], max_attempts_per_endpoint=1), model
 
 
@@ -259,8 +257,7 @@ async def preview_template(
     template = get(template_id)
     variables = dict(mock_context or {})
     system, user, llm_params = render(template, variables)
-    client, default_model = _primary_preview_client(game_config)
-    selected_model = model or default_model
+    client, selected_model = _primary_preview_client(game_config, model)
     start = time.perf_counter()
     result = await client.complete(
         model=selected_model,
@@ -270,4 +267,4 @@ async def preview_template(
         **llm_params,
     )
     latency_ms = int((time.perf_counter() - start) * 1000)
-    return {"system": system, "user": user, "response": result.text, "latency_ms": latency_ms}
+    return {"system": system, "user": user, "response": result.text, "model": selected_model, "latency_ms": latency_ms}
