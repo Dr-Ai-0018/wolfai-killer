@@ -6,7 +6,8 @@ import tempfile
 import yaml
 
 import httpx
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -193,6 +194,30 @@ class AdminRoutesTests(unittest.TestCase):
             admin_module.catalog_admin.soft_delete_temper = original
 
         self.assertEqual(payload, {"code": "calm", "active": False, "version": "v1"})
+
+    def test_temper_delete_http_requires_version_even_when_empty(self):
+        admin_module = __import__("app.routers.admin", fromlist=["router"])
+        app = FastAPI()
+        app.include_router(admin_module.router)
+        app.dependency_overrides[admin_module.get_current_admin] = lambda: {}
+        original = admin_module.catalog_admin.soft_delete_temper
+        versions = []
+
+        def fake_delete(code, version):
+            versions.append(version)
+            return {"code": code, "active": False}
+
+        admin_module.catalog_admin.soft_delete_temper = fake_delete
+        try:
+            client = TestClient(app)
+            missing = client.delete("/api/admin/tempers/calm")
+            legacy = client.delete("/api/admin/tempers/calm?if_updated_at=")
+        finally:
+            admin_module.catalog_admin.soft_delete_temper = original
+
+        self.assertEqual(missing.status_code, 422)
+        self.assertEqual(legacy.status_code, 200)
+        self.assertEqual(versions, [""])
 
     def test_admin_temper_preview_returns_sanitized_upstream_error(self):
         admin_module = __import__("app.routers.admin", fromlist=["catalog_admin"])
