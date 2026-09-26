@@ -318,16 +318,17 @@ class EngineLLMFailureLogTests(unittest.TestCase):
         self.assertEqual(kwargs["max_output_tokens"], 64)
 
     def test_no_api_key_returns_none_without_log(self):
-        engine = GameEngine("no-key", {"api": {"api_key": ""}})
-        engine.players[1] = Player(
-            seat=1, role=Role.WOLF, camp=Camp.WOLF, is_human=False,
-            model_name="gpt-test", personality=PERSONALITIES[0],
-        )
-        engine.llm_client.complete_with_retry = AsyncMock(
-            side_effect=AssertionError("should not be called when api_key missing"))
+        with mock.patch.dict(os.environ, {"WEREWOLF_API_KEY": ""}):
+            engine = GameEngine("no-key", {"api": {"api_key": ""}})
+            engine.players[1] = Player(
+                seat=1, role=Role.WOLF, camp=Camp.WOLF, is_human=False,
+                model_name="gpt-test", personality=PERSONALITIES[0],
+            )
+            engine.llm_client.complete_with_retry = AsyncMock(
+                side_effect=AssertionError("should not be called when api_key missing"))
 
-        result = asyncio.run(engine.call_llm(
-            engine.players[1], [{"role": "user", "content": "?"}]))
+            result = asyncio.run(engine.call_llm(
+                engine.players[1], [{"role": "user", "content": "?"}]))
         self.assertIsNone(result)
         self.assertEqual([l for l in engine.logs if l.get("type") in ("llm_failure", "llm_trace")], [])
 

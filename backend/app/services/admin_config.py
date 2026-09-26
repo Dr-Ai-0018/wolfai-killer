@@ -211,7 +211,9 @@ def ensure_gateway_config(config: Dict[str, Any]) -> Dict[str, Any]:
 def resolve_api_key(api_config: Dict[str, Any], endpoint: Dict[str, Any]) -> str:
     ref = str(endpoint.get("api_key_ref") or "")
     if ref == DEFAULT_PRIMARY_API_KEY_REF and "api_key" in api_config:
-        return str(api_config.get("api_key") or "")
+        legacy_key = str(api_config.get("api_key") or "")
+        if legacy_key:
+            return legacy_key
     if ref:
         value = os.getenv(ref, "")
         if value:

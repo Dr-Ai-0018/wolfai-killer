@@ -99,6 +99,16 @@ class AdminConfigTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["max_concurrent_requests"], 4)
         self.assertEqual(payload["circuit_breaker"]["failure_threshold"], 2)
 
+    def test_empty_legacy_primary_key_uses_environment_reference(self):
+        config = {"api": {"api_key": "", "primary": {"api_key_ref": "WEREWOLF_API_KEY"}}}
+        with mock.patch.dict(os.environ, {"WEREWOLF_API_KEY": "sk-from-env"}):
+            api_config = ensure_gateway_config(config)
+            self.assertEqual(resolve_api_key(api_config, api_config["primary"]), "sk-from-env")
+
+        with mock.patch.dict(os.environ, {"WEREWOLF_API_KEY": "sk-from-env"}):
+            api_config["api_key"] = "sk-legacy"
+            self.assertEqual(resolve_api_key(api_config, api_config["primary"]), "sk-legacy")
+
     def test_environment_referenced_fallback_resolves_without_persisting_secret(self):
         config = {
             "api": {
