@@ -23,7 +23,7 @@
 | 持久化 | SQLite + SQLModel（Repository 抽象，PG schema 兼容） |
 | LLM | 兼容 OpenAI Responses API 的流式接口（`/v1/responses`） |
 | 鉴权 | JWT（管理员后台） |
-| 测试 | unittest / pytest，当前后端基线 322 用例；前端以生产构建为基础门禁 |
+| 测试 | unittest / pytest，2026-09-23 基线 496 passed + 16 subtests；前端以生产构建为基础门禁 |
 
 ## 项目结构
 
@@ -126,14 +126,18 @@ WEREWOLF_JWT_SECRET=                         # 留空会自动生成并写回 .e
 
 ### 3. 启动后端
 
-两种方式等效：
+在仓库根目录执行（推荐入口）：
 
 ```bash
-# A) 传统：直接跑文件
-& "E:/project/full/Scripts/python.exe" backend/app.py
+& "E:/project/full/Scripts/python.exe" -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8101
+```
 
-# B) 推荐：标准 ASGI 入口（当前仍必须保持单 worker）
-& "E:/project/full/Scripts/python.exe" -m uvicorn app.main:app --host 0.0.0.0 --port 8101
+**必须带 `--app-dir backend`**：在仓库根目录省略它时，Python 会解析到其它同名 `app` 包，服务照样能起来但 `/api/admin/*` 全部 404。当前必须保持单 worker。
+
+备用方式（仅本地起步）：直接运行入口 shim，它导入同一个 `app.main:app`，并以相同的 host / port 启动单 worker。
+
+```bash
+& "E:/project/full/Scripts/python.exe" backend/app.py
 ```
 
 默认地址：
@@ -157,12 +161,13 @@ VITE_API_BASE=https://api.example.com
 
 ## 测试
 
+在仓库根目录执行：
+
 ```bash
-cd backend
-& "E:/project/full/Scripts/python.exe" -m pytest --tb=short
+& "E:/project/full/Scripts/python.exe" -B -m pytest backend/tests -p no:cacheprovider --tb=short -q
 ```
 
-当前基线为 322 用例（含 LLM 客户端、SQLite Repository、座位/上帝模式鉴权、扩展角色、秘密接管、WebSocket schema、崩溃恢复和立绘任务）。
+2026-09-23 基线为 496 passed + 16 subtests（含 LLM 客户端、SQLite Repository、座位/上帝模式鉴权、扩展角色、秘密接管、WebSocket schema、崩溃恢复和立绘任务）。
 
 前端当前没有提交 Playwright 用例，基础门禁是生产构建：
 ```bash
@@ -206,4 +211,4 @@ pnpm build
 - `docs/` 本地路线图 / 迁移图 / UI audit 等不进 git
 - Phase 1A 后端目录重组、Phase 1B SQLite/快照/LLMClient、规则外化、角色目录 v3、座位密钥与秘密接管均已完成
 - 当前仍是单进程状态模型；多 worker、Redis 广播、WS 增量补偿、普通玩家账号体系和前端 feature 重组尚未完成
-- 当前协作进度以本地 `docs/project-status.md` 为准；旧日期 brief 只保留历史背景，不再作为实时状态源
+- 当前进度以本地 `docs/`（不进 git）中的当前主线与状态文档为准；旧日期 brief 只保留历史背景，不再作为实时状态源
