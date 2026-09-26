@@ -280,11 +280,12 @@ async function toggleBinding(entry) {
   }
 }
 
-async function savePriority(entry, rawValue) {
+async function savePriority(entry, rawValue, input) {
   if (!selectedChannel.value || !isBound(entry) || busyModelId.value) return
   const trimmed = String(rawValue ?? '').trim()
   const override = trimmed === '' ? null : Number(trimmed)
   if (override !== null && (!Number.isInteger(override) || override < 0)) {
+    input.value = priorityValue(entry)
     toast('优先级覆盖必须是非负整数', 'info')
     return
   }
@@ -301,6 +302,7 @@ async function savePriority(entry, rawValue) {
     toast('模型渠道优先级已更新', 'success')
   } catch (error) {
     await handleWriteError(error, '更新优先级失败')
+    input.value = priorityValue(entry)
   } finally {
     busyModelId.value = null
   }
@@ -463,7 +465,7 @@ async function deleteModel(entry) {
                 :value="priorityValue(entry)"
                 :disabled="!isBound(entry) || busyModelId === entry.id"
                 placeholder="沿用渠道"
-                @change="savePriority(entry, $event.target.value)"
+                @change="savePriority(entry, $event.target.value, $event.target)"
               />
             </label>
             <span class="mw-route" :class="{ 'is-ok': entry.routable }">
