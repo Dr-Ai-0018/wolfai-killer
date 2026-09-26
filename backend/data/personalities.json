@@ -13,7 +13,7 @@
       "speech_style": "直接、有力、善于总结和引导",
       "active": true,
       "weight": 100,
-      "updated_at": ""
+      "updated_at": "2026-09-26T10:23:21Z"
     },
     {
       "code": "careful_timid",
@@ -28,7 +28,7 @@
       "speech_style": "委婉、多用疑问句、常说'我觉得'、'可能'",
       "active": true,
       "weight": 100,
-      "updated_at": ""
+      "updated_at": "2026-09-26T10:23:21Z"
     },
     {
       "code": "aggressive",
@@ -43,7 +43,7 @@
       "speech_style": "直接质疑、反复追问、语气强硬",
       "active": true,
       "weight": 100,
-      "updated_at": ""
+      "updated_at": "2026-09-26T10:23:21Z"
     },
     {
       "code": "schemer",
@@ -58,7 +58,7 @@
       "speech_style": "模棱两可、留有余地、善于引导话题",
       "active": true,
       "weight": 100,
-      "updated_at": ""
+      "updated_at": "2026-09-26T10:23:21Z"
     },
     {
       "code": "buddha",
@@ -73,7 +73,7 @@
       "speech_style": "简短、随意、常说'随便'、'都行'",
       "active": true,
       "weight": 100,
-      "updated_at": ""
+      "updated_at": "2026-09-26T10:23:21Z"
     },
     {
       "code": "rational_analyst",
@@ -88,7 +88,7 @@
       "speech_style": "条理清晰、善用数据、分析票型和概率",
       "active": true,
       "weight": 100,
-      "updated_at": ""
+      "updated_at": "2026-09-26T10:23:21Z"
     },
     {
       "code": "suspicious",
@@ -103,7 +103,7 @@
       "speech_style": "多用反问、常表达怀疑、喜欢找漏洞",
       "active": true,
       "weight": 100,
-      "updated_at": ""
+      "updated_at": "2026-09-26T10:23:21Z"
     },
     {
       "code": "team_player",
@@ -118,7 +118,7 @@
       "speech_style": "附和队友、强调团结、避免冲突",
       "active": true,
       "weight": 100,
-      "updated_at": ""
+      "updated_at": "2026-09-26T10:23:21Z"
     },
     {
       "code": "showman",
@@ -133,7 +133,7 @@
       "speech_style": "夸张、情绪化、善用比喻和修辞",
       "active": true,
       "weight": 100,
-      "updated_at": ""
+      "updated_at": "2026-09-26T10:23:21Z"
     },
     {
       "code": "newbie_pure",
@@ -148,7 +148,7 @@
       "speech_style": "简单直接、常问问题、表达困惑",
       "active": true,
       "weight": 100,
-      "updated_at": ""
+      "updated_at": "2026-09-26T10:23:21Z"
     },
     {
       "code": "trollish",
@@ -163,7 +163,7 @@
       "speech_style": "阴阳怪气、反讽、喜欢开玩笑",
       "active": true,
       "weight": 100,
-      "updated_at": ""
+      "updated_at": "2026-09-26T10:23:21Z"
     },
     {
       "code": "cold_programmer",
@@ -178,7 +178,7 @@
       "speech_style": "简洁、直接、常用'如果...那么...'句式",
       "active": true,
       "weight": 100,
-      "updated_at": ""
+      "updated_at": "2026-09-26T10:23:21Z"
     }
   ]
 }
