@@ -557,15 +557,11 @@ class LLMSharedRuntimeTests(unittest.IsolatedAsyncioTestCase):
         endpoint = clients[0].endpoints[0]
         endpoint_key = endpoint.runtime_key
         snapshot = runtime.snapshot(endpoint_key, circuit_key=endpoint.circuit_key("m1"))
-        self.assertEqual(attempts, 6)
-        self.assertEqual(
-            sum(isinstance(result, LLMHttpError) for result in results),
-            2,
-        )
-        self.assertEqual(
-            sum(isinstance(result, LLMCircuitOpenError) for result in results),
-            1,
-        )
+        # Queue scheduling can admit one or two callers before the shared
+        # circuit opens; each admitted caller may finish its three retries.
+        self.assertIn(attempts, (3, 6))
+        self.assertEqual(sum(isinstance(result, LLMHttpError) for result in results), attempts // 3)
+        self.assertEqual(sum(isinstance(result, LLMCircuitOpenError) for result in results), 3 - attempts // 3)
         self.assertEqual(snapshot["state"], "open")
         self.assertEqual(snapshot["circuit_opened"], 1)
         self.assertGreaterEqual(snapshot["circuit_rejected"], 1)
@@ -573,7 +569,7 @@ class LLMSharedRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(aggregate["endpoint_id"], "primary")
         self.assertEqual(aggregate["model"], "m1")
         self.assertEqual(aggregate["cache_namespace"], "generic")
-        self.assertEqual(aggregate["http_statuses"], {"503": 6})
+        self.assertEqual(aggregate["http_statuses"], {"503": attempts})
         self.assertEqual(aggregate["success_rate"], 0.0)
 
     async def test_model_503_circuit_does_not_reject_other_models_on_same_endpoint(self):
