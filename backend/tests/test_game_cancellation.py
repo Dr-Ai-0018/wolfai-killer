@@ -34,7 +34,9 @@ class GameCancellationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(task.done())
 
         engine.paused = False
-        await asyncio.wait_for(task, timeout=0.2)
+        # Windows full-suite scheduling can exceed 200 ms even for this
+        # 30 ms resumed wait; keep a bounded completion check without flaking.
+        await asyncio.wait_for(task, timeout=1.0)
 
     async def test_wait_guard_cancels_when_game_has_ended(self):
         engine = DummyEngine()
