@@ -1,16 +1,39 @@
 <script setup>
-import { ref, watch, computed } from 'vue'
+import { ref, watch, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { adminApi } from '@/api'
 import { getErrorMessage, isUnauthorizedError } from '@/adminRequests'
+import { useConfirm } from '@/composables/useConfirm'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
   mode: { type: String, default: 'edit' }, // edit | create
   code: { type: String, default: '' },
   roleOptions: { type: Array, default: () => [] },
+  roleLoadError: { type: String, default: '' },
 })
 
 const emit = defineEmits(['close', 'saved', 'deleted', 'unauthorized', 'conflict'])
+const confirm = useConfirm()
+const closeBtn = ref(null)
+let opener = null
+
+watch(() => props.open, async (open, wasOpen) => {
+  if (open && !wasOpen) {
+    opener = document.activeElement
+    await nextTick()
+    closeBtn.value?.focus()
+  } else if (!open && wasOpen) {
+    await nextTick()
+    opener?.focus?.()
+    opener = null
+  }
+})
+
+function onKeydown(event) {
+  if (props.open && event.key === 'Escape') emit('close')
+}
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 const loading = ref(false)
 const saving = ref(false)
@@ -170,16 +193,45 @@ async function save() {
 
 async function softDelete() {
   if (isCreate.value || !form.value.code) return
-  if (!window.confirm(`确认软删除性格「${form.value.code}」？\n（active → false）`)) return
+  const ok = await confirm({
+    title: `停用「${form.value.name || form.value.code}」？`,
+    body: '停用后新对局不再抽取此性格，可随时重新启用。',
+    confirmText: '停用', cancelText: '取消', variant: 'danger',
+  })
+  if (!ok) return
   saving.value = true
   err.value = null
   try {
-    const res = await adminApi.tempers.remove(form.value.code)
+    const res = await adminApi.tempers.remove(form.value.code, form.value.updated_at || '')
     applyTemper(res.data || { ...form.value, active: false })
     emit('deleted', res.data || form.value)
   } catch (e) {
     if (isUnauthorizedError(e)) emit('unauthorized')
-    else err.value = getErrorMessage(e, '软删除失败')
+    else if (e?.response?.status === 409) {
+      emit('conflict', '性格已被更新，请确认最新状态后重试')
+      await loadDetail(form.value.code)
+    } else err.value = getErrorMessage(e, '停用失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function restore() {
+  if (isCreate.value || !form.value.code) return
+  saving.value = true
+  err.value = null
+  try {
+    const res = await adminApi.tempers.update(form.value.code, {
+      active: true, if_updated_at: form.value.updated_at || '',
+    })
+    applyTemper(res.data || {})
+    emit('saved', res.data)
+  } catch (e) {
+    if (isUnauthorizedError(e)) emit('unauthorized')
+    else if (e?.response?.status === 409) {
+      emit('conflict', '性格已被更新，请确认最新状态后重试')
+      await loadDetail(form.value.code)
+    } else err.value = getErrorMessage(e, '启用失败')
   } finally {
     saving.value = false
   }
@@ -192,6 +244,14 @@ async function runPreview() {
   }
   if (!previewRole.value) {
     err.value = '请选择预览角色'
+    return
+  }
+  if (props.roleLoadError) {
+    err.value = '角色目录读取失败，请重试后再预览'
+    return
+  }
+  if (!props.roleOptions.length) {
+    err.value = '角色目录为空，暂时无法预览'
     return
   }
   previewing.value = true
@@ -225,7 +285,7 @@ function roleLabel(opt) {
         <h3 class="dh-title">{{ isCreate ? '新建性格' : '性格详札' }}</h3>
         <p class="dh-sub" v-if="!isCreate">{{ form.code || code }}</p>
       </div>
-      <button type="button" class="btn btn-ghost btn-sm" @click="emit('close')">合</button>
+      <button ref="closeBtn" type="button" class="btn btn-ghost btn-sm" @click="emit('close')">合</button>
     </div>
 
     <div v-if="loading" class="drawer-splash">调 档 中 …</div>
@@ -279,14 +339,14 @@ function roleLabel(opt) {
           class="btn btn-ghost btn-sm is-danger"
           :disabled="saving"
           @click="softDelete"
-        >软删除</button>
+        >停用</button>
         <button
           v-else-if="!isCreate && !form.active"
           type="button"
           class="btn btn-ghost btn-sm"
           :disabled="saving"
-          @click="form.active = true; save()"
-        >恢复启用</button>
+          @click="restore"
+        >重新启用</button>
       </div>
 
       <section v-if="!isCreate" class="block">
@@ -294,6 +354,7 @@ function roleLabel(opt) {
           <h4 class="block-title">发言预览沙盒</h4>
           <span class="block-hint">POST /tempers/{code}/preview</span>
         </div>
+        <div v-if="roleLoadError" class="drawer-err">角色目录读取失败 · {{ roleLoadError }}</div>
         <div class="field-grid">
           <label class="field">
             <span class="field-k">角色 role_code</span>
@@ -313,7 +374,7 @@ function roleLabel(opt) {
             </datalist>
           </label>
         </div>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="previewing" @click="runPreview">
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="previewing || !!roleLoadError || !roleOptions.length" @click="runPreview">
           {{ previewing ? '推演中…' : '跑预览' }}
         </button>
         <div v-if="previewResult" class="preview">

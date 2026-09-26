@@ -24,9 +24,11 @@ import IdentityNotes from '@/components/game/IdentityNotes.vue'
 import DeathTakeoverModal from '@/components/game/DeathTakeoverModal.vue'
 import { storeSeatSecret } from '@/gameSeatAccess'
 import { useToast } from '@/composables/useToast'
+import { useConfirm } from '@/composables/useConfirm'
 
 const route = useRoute()
 const router = useRouter()
+const confirm = useConfirm()
 const gameId = computed(() => route.params.gameId)
 const seatFromRoute = computed(() => {
   const raw = route.params.seat
@@ -326,11 +328,17 @@ const togglePause = async () => {
   }
 }
 const terminateGame = async () => {
-  if (!window.confirm('确定要终止本局?对局将直接进入结算。')) return
+  const ok = await confirm({
+    title: '终止本局？',
+    body: '对局将直接进入结算，所有玩家都会受到影响。',
+    confirmText: '终止对局', cancelText: '继续对局', variant: 'danger',
+  })
+  if (!ok) return
   try {
     await gameApi.terminate(gameId.value)
   } catch (error) {
     console.error('终止对局失败:', error)
+    _toast.error('终止对局失败，请稍后重试')
   }
 }
 const startGame = async () => {
@@ -359,11 +367,11 @@ const verifyGodModePassword = async () => {
       showGodModeModal.value = nextState.showPasswordModal
       await loadGodModeData()
     } else {
-      alert(res.data.message || '密钥有误')
+      _toast.error(res.data.message || '密钥有误')
     }
   } catch (error) {
     console.error('验证上帝模式失败:', error)
-    alert('验证失败')
+    _toast.error('验证失败，请检查密钥后重试')
   }
 }
 const loadGodModeData = async () => {
@@ -395,13 +403,16 @@ async function onConfirmTakeover({ target_seat, password }) {
     if (!res.data?.ok) {
       const msg = res.data?.detail || res.data?.code || '接管失败'
       console.warn('接管拒绝:', msg)
-      alert(msg)
+      _toast.error(msg)
       return
     }
     // 存 seat_secret · 硬 reload 到新 seat
     storeSeatSecret(gameId.value, target_seat, res.data.seat_secret)
     showDeathTakeoverModal.value = false
     router.replace(`/game/${gameId.value}/${target_seat}`).then(() => window.location.reload())
+  } catch (error) {
+    console.error('接管失败:', error)
+    _toast.error('接管失败，请稍后重试')
   } finally {
     takeoverBusy.value = false
   }

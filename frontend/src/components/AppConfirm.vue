@@ -3,40 +3,72 @@ import { computed, onMounted, onBeforeUnmount, watch, nextTick, ref } from 'vue'
 import { confirmStore, resolveTop } from '@/composables/useConfirm'
 
 const top = computed(() => confirmStore.queue[0] || null)
+const modal = ref(null)
+const cancelBtn = ref(null)
 const confirmBtn = ref(null)
+let opener = null
+let appWasInert = false
+let bodyOverflow = ''
 
 function onCancel() { resolveTop(false) }
 function onConfirm() { resolveTop(true) }
 
 function onKeydown(e) {
   if (!top.value) return
-  if (e.key === 'Escape') { e.preventDefault(); onCancel() }
-  else if (e.key === 'Enter') { e.preventDefault(); onConfirm() }
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    e.stopPropagation()
+    onCancel()
+  } else if (e.key === 'Tab') {
+    const focusable = [...(modal.value?.querySelectorAll('button:not([disabled])') || [])]
+    if (!focusable.length) return
+    const first = focusable[0]
+    const last = focusable[focusable.length - 1]
+    if (e.shiftKey && (document.activeElement === first || !modal.value?.contains(document.activeElement))) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && (document.activeElement === last || !modal.value?.contains(document.activeElement))) {
+      e.preventDefault()
+      first.focus()
+    }
+  }
 }
 
-/* 打开时自动 focus 确认按钮(Enter 直接触发) */
-watch(top, async (v) => {
+watch(top, async (v, previous) => {
   if (v) {
+    if (!previous) {
+      opener = document.activeElement
+      const app = document.getElementById('app')
+      appWasInert = !!app?.inert
+      bodyOverflow = document.body.style.overflow
+    }
     await nextTick()
-    confirmBtn.value?.focus?.()
+    document.getElementById('app')?.setAttribute('inert', '')
+    cancelBtn.value?.focus?.()
     document.body.style.overflow = 'hidden'
   } else {
-    document.body.style.overflow = ''
+    const app = document.getElementById('app')
+    if (app && !appWasInert) app.removeAttribute('inert')
+    document.body.style.overflow = bodyOverflow
+    opener?.focus?.()
+    opener = null
   }
 })
 
-onMounted(() => window.addEventListener('keydown', onKeydown))
+onMounted(() => window.addEventListener('keydown', onKeydown, true))
 onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onKeydown)
-  document.body.style.overflow = ''
+  window.removeEventListener('keydown', onKeydown, true)
+  const app = document.getElementById('app')
+  if (app && !appWasInert) app.removeAttribute('inert')
+  document.body.style.overflow = bodyOverflow
 })
 </script>
 
 <template>
   <Teleport to="body">
     <Transition name="modal">
-      <div v-if="top" class="modal-mask" @click.self="onCancel" role="dialog" aria-modal="true">
-        <div class="modal" :class="`is-${top.variant}`">
+      <div v-if="top" class="modal-mask" @click.self="onCancel" role="dialog" aria-modal="true" :aria-labelledby="`confirm-title-${top.id}`" :aria-describedby="top.body ? `confirm-body-${top.id}` : undefined">
+        <div ref="modal" class="modal" :class="`is-${top.variant}`">
           <div class="modal-glyph" aria-hidden="true">
             <svg v-if="top.variant === 'danger'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
               <path d="M12 3 3 20h18L12 3Z"/>
@@ -53,12 +85,12 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="modal-body">
-            <h3 class="modal-title">{{ top.title }}</h3>
-            <p v-if="top.body" class="modal-text">{{ top.body }}</p>
+            <h3 :id="`confirm-title-${top.id}`" class="modal-title">{{ top.title }}</h3>
+            <p v-if="top.body" :id="`confirm-body-${top.id}`" class="modal-text">{{ top.body }}</p>
           </div>
 
           <div class="modal-actions">
-            <button type="button" class="mb mb-ghost" @click="onCancel">{{ top.cancelText }}</button>
+            <button ref="cancelBtn" type="button" class="mb mb-ghost" @click="onCancel">{{ top.cancelText }}</button>
             <button
               ref="confirmBtn"
               type="button"

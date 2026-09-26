@@ -1,7 +1,8 @@
 <script setup>
-import { ref, watch, computed } from 'vue'
+import { ref, watch, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { adminApi } from '@/api'
 import { getErrorMessage, isUnauthorizedError } from '@/adminRequests'
+import { useConfirm } from '@/composables/useConfirm'
 import { phaseLabel, roleLabel, formatUpdatedAt, PHASE_ORDER, ROLE_LABELS } from './tacticsLabels'
 
 const props = defineProps({
@@ -11,6 +12,27 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close', 'saved', 'deleted', 'unauthorized', 'conflict'])
+const confirm = useConfirm()
+const closeBtn = ref(null)
+let opener = null
+
+watch(() => props.open, async (open, wasOpen) => {
+  if (open && !wasOpen) {
+    opener = document.activeElement
+    await nextTick()
+    closeBtn.value?.focus()
+  } else if (!open && wasOpen) {
+    await nextTick()
+    opener?.focus?.()
+    opener = null
+  }
+})
+
+function onKeydown(event) {
+  if (props.open && event.key === 'Escape') emit('close')
+}
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 const loading = ref(false)
 const saving = ref(false)
@@ -19,6 +41,7 @@ const err = ref(null)
 
 const form = ref(emptyForm())
 const variables = ref([])
+const variablesError = ref(null)
 const previewResult = ref(null)
 const previewModel = ref('')
 const mockJson = ref('{}')
@@ -44,6 +67,7 @@ function emptyForm() {
 function reset() {
   form.value = emptyForm()
   variables.value = []
+  variablesError.value = null
   previewResult.value = null
   previewModel.value = ''
   mockJson.value = '{}'
@@ -55,10 +79,7 @@ async function loadDetail(id) {
   loading.value = true
   err.value = null
   try {
-    const [detailRes, varsRes] = await Promise.all([
-      adminApi.tactics.get(id),
-      adminApi.tactics.variables(id).catch(() => ({ data: { variables: [] } })),
-    ])
+    const detailRes = await adminApi.tactics.get(id)
     const d = detailRes.data || {}
     form.value = {
       id: d.id || id,
@@ -70,19 +91,27 @@ async function loadDetail(id) {
       llm_params: d.llm_params && typeof d.llm_params === 'object' ? { ...d.llm_params } : {},
       updated_at: d.updated_at || '',
     }
-    const vars = varsRes.data?.variables || []
-    variables.value = vars
-    const samples = {}
-    for (const v of vars) {
-      samples[v.name] = v.sample
-    }
-    mockJson.value = JSON.stringify(samples, null, 2)
+    await loadVariables(id)
     previewResult.value = null
   } catch (e) {
     if (isUnauthorizedError(e)) emit('unauthorized')
     err.value = getErrorMessage(e, '读取策略失败')
   } finally {
     loading.value = false
+  }
+}
+
+async function loadVariables(id) {
+  variablesError.value = null
+  try {
+    const res = await adminApi.tactics.variables(id)
+    variables.value = res.data?.variables || []
+    mockJson.value = JSON.stringify(Object.fromEntries(variables.value.map(v => [v.name, v.sample])), null, 2)
+  } catch (e) {
+    if (isUnauthorizedError(e)) emit('unauthorized')
+    variables.value = []
+    mockJson.value = '{}'
+    variablesError.value = getErrorMessage(e, '变量读取失败')
   }
 }
 
@@ -158,17 +187,47 @@ async function save() {
 
 async function softDelete() {
   if (isCreate.value || !form.value.id) return
-  if (!window.confirm(`确认软删除策略「${form.value.id}」？\n（active → false，可稍后改回）`)) return
+  const ok = await confirm({
+    title: `停用「${form.value.id}」？`,
+    body: '停用后新对局不再使用此策略，可随时重新启用。',
+    confirmText: '停用', cancelText: '取消', variant: 'danger',
+  })
+  if (!ok) return
   saving.value = true
   err.value = null
   try {
-    const res = await adminApi.tactics.remove(form.value.id)
+    const res = await adminApi.tactics.remove(form.value.id, form.value.updated_at || '')
     form.value.active = false
     form.value.updated_at = res.data?.updated_at || form.value.updated_at
     emit('deleted', res.data || form.value)
   } catch (e) {
     if (isUnauthorizedError(e)) emit('unauthorized')
-    else err.value = getErrorMessage(e, '软删除失败')
+    else if (e?.response?.status === 409) {
+      emit('conflict', '策略已被更新，请确认最新状态后重试')
+      await loadDetail(form.value.id)
+    } else err.value = getErrorMessage(e, '停用失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function restore() {
+  if (isCreate.value || !form.value.id) return
+  saving.value = true
+  err.value = null
+  try {
+    const res = await adminApi.tactics.update(form.value.id, {
+      active: true, if_updated_at: form.value.updated_at || '',
+    })
+    form.value.active = res.data?.active !== false
+    form.value.updated_at = res.data?.updated_at || form.value.updated_at
+    emit('saved', res.data)
+  } catch (e) {
+    if (isUnauthorizedError(e)) emit('unauthorized')
+    else if (e?.response?.status === 409) {
+      emit('conflict', '策略已被更新，请确认最新状态后重试')
+      await loadDetail(form.value.id)
+    } else err.value = getErrorMessage(e, '启用失败')
   } finally {
     saving.value = false
   }
@@ -177,6 +236,10 @@ async function softDelete() {
 async function runPreview() {
   if (isCreate.value) {
     err.value = '请先创建并保存模板，再预览'
+    return
+  }
+  if (variablesError.value) {
+    err.value = '变量读取失败，请重试后再预览'
     return
   }
   previewing.value = true
@@ -214,13 +277,13 @@ function setLlmParam(key, raw) {
 </script>
 
 <template>
-  <aside class="drawer" :class="{ 'is-open': open }" aria-label="策略编辑">
+  <aside class="drawer" :class="{ 'is-open': open }" :aria-hidden="!open" :inert="!open" aria-label="策略编辑">
     <div class="drawer-head">
       <div class="dh-left">
         <h3 class="dh-title">{{ isCreate ? '新建策略' : '策略详札' }}</h3>
         <p class="dh-sub" v-if="!isCreate">{{ form.id || templateId }}</p>
       </div>
-      <button type="button" class="btn btn-ghost btn-sm" @click="emit('close')">合</button>
+      <button ref="closeBtn" type="button" class="btn btn-ghost btn-sm" @click="emit('close')">合</button>
     </div>
 
     <div v-if="loading" class="drawer-splash">调 档 中 …</div>
@@ -299,14 +362,14 @@ function setLlmParam(key, raw) {
           class="btn btn-ghost btn-sm is-danger"
           :disabled="saving"
           @click="softDelete"
-        >软删除</button>
+        >停用</button>
         <button
           v-else-if="!isCreate && !form.active"
           type="button"
           class="btn btn-ghost btn-sm"
           :disabled="saving"
-          @click="form.active = true; save()"
-        >恢复启用</button>
+          @click="restore"
+        >重新启用</button>
       </div>
 
       <section v-if="!isCreate" class="block">
@@ -314,7 +377,8 @@ function setLlmParam(key, raw) {
           <h4 class="block-title">变量</h4>
           <span class="block-hint">GET /tactics/variables/{id}</span>
         </div>
-        <div v-if="variables.length" class="var-list">
+        <div v-if="variablesError" class="block-empty">变量读取失败 · {{ variablesError }} <button type="button" class="btn btn-ghost btn-sm" @click="loadVariables(form.id)">重试</button></div>
+        <div v-else-if="variables.length" class="var-list">
           <div v-for="v in variables" :key="v.name" class="var-row">
             <code class="var-name">{{ v.name }}</code>
             <span class="var-sample">{{ v.sample }}</span>
@@ -334,13 +398,13 @@ function setLlmParam(key, raw) {
         </label>
         <label class="field">
           <span class="field-k">model 覆盖（可选）</span>
-          <input v-model="previewModel" class="field-input" placeholder="留空则用网关默认首模" spellcheck="false" />
+          <input v-model="previewModel" class="field-input" placeholder="留空则用主渠道可用模型" spellcheck="false" />
         </label>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="previewing" @click="runPreview">
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="previewing || !!variablesError" @click="runPreview">
           {{ previewing ? '推演中…' : '跑预览' }}
         </button>
         <div v-if="previewResult" class="preview">
-          <div class="preview-meta">latency {{ previewResult.latency_ms ?? '—' }} ms</div>
+          <div class="preview-meta">{{ previewResult.model || '—' }} · latency {{ previewResult.latency_ms ?? '—' }} ms</div>
           <div class="preview-k">system</div>
           <pre class="preview-pre">{{ previewResult.system }}</pre>
           <div class="preview-k">user</div>

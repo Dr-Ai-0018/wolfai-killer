@@ -15,6 +15,7 @@ const toast = (msg, type = 'info') => bus?.showToast?.(msg, type)
 
 const tempers = ref([])
 const roles = ref([])
+const rolesError = ref(null)
 const loading = ref(true)
 const refreshing = ref(false)
 const err = ref(null)
@@ -32,20 +33,26 @@ async function load({ silent = false } = {}) {
   else loading.value = true
   err.value = null
   try {
-    const [tRes, rRes] = await Promise.all([
-      adminApi.tempers.list(),
-      adminApi.roles.list().catch(() => ({ data: [] })),
-    ])
+    const tRes = await adminApi.tempers.list()
     tempers.value = Array.isArray(tRes.data) ? tRes.data : []
-    const rawRoles = Array.isArray(rRes.data) ? rRes.data : []
-    roles.value = rawRoles
-      .map((r) => ({
-        code: r.code || r.id || '',
-        name: r.name || r.code || '',
-        camp: r.camp || '',
-      }))
-      .filter((r) => r.code)
-      .sort((a, b) => String(a.name).localeCompare(String(b.name), 'zh'))
+    try {
+      const rRes = await adminApi.roles.list()
+      const rawRoles = Array.isArray(rRes.data) ? rRes.data : []
+      roles.value = rawRoles
+        .map((r) => ({
+          code: r.code || r.id || '',
+          name: r.name || r.code || '',
+          camp: r.camp || '',
+        }))
+        .filter((r) => r.code)
+        .sort((a, b) => String(a.name).localeCompare(String(b.name), 'zh'))
+      rolesError.value = null
+    } catch (roleError) {
+      if (isUnauthorizedError(roleError)) bus?.handleUnauthorized?.()
+      roles.value = []
+      rolesError.value = getErrorMessage(roleError, '角色目录读取失败')
+      toast(`角色目录读取失败 · ${rolesError.value}`, 'error')
+    }
   } catch (e) {
     if (isUnauthorizedError(e)) bus?.handleUnauthorized?.()
     err.value = getErrorMessage(e, '性格司 · 调档失败')
@@ -133,7 +140,7 @@ async function onSaved(data) {
 }
 
 async function onDeleted() {
-  toast('已软删除（active=false）', 'info')
+  toast('性格已停用，可随时重新启用', 'success')
   await load({ silent: true })
 }
 
@@ -160,6 +167,11 @@ function onUnauthorized() {
         <button class="btn btn-primary btn-sm" @click="openCreate">新建性格</button>
       </div>
     </header>
+
+    <div v-if="rolesError" class="panel" role="alert">
+      角色目录读取失败 · {{ rolesError }}
+      <button class="btn btn-ghost btn-sm" :disabled="refreshing" @click="load({ silent: true })">重试</button>
+    </div>
 
     <div class="kpi-row">
       <div class="kpi">
@@ -267,6 +279,7 @@ function onUnauthorized() {
       :mode="drawerMode"
       :code="selectedCode"
       :role-options="roles"
+      :role-load-error="rolesError || ''"
       @close="closeDrawer"
       @saved="onSaved"
       @deleted="onDeleted"

@@ -440,7 +440,7 @@ async function softDelete(role) {
   })
   if (!ok) return
   try {
-    const res = await adminApi.roles.remove(role.code)
+    const res = await adminApi.roles.remove(role.code, role.updated_at || '')
     const i = roles.value.findIndex(r => r.code === role.code)
     if (i >= 0) roles.value[i] = { ...roles.value[i], ...res.data }
     if (editor.open && editor.original?.code === role.code) {
@@ -450,6 +450,11 @@ async function softDelete(role) {
     toast(`「${role.name}」已停用`, 'success')
   } catch (e) {
     if (isUnauthorizedError(e)) bus?.handleUnauthorized?.()
+    else if (e?.response?.status === 409) {
+      toast('角色已被更新，请确认最新状态后重试', 'error')
+      closeEditor()
+      await loadRoles()
+    }
     else toast(`停用失败 · ${getErrorMessage(e)}`, 'error')
   }
 }

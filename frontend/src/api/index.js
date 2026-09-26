@@ -202,7 +202,9 @@ export const adminApi = {
     update: (code, payload) =>
       api.put(`/admin/roles/${code}`, payload, { headers: getAuthHeader() }),
     create: (payload) => api.post('/admin/roles', payload, { headers: getAuthHeader() }),
-    remove: (code) => api.delete(`/admin/roles/${code}`, { headers: getAuthHeader() }),
+    remove: (code, ifUpdatedAt) => api.delete(`/admin/roles/${code}`, {
+      headers: getAuthHeader(), params: { if_updated_at: ifUpdatedAt },
+    }),
     getPrompt: (code) =>
       api.get(`/admin/roles/${code}/prompt`, { headers: getAuthHeader() }),
     updatePrompt: (code, payload) =>
@@ -236,7 +238,9 @@ export const adminApi = {
     update: (code, payload) =>
       api.put(`/admin/tempers/${code}`, payload, { headers: getAuthHeader() }),
     create: (payload) => api.post('/admin/tempers', payload, { headers: getAuthHeader() }),
-    remove: (code) => api.delete(`/admin/tempers/${code}`, { headers: getAuthHeader() }),
+    remove: (code, ifUpdatedAt) => api.delete(`/admin/tempers/${code}`, {
+      headers: getAuthHeader(), params: { if_updated_at: ifUpdatedAt },
+    }),
     preview: (code, payload) =>
       api.post(`/admin/tempers/${code}/preview`, payload, {
         headers: getAuthHeader(),
@@ -254,7 +258,9 @@ export const adminApi = {
     create: (payload) => api.post('/admin/tactics', payload, { headers: getAuthHeader() }),
     update: (id, payload) =>
       api.put(`/admin/tactics/${id}`, payload, { headers: getAuthHeader() }),
-    remove: (id) => api.delete(`/admin/tactics/${id}`, { headers: getAuthHeader() }),
+    remove: (id, ifUpdatedAt) => api.delete(`/admin/tactics/${id}`, {
+      headers: getAuthHeader(), params: { if_updated_at: ifUpdatedAt },
+    }),
     preview: (id, payload) =>
       api.post(`/admin/tactics/${id}/preview`, payload, { headers: getAuthHeader() }),
   },

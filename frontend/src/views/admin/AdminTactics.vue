@@ -122,7 +122,7 @@ async function onSaved(data) {
 }
 
 async function onDeleted() {
-  toast('已软删除（active=false）', 'info')
+  toast('策略已停用，可随时重新启用', 'success')
   await load({ silent: true })
 }
 
@@ -309,7 +309,9 @@ function onUnauthorized() {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
 }
-.tac > * { animation: fadeInUp 480ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.tac > .ph,
+.tac > .kpi-row,
+.tac > .panel { animation: fadeInUp 480ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .tac > *:nth-child(1) { animation-delay: 0ms; }
 .tac > *:nth-child(2) { animation-delay: 50ms; }
 .tac > *:nth-child(3) { animation-delay: 100ms; }
