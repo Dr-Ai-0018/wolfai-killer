@@ -225,6 +225,10 @@ def set_endpoint_models(
     by_id = {item["id"]: item for item in registry["models"]}
     for model_id in normalized_ids:
         if model_id in by_id:
+            if by_id[model_id]["deleted"]:
+                by_id[model_id]["deleted"] = False
+                by_id[model_id]["enabled"] = False
+                by_id[model_id]["updated_at"] = now
             continue
         entry = {
             "id": model_id,

@@ -146,6 +146,28 @@ class LlmRegistryTests(unittest.TestCase):
         self.assertEqual(endpoint_ids, {"secondary"})
         self.assertEqual(overrides, {"secondary": 1})
 
+    def test_reselecting_deleted_model_restores_it_unpublished(self):
+        config = legacy_config()
+        registry = ensure_llm_registry(config)
+        deleted = soft_delete_model(
+            config,
+            model_id="gpt-a",
+            if_updated_at=registry["updated_at"],
+        )
+
+        restored = set_endpoint_models(
+            config,
+            endpoint_id="secondary",
+            model_ids=["gpt-a", "gpt-b"],
+            if_updated_at=deleted["updated_at"],
+        )
+
+        entry = next(item for item in restored["models"] if item["id"] == "gpt-a")
+        self.assertFalse(entry["deleted"])
+        self.assertFalse(entry["enabled"])
+        self.assertEqual(restored["endpoint_models"]["secondary"], ["gpt-a", "gpt-b"])
+        self.assertEqual(config["models"], ["gpt-b"])
+
     def test_priority_update_preserves_binding_order_on_all_channels(self):
         config = legacy_config()
         registry = ensure_llm_registry(config)
