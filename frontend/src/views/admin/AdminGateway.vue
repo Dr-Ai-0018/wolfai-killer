@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, inject } from 'vue'
 import { adminApi } from '@/api'
 import { getErrorMessage, isUnauthorizedError } from '@/adminRequests'
 import { useConfirm } from '@/composables/useConfirm'
+import GatewayModelWorkspace from '@/components/admin/gateway/GatewayModelWorkspace.vue'
 
 const bus = inject('adminBus', null)
 const toast = (msg, type = 'info') => bus?.showToast?.(msg, type)
@@ -34,16 +35,47 @@ const primaryTesting = ref(false)
 const primarySaving = ref(false)
 const primaryTestResult = ref(null)
 
+const probeCategoryLabels = {
+  model_not_listed: '目录未列出',
+  authentication_error: '认证失败',
+  timeout: '生成超时',
+  network_error: '网络错误',
+  retryable_client_error: '可重试客户端错误',
+  retryable_server_error: '上游服务错误',
+  request_rejected: '请求被拒绝',
+  invalid_response: '响应无效',
+  empty_content: '生成内容为空',
+  empty_response: '生成内容为空',
+  success: '真实生成通过',
+  ok: '真实生成通过',
+  unknown_error: '未知错误',
+}
+
+function buildPrimaryTestResult(data = {}) {
+  const probes = Array.isArray(data.completion_probes) ? data.completion_probes : []
+  return {
+    ok: !!data.success,
+    count: data.total || 0,
+    message: data.message || (data.success ? '试通通过' : '试通失败'),
+    probes,
+    passedCount: probes.filter((item) => item.success).length,
+  }
+}
+
+function probeStatusText(probe) {
+  const label = probeCategoryLabels[probe.category] || probe.category || '未知'
+  return probe.status_code ? `${label} · HTTP ${probe.status_code}` : label
+}
+
 async function testPrimary() {
   primaryTesting.value = true
   primaryTestResult.value = null
   try {
     const res = await adminApi.gateway.test('primary', {})
+    primaryTestResult.value = buildPrimaryTestResult(res.data)
     if (res.data.success) {
-      primaryTestResult.value = { ok: true, count: res.data.total || 0 }
-      toast(`主接口试通 · 探得 ${res.data.total || 0} 个模型`, 'success')
+      toast(`主接口试通 · ${primaryTestResult.value.passedCount}/${primaryTestResult.value.probes.length} 型号真实生成通过`, 'success')
     } else {
-      primaryTestResult.value = { ok: false, message: res.data.message || '试通失败' }
       toast(`试通失败 · ${res.data.message || '未知'}`, 'error')
     }
   } catch (e) {
@@ -204,104 +236,18 @@ async function testFb(fb) {
   state.message = ''
   try {
     const res = await adminApi.gateway.test(fb.id, {})
-    if (res.data.success) {
-      state.ok = true
-      state.message = `${res.data.total || 0} 模型`
-    } else {
-      state.ok = false
-      state.message = res.data.message || '失败'
-    }
+    const result = buildPrimaryTestResult(res.data)
+    state.ok = result.ok
+    state.message = result.probes.length
+      ? `${result.passedCount}/${result.probes.length} 型号`
+      : result.message
   } catch (e) {
+    if (isUnauthorizedError(e)) bus?.handleUnauthorized?.()
     state.ok = false
     state.message = getErrorMessage(e)
   } finally {
     state.testing = false
   }
-}
-
-/* ============ §模型册 ============ */
-const currentConfig = bus?.currentConfig
-const modelIds = computed(() => currentConfig?.value?.model_ids || currentConfig?.value?.models || gateway.value?.models || [])
-const modelSaving = ref(false)
-const fetching = ref(false)
-const fetchedModels = ref([])
-const selectedFetchedModels = ref([])
-const newModel = ref('')
-
-async function saveRoster(nextIds) {
-  modelSaving.value = true
-  try {
-    await adminApi.updateConfig({ model_ids: nextIds })
-    await Promise.all([loadGateway(), bus?.refetchConfig?.()])
-    toast('模型册已保存', 'success')
-  } catch (e) {
-    if (isUnauthorizedError(e)) bus?.handleUnauthorized?.()
-    else toast(`保存失败 · ${getErrorMessage(e)}`, 'error')
-  } finally {
-    modelSaving.value = false
-  }
-}
-
-async function addManualModel() {
-  const m = newModel.value.trim()
-  if (!m) return
-  const cur = [...modelIds.value]
-  if (cur.includes(m)) {
-    toast('该编号已在册', 'info')
-    return
-  }
-  await saveRoster([...cur, m])
-  newModel.value = ''
-}
-
-async function removeModel(id) {
-  const cur = modelIds.value.filter(x => x !== id)
-  await saveRoster(cur)
-}
-
-async function fetchRemoteModels() {
-  fetching.value = true
-  try {
-    const apiUrl = draftPrimary.base_url || gateway.value?.primary?.base_url || ''
-    const apiKey = draftPrimary.api_key || ''
-    if (!apiUrl) {
-      toast('主接口 URL 缺失,先保存', 'info')
-      return
-    }
-    const res = await adminApi.fetchModels(apiUrl, apiKey)
-    if (res.data.success) {
-      fetchedModels.value = res.data.model_ids || res.data.models || []
-      selectedFetchedModels.value = []
-      toast(`探得 ${res.data.total || 0} 个模型编号`, 'success')
-    } else {
-      toast(`探询失败 · ${res.data.message || '未知'}`, 'error')
-    }
-  } catch (e) {
-    if (isUnauthorizedError(e)) bus?.handleUnauthorized?.()
-    else toast(`探询失败 · ${getErrorMessage(e)}`, 'error')
-  } finally {
-    fetching.value = false
-  }
-}
-
-function togglePicked(m) {
-  const i = selectedFetchedModels.value.indexOf(m)
-  if (i >= 0) selectedFetchedModels.value.splice(i, 1)
-  else selectedFetchedModels.value.push(m)
-}
-function selectAllFetched() { selectedFetchedModels.value = [...fetchedModels.value] }
-function clearFetchedSelection() { selectedFetchedModels.value = [] }
-
-async function addSelectedModels() {
-  const cur = new Set(modelIds.value)
-  const before = cur.size
-  selectedFetchedModels.value.forEach(m => cur.add(m))
-  if (cur.size === before) {
-    toast('所拣皆已在册', 'info')
-    return
-  }
-  await saveRoster([...cur])
-  selectedFetchedModels.value = []
 }
 
 /* ============ 辅助 ============ */
@@ -313,17 +259,25 @@ function maskUrl(url) {
   } catch { return url }
 }
 
-const modelCount = computed(() => modelIds.value.length)
+const modelCount = computed(() => (
+  gateway.value?.model_catalog?.published_model_ids?.length
+  ?? gateway.value?.models?.length
+  ?? 0
+))
 const fallbackCount = computed(() => gateway.value?.fallbacks?.length || 0)
 const fallbackActiveCount = computed(() => (gateway.value?.fallbacks || []).filter(f => f.active).length)
 const timeoutMap = computed(() => gateway.value?.timeouts?.model_timeout_map || {})
 const defaultTimeout = computed(() => gateway.value?.timeouts?.default_timeout ?? 60)
 
+function applyGatewayUpdate(nextGateway) {
+  gateway.value = nextGateway
+}
+
 onMounted(loadGateway)
 </script>
 
 <template>
-  <div class="gw" v-if="!loading || gateway">
+  <div class="gw" v-if="gateway">
 
     <!-- ============ Page header ============ -->
     <header class="ph">
@@ -343,7 +297,7 @@ onMounted(loadGateway)
       </div>
     </header>
 
-    <!-- ============ KPI cards ============ -->
+    <!-- ============ 运行摘要 ============ -->
     <div class="kpi-row">
       <div class="kpi">
         <div class="kpi-icon" aria-hidden="true">
@@ -412,7 +366,9 @@ onMounted(loadGateway)
         <span class="panel-hint" v-if="primaryTestResult">
           <span :class="primaryTestResult.ok ? 'st st-ok' : 'st st-err'">
             <span class="dot"></span>
-            {{ primaryTestResult.ok ? `试通 · ${primaryTestResult.count} 模型` : primaryTestResult.message }}
+            {{ primaryTestResult.ok
+              ? `真实生成 · ${primaryTestResult.passedCount}/${primaryTestResult.probes.length} 型号`
+              : primaryTestResult.message }}
           </span>
         </span>
         <div class="panel-actions">
@@ -448,6 +404,19 @@ onMounted(loadGateway)
             </div>
             <span class="fh">当前 · {{ gateway?.primary?.api_key_masked || '未设' }}</span>
           </label>
+        </div>
+        <div v-if="primaryTestResult?.probes?.length" class="probe-list">
+          <div class="probe-head">
+            <span>配置型号</span>
+            <span>真实生成探测</span>
+          </div>
+          <div v-for="probe in primaryTestResult.probes" :key="probe.model" class="probe-row">
+            <code>{{ probe.model }}</code>
+            <span :class="probe.success ? 'st st-ok' : 'st st-err'">
+              <span class="dot"></span>
+              {{ probeStatusText(probe) }}
+            </span>
+          </div>
         </div>
       </div>
     </section>
@@ -577,93 +546,12 @@ onMounted(loadGateway)
       </div>
     </section>
 
-    <!-- ============ §模型册 + 超时 table ============ -->
-    <section class="panel">
-      <div class="panel-head">
-        <h2 class="panel-title">模型册</h2>
-        <span class="panel-count">{{ modelCount }} 在册 · 远程池 {{ fetchedModels.length }}</span>
-        <div class="panel-actions">
-          <button class="btn btn-ghost btn-sm" :disabled="fetching" @click="fetchRemoteModels">
-            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7"/><path d="M3 10h14M10 3c2 2.5 3 5.5 3 7s-1 4.5-3 7c-2-2.5-3-5.5-3-7s1-4.5 3-7Z"/></svg>
-            {{ fetching ? '探询中…' : (fetchedModels.length ? '再探一次' : '探询远程') }}
-          </button>
-        </div>
-      </div>
-
-      <!-- 在册表 -->
-      <div class="tbl-wrap">
-        <table class="tbl" v-if="modelCount">
-          <thead>
-            <tr>
-              <th class="th-idx">#</th>
-              <th>模型编号</th>
-              <th class="th-num">超时</th>
-              <th class="th-tag">超时源</th>
-              <th class="th-op">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(m, i) in modelIds" :key="m + i">
-              <td class="td-idx"><code>{{ String(i + 1).padStart(2, '0') }}</code></td>
-              <td class="td-name"><code>{{ m }}</code></td>
-              <td class="td-num"><code>{{ timeoutMap[m] ?? defaultTimeout }}<span class="td-unit">s</span></code></td>
-              <td>
-                <span class="tag" :class="timeoutMap[m] ? 'tag-gold' : 'tag-muted'">
-                  {{ timeoutMap[m] ? '特定' : '默认' }}
-                </span>
-              </td>
-              <td class="td-op">
-                <button class="ico-btn is-danger" title="删除" :disabled="modelSaving" @click="removeModel(m)">
-                  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10"/></svg>
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <div v-else class="empty">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" class="empty-glyph">
-            <circle cx="12" cy="9" r="3"/>
-            <path d="M5 20c0-4 3-7 7-7s7 3 7 7"/>
-          </svg>
-          <div class="empty-title">册中空空</div>
-          <div class="empty-hint">探询远程或手工添录后保存。</div>
-        </div>
-      </div>
-
-      <!-- 手工添录 bar -->
-      <div class="add-bar">
-        <input v-model="newModel" class="in in-mono"
-               name="admin-new-model" autocomplete="off"
-               placeholder="手工添录 · 填入模型编号"
-               @keyup.enter="addManualModel" />
-        <button class="btn btn-ghost btn-sm" :disabled="!newModel.trim() || modelSaving" @click="addManualModel">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 4v12M4 10h12"/></svg>
-          添录
-        </button>
-      </div>
-
-      <!-- 远程池(展开) -->
-      <div v-if="fetchedModels.length" class="pool-panel">
-        <div class="pool-bar">
-          <span class="pool-title">远程池 · {{ fetchedModels.length }} 编号</span>
-          <button class="btn btn-ghost btn-xs" @click="selectAllFetched">全拣</button>
-          <button class="btn btn-ghost btn-xs" @click="clearFetchedSelection">清拣</button>
-          <span class="pool-rule"></span>
-          <button class="btn btn-primary btn-sm" :disabled="selectedFetchedModels.length === 0 || modelSaving"
-                  @click="addSelectedModels">
-            拣 {{ selectedFetchedModels.length }} 个入册
-          </button>
-        </div>
-        <div class="pool-grid">
-          <label v-for="m in fetchedModels" :key="m" class="pool-row"
-                 :class="{ 'is-picked': selectedFetchedModels.includes(m), 'is-in': modelIds.includes(m) }">
-            <input type="checkbox" :checked="selectedFetchedModels.includes(m)" @change="togglePicked(m)" class="pool-cb" />
-            <code class="pool-name">{{ m }}</code>
-            <span v-if="modelIds.includes(m)" class="tag tag-gold">在册</span>
-          </label>
-        </div>
-      </div>
-    </section>
+    <GatewayModelWorkspace
+      v-if="gateway"
+      :gateway="gateway"
+      @updated="applyGatewayUpdate"
+      @refresh="loadGateway"
+    />
 
     <!-- ============ §重试策略 mini bar ============ -->
     <section class="panel panel-mini">
@@ -699,6 +587,7 @@ onMounted(loadGateway)
 
 <style scoped>
 .gw {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--space-6);
@@ -749,11 +638,14 @@ onMounted(loadGateway)
 .gw > *:nth-child(5) { animation-delay: 240ms; }
 .gw > *:nth-child(6) { animation-delay: 300ms; }
 
-/* ============ KPI cards · 光晕 chip + hover 抬升 ============ */
+/* ============ 运行摘要 · 连续状态带，不做卡片马赛克 ============ */
 .kpi-row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: var(--space-4);
+  gap: 0;
+  background: rgba(255, 255, 255, 0.012);
+  border-top: var(--border-hair) solid var(--color-border);
+  border-bottom: var(--border-hair) solid var(--color-border);
 }
 .kpi-row .kpi { animation: fadeInUp 500ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .kpi-row .kpi:nth-child(1) { animation-delay: 80ms; }
@@ -765,19 +657,13 @@ onMounted(loadGateway)
   position: relative;
   display: flex;
   gap: var(--space-4);
-  padding: var(--space-5);
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.015) 0%, transparent 40%),
-    var(--color-surface-1);
-  border-radius: 8px;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.03),
-    0 1px 0 rgba(0, 0, 0, 0.4),
-    0 10px 30px -18px rgba(0, 0, 0, 0.6);
-  transition: transform var(--duration-normal) cubic-bezier(0.22, 1, 0.36, 1),
-              box-shadow var(--duration-normal) cubic-bezier(0.22, 1, 0.36, 1);
+  padding: var(--space-4) var(--space-5);
+  background: transparent;
+  border-right: var(--border-hair) solid var(--color-border);
+  transition: background var(--duration-normal) var(--ease-out);
   overflow: hidden;
 }
+.kpi:last-child { border-right: 0; }
 .kpi::before {
   content: '';
   position: absolute;
@@ -790,20 +676,15 @@ onMounted(loadGateway)
   transition: opacity var(--duration-normal) var(--ease-out);
 }
 .kpi:hover {
-  transform: translateY(-2px);
-  box-shadow:
-    inset 0 1px 0 rgba(201, 162, 74, 0.08),
-    0 1px 0 rgba(201, 162, 74, 0.06),
-    0 18px 40px -18px rgba(0, 0, 0, 0.75),
-    0 0 0 1px rgba(201, 162, 74, 0.08);
+  background: rgba(201, 162, 74, 0.035);
 }
 .kpi:hover::before { opacity: 1; }
 .kpi:hover .kpi-icon { animation: iconGlow 2.4s ease-in-out infinite; }
 
 .kpi-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: 10px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
   background:
     radial-gradient(circle at 30% 30%, rgba(201, 162, 74, 0.20), rgba(201, 162, 74, 0.05) 60%, transparent),
     linear-gradient(180deg, rgba(201, 162, 74, 0.08), transparent);
@@ -963,6 +844,31 @@ onMounted(loadGateway)
 .panel-actions { margin-left: auto; display: inline-flex; gap: var(--space-2); }
 .panel-body { padding: var(--space-5); }
 .panel-mini { display: flex; flex-direction: column; }
+
+.probe-list {
+  margin-top: var(--space-5);
+  border-top: var(--border-hair) solid var(--color-border);
+}
+.probe-head,
+.probe-row {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) minmax(180px, auto);
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: var(--border-hair) solid var(--color-border);
+}
+.probe-head {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: var(--tracking-mono-md);
+  color: var(--color-text-dim);
+}
+.probe-row code {
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+.probe-row .st { justify-self: end; }
 
 /* ============ Buttons · gradient + hover 抬升 + shadow ============ */
 .btn {
@@ -1600,13 +1506,30 @@ onMounted(loadGateway)
 .error-state { color: var(--color-blood-hover); }
 
 /* ============ 响应式 ============ */
-@media (max-width: 1240px) {
+@container (max-width: 900px) {
   .ph { flex-direction: column; align-items: flex-start; gap: var(--space-3); }
   .ph-right { align-self: flex-end; }
 }
-@media (max-width: 900px) {
+@container (max-width: 720px) {
   .form-grid, .editor-body { grid-template-columns: 1fr; }
   .kpi-row { grid-template-columns: repeat(2, 1fr); }
+  .kpi:nth-child(2) { border-right: 0; }
+  .kpi:nth-child(-n + 2) { border-bottom: var(--border-hair) solid var(--color-border); }
   .mini-cell-wide { grid-column: span 1; }
+  .probe-head,
+  .probe-row { grid-template-columns: 1fr; gap: var(--space-2); }
+  .probe-row .st { justify-self: start; }
+}
+@container (max-width: 480px) {
+  .ph-right { width: 100%; }
+  .ph-right .btn { flex: 1; justify-content: center; }
+  .kpi-row { grid-template-columns: 1fr; }
+  .kpi, .kpi:nth-child(2) { border-right: 0; border-bottom: var(--border-hair) solid var(--color-border); }
+  .kpi:last-child { border-bottom: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gw > *, .kpi-row .kpi { animation: none; }
+  .kpi, .kpi-icon, .btn, .ico-btn { transition: none; }
+  .kpi:hover .kpi-icon { animation: none; }
 }
 </style>

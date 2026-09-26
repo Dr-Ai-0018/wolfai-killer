@@ -11,6 +11,10 @@ const api = axios.create({
   timeout: 30000,
 })
 
+// Gateway 试通会先查模型目录，再按配置模型串行执行真实生成探测。
+// 后端单模型预算为 20s，不能沿用普通接口的 30s 总超时。
+const GATEWAY_TEST_TIMEOUT_MS = 180000
+
 // Config API
 export const configApi = {
   getRoles: () => api.get('/config/roles'),
@@ -158,7 +162,35 @@ export const adminApi = {
     deleteFallback: (id) =>
       api.delete(`/admin/gateway/fallback/${id}`, { headers: getAuthHeader() }),
     test: (endpointId, payload = {}) =>
-      api.post(`/admin/gateway/test/${endpointId}`, payload, { headers: getAuthHeader() }),
+      api.post(`/admin/gateway/test/${endpointId}`, payload, {
+        headers: getAuthHeader(),
+        timeout: GATEWAY_TEST_TIMEOUT_MS,
+      }),
+    discoverModels: (endpointId, payload) =>
+      api.post(
+        `/admin/gateway/endpoints/${encodeURIComponent(endpointId)}/models/discover`,
+        payload,
+        { headers: getAuthHeader(), timeout: GATEWAY_TEST_TIMEOUT_MS },
+      ),
+    updateEndpointModels: (endpointId, payload) =>
+      api.put(
+        `/admin/gateway/endpoints/${encodeURIComponent(endpointId)}/models`,
+        payload,
+        { headers: getAuthHeader() },
+      ),
+    updateModelCatalog: (payload) =>
+      api.put('/admin/gateway/model-catalog', payload, { headers: getAuthHeader() }),
+    deleteModel: (modelId, ifUpdatedAt) =>
+      api.delete(`/admin/gateway/models/${encodeURIComponent(modelId)}`, {
+        headers: getAuthHeader(),
+        params: { if_updated_at: ifUpdatedAt },
+      }),
+    updateModelChannels: (modelId, payload) =>
+      api.put(
+        `/admin/gateway/models/${encodeURIComponent(modelId)}/channels`,
+        payload,
+        { headers: getAuthHeader() },
+      ),
   },
 
   // ---- 司二 · roles ----
