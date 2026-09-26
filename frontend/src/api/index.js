@@ -14,6 +14,8 @@ const api = axios.create({
 // Gateway 试通会先查模型目录，再按配置模型串行执行真实生成探测。
 // 后端单模型预算为 20s，不能沿用普通接口的 30s 总超时。
 const GATEWAY_TEST_TIMEOUT_MS = 180000
+// 性格发言预览会等待一次完整的上游生成；普通管理请求的 30s 不够。
+const TEMPER_PREVIEW_TIMEOUT_MS = 90000
 
 // Config API
 export const configApi = {
@@ -236,7 +238,10 @@ export const adminApi = {
     create: (payload) => api.post('/admin/tempers', payload, { headers: getAuthHeader() }),
     remove: (code) => api.delete(`/admin/tempers/${code}`, { headers: getAuthHeader() }),
     preview: (code, payload) =>
-      api.post(`/admin/tempers/${code}/preview`, payload, { headers: getAuthHeader() }),
+      api.post(`/admin/tempers/${code}/preview`, payload, {
+        headers: getAuthHeader(),
+        timeout: TEMPER_PREVIEW_TIMEOUT_MS,
+      }),
   },
 
   // ---- 司四 · tactics ----
