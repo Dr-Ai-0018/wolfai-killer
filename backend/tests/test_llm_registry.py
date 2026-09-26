@@ -117,6 +117,17 @@ class LlmRegistryTests(unittest.TestCase):
         deleted = next(item for item in config["llm_registry"]["models"] if item["id"] == "gpt-a")
         self.assertTrue(deleted["deleted"])
 
+        restored = upsert_models(
+            config,
+            models=[{"id": "gpt-a", "deleted": False, "enabled": False}],
+            if_updated_at=config["llm_registry"]["updated_at"],
+        )
+        restored_entry = next(item for item in restored["models"] if item["id"] == "gpt-a")
+        self.assertFalse(restored_entry["deleted"])
+        self.assertFalse(restored_entry["enabled"])
+        self.assertEqual(config["models"], [])
+        self.assertNotIn("gpt-a", restored["endpoint_models"]["primary"])
+
     def test_model_channel_binding_and_priority_override(self):
         config = legacy_config()
         registry = ensure_llm_registry(config)

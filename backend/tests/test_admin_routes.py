@@ -19,6 +19,7 @@ from app.routers.admin import (
     build_fetch_models_success_response,
     build_god_mode_verify_response,
     create_admin_role,
+    delete_gateway_model,
     delete_admin_temper,
     delete_admin_rule_preset,
     discover_gateway_models,
@@ -29,20 +30,63 @@ from app.routers.admin import (
     preview_admin_tactic,
     probe_gateway_endpoint,
     update_gateway_model_channels,
+    update_gateway_model_catalog,
     update_admin_rules,
     update_admin_role_prompt,
 )
 from app.schemas.requests import (
     GatewayDiscoveryRequest,
     GatewayModelChannelsUpdate,
+    GatewayModelCatalogUpdate,
     RoleCreateRequest,
     RolePromptUpdateRequest,
     RulesUpdateRequest,
     TacticPreviewRequest,
 )
+from app.services.llm_registry import ensure_llm_registry
 
 
 class AdminRoutesTests(unittest.TestCase):
+    def test_gateway_soft_delete_and_restore_persist_as_unpublished(self):
+        admin_module = __import__("app.routers.admin", fromlist=["get_gateway_paths"])
+
+        class FakeGameManager:
+            config = {
+                "models": ["m1"],
+                "api": {
+                    "primary": {"base_url": "https://primary.example/v1", "api_key": "sk-test"},
+                    "fallbacks": [],
+                },
+            }
+
+        manager = FakeGameManager()
+        version = ensure_llm_registry(manager.config)["updated_at"]
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = pathlib.Path(tmp) / "config.yaml"
+            config_path.write_text("{}\n", encoding="utf-8")
+            original_paths = admin_module.get_gateway_paths
+            admin_module.get_gateway_paths = lambda: (str(pathlib.Path(tmp) / ".env"), str(config_path))
+            try:
+                deleted = asyncio.run(delete_gateway_model(
+                    "m1", version, {}, manager, list,
+                ))
+                restored = asyncio.run(update_gateway_model_catalog(
+                    GatewayModelCatalogUpdate(
+                        models=[{"id": "m1", "deleted": False, "enabled": False}],
+                        if_updated_at=deleted["model_catalog"]["updated_at"],
+                    ),
+                    {}, manager, list,
+                ))
+                persisted = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+            finally:
+                admin_module.get_gateway_paths = original_paths
+
+        self.assertTrue(deleted["model_catalog"]["entries"][0]["deleted"])
+        self.assertFalse(restored["model_catalog"]["entries"][0]["deleted"])
+        self.assertFalse(restored["model_catalog"]["entries"][0]["published"])
+        self.assertEqual(restored["model_catalog"]["entries"][0]["endpoint_ids"], [])
+        self.assertEqual(persisted["models"], [])
+
     def test_build_admin_config_updated_response(self):
         self.assertEqual(build_admin_config_updated_response(), {"success": True, "message": "配置已更新"})
 

@@ -34,6 +34,9 @@ const registryUpdatedAt = computed(() => catalog.value.updated_at || null)
 const catalogEntries = computed(() => (
   (catalog.value.entries || []).filter(item => !item.deleted)
 ))
+const deletedEntries = computed(() => (
+  (catalog.value.entries || []).filter(item => item.deleted)
+))
 const publishedCount = computed(() => catalogEntries.value.filter(item => item.published).length)
 const routableCount = computed(() => catalogEntries.value.filter(item => item.routable).length)
 const supportedIds = computed(() => (
@@ -312,7 +315,7 @@ async function deleteModel(entry) {
   if (busyModelId.value) return
   const ok = await confirm({
     title: '移除模型?',
-    body: `「${entry.id}」将停止发布，并从所有渠道绑定中移除。`,
+    body: `「${entry.id}」将停止发布，并从所有渠道解绑。之后可在「已移除模型」中恢复为未发布。`,
     confirmText: '移除',
     cancelText: '取消',
     variant: 'danger',
@@ -328,6 +331,23 @@ async function deleteModel(entry) {
     toast('模型已移出目录', 'success')
   } catch (error) {
     await handleWriteError(error, '移除模型失败')
+  } finally {
+    busyModelId.value = null
+  }
+}
+
+async function restoreModel(entry) {
+  if (busyModelId.value) return
+  busyModelId.value = entry.id
+  try {
+    const res = await adminApi.gateway.updateModelCatalog({
+      models: [{ id: entry.id, deleted: false, enabled: false }],
+      if_updated_at: props.gateway.model_catalog?.updated_at,
+    })
+    applyGateway(res.data)
+    toast('模型已恢复为未发布；请按需重新绑定渠道', 'success')
+  } catch (error) {
+    await handleWriteError(error, '恢复模型失败')
   } finally {
     busyModelId.value = null
   }
@@ -481,6 +501,16 @@ async function deleteModel(entry) {
           </div>
           <div v-if="!visibleEntries.length" class="mw-empty">没有符合条件的目录模型。</div>
         </div>
+        <details v-if="deletedEntries.length" class="mw-archive">
+          <summary>已移除模型 <b>{{ deletedEntries.length }}</b></summary>
+          <p>恢复后保持未发布；渠道绑定和优先级需重新设置。</p>
+          <div v-for="entry in deletedEntries" :key="entry.id" class="mw-archive-row">
+            <code>{{ entry.id }}</code>
+            <button type="button" :disabled="Boolean(busyModelId)" @click="restoreModel(entry)">
+              {{ busyModelId === entry.id ? '恢复中…' : '恢复到目录' }}
+            </button>
+          </div>
+        </details>
       </div>
       <div v-else class="mw-no-channels">
         <span>✦</span>
@@ -583,6 +613,14 @@ async function deleteModel(entry) {
 .mw-delete { border: 0; background: transparent; color: var(--color-text-dim); font-size: 20px; cursor: pointer; }
 .mw-delete:hover { color: var(--color-blood-hover); }
 .mw-empty { padding: var(--space-8); text-align: center; color: var(--color-text-muted); }
+.mw-archive { margin-top: var(--space-5); border-top: var(--border-hair) solid var(--color-border); color: var(--color-text-muted); }
+.mw-archive summary { padding: var(--space-3) 0; color: var(--color-text-2); font: var(--text-xs) var(--font-serif-cjk); cursor: pointer; }
+.mw-archive summary b { margin-left: var(--space-2); color: var(--color-gold); font: 11px var(--font-mono); }
+.mw-archive p { margin: 0 0 var(--space-2); font: var(--text-xs)/1.6 var(--font-serif-cjk); }
+.mw-archive-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 40px; border-top: 1px dashed rgba(201, 162, 74, 0.07); }
+.mw-archive-row code { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--color-text-2); font: var(--text-xs) var(--font-mono); }
+.mw-archive-row button { flex-shrink: 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-2); background: transparent; color: var(--color-gold); font: var(--text-xs) var(--font-serif-cjk); cursor: pointer; }
+.mw-archive-row button:disabled { opacity: .4; cursor: not-allowed; }
 .mw-no-channels { min-height: 360px; display: grid; place-content: center; justify-items: center; gap: var(--space-2); padding: var(--space-8); text-align: center; color: var(--color-text-muted); }
 .mw-no-channels span { color: var(--color-gold); font-size: var(--text-lg); }
 .mw-no-channels strong { color: var(--color-text); font: 500 var(--text-md) var(--font-serif-cjk); }
