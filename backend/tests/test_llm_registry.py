@@ -135,6 +135,24 @@ class LlmRegistryTests(unittest.TestCase):
         self.assertEqual(endpoint_ids, {"secondary"})
         self.assertEqual(overrides, {"secondary": 1})
 
+    def test_priority_update_preserves_binding_order_on_all_channels(self):
+        config = legacy_config()
+        registry = ensure_llm_registry(config)
+
+        updated = set_model_channels(
+            config,
+            model_id="gpt-a",
+            channels=[
+                {"channel_id": "primary", "enabled": True, "priority_override": 1},
+                {"channel_id": "secondary", "enabled": True},
+            ],
+            if_updated_at=registry["updated_at"],
+        )
+
+        self.assertEqual(updated["endpoint_models"]["primary"], ["gpt-a", "gpt-b"])
+        self.assertEqual(updated["endpoint_models"]["secondary"], ["gpt-a", "gpt-b"])
+        self.assertEqual(updated["priority_overrides"]["gpt-a"], {"primary": 1})
+
     def test_discovery_snapshot_tracks_diff_and_failure_does_not_fake_missing(self):
         config = legacy_config()
         registry = ensure_llm_registry(config)

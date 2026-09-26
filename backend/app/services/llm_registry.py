@@ -332,10 +332,11 @@ def set_model_channels(
             overrides[channel_id] = int(override)
 
     for channel_id, model_ids in registry["endpoint_models"].items():
-        filtered = [item for item in model_ids if item != model_id]
         if channel_id in enabled_channel_ids:
-            filtered.append(model_id)
-        registry["endpoint_models"][channel_id] = normalize_model_ids(filtered)
+            next_ids = model_ids if model_id in model_ids else [*model_ids, model_id]
+        else:
+            next_ids = [item for item in model_ids if item != model_id]
+        registry["endpoint_models"][channel_id] = normalize_model_ids(next_ids)
 
     if overrides:
         registry["priority_overrides"][model_id] = overrides
