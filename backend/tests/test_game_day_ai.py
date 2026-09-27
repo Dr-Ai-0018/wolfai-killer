@@ -50,7 +50,7 @@ class GameDayAiTests(unittest.TestCase):
         self.assertIsNone(parse_ai_vote_response(None, [1, 2, 3]))
 
     def test_choose_speech_fallback_handles_no_targets(self):
-        self.assertIn("我是4号", choose_speech_fallback(4, []))
+        self.assertTrue(choose_speech_fallback(4, []))
 
     def test_speech_fallback_is_deterministic_for_same_game_position(self):
         first = build_speech_fallback(3, [1, 2, 4, 5], day_count=2)
@@ -75,6 +75,8 @@ class GameDayAiTests(unittest.TestCase):
         self.assertEqual(len({fallback.fallback_target for fallback in fallbacks}), len(seats))
         self.assertNotEqual({fallback.fallback_target for fallback in fallbacks}, {1})
         self.assertTrue(all("先轻踩一下1号" not in fallback.content for fallback in fallbacks))
+        self.assertTrue(all("我是" not in fallback.content for fallback in fallbacks))
+        self.assertTrue(all("先听完" not in fallback.content and "后面发言" not in fallback.content for fallback in fallbacks))
 
     def test_speech_fallback_exposes_safe_degraded_metadata(self):
         fallback = build_speech_fallback(
