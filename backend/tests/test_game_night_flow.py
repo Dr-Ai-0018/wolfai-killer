@@ -9,6 +9,10 @@ if str(ROOT) not in sys.path:
 
 from app.domain.night.flow import execute_night_phase
 from app.domain.catalog import Role
+from app.domain.catalog import Camp
+from app.domain.engine import GamePhase, Player
+from app.domain.engine.controller import Controller
+from app.domain.night.roles import run_guard_action
 
 
 class DummyNightPhase:
@@ -28,6 +32,7 @@ class NightFlowEngineStub:
         self.night_kill_target = 9
         self.night_healed = True
         self.night_poisoned = 8
+        self.night_guarded = 7
         self.cupid_paired = False
         self.powers_disabled = False
         self.logs = []
@@ -87,6 +92,45 @@ class NightFlowEngineStub:
 
 
 class GameNightFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_guard_takeover_during_ai_request_waits_for_new_controller(self):
+        class Engine:
+            def __init__(self):
+                self.phase = GamePhase.NIGHT
+                self.day_count = 2
+                self.night_count = 3
+                self.players = {
+                    1: Player(seat=1, role=Role.GUARD, camp=Camp.GOOD),
+                    2: Player(seat=2, role=Role.VILLAGER, camp=Camp.GOOD),
+                }
+                self.night_guarded = None
+                self.logs = []
+
+            def get_player_by_role_any(self, role):
+                return self.players[1]
+
+            def get_alive_seats(self):
+                return [1, 2]
+
+            async def generate_ai_guard_action(self, guard, candidates):
+                guard.controller = Controller.HUMAN_TAKEOVER
+                return 1
+
+            async def wait_for_human(self, seat, action_type, options):
+                assert (seat, action_type) == (1, "guard")
+                return {"target": 2}
+
+            def add_log(self, log_type, content, **kwargs):
+                self.logs.append({"type": log_type, "content": content, **kwargs})
+
+            async def emit_private_role_update(self, seat):
+                pass
+
+        engine = Engine()
+        await run_guard_action(engine)
+        self.assertEqual(engine.night_guarded, 2)
+        self.assertEqual(engine.players[1].guard_last_target, 2)
+        self.assertFalse(any(log["type"] == "action_rejected" for log in engine.logs))
+
     async def test_execute_night_phase_runs_first_night_sequence(self):
         engine = NightFlowEngineStub()
 
@@ -96,6 +140,7 @@ class GameNightFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(engine.night_kill_target, None)
         self.assertFalse(engine.night_healed)
         self.assertIsNone(engine.night_poisoned)
+        self.assertIsNone(engine.night_guarded)
         self.assertEqual(engine.logs[0]["type"], "phase")
         self.assertEqual(
             [call[0] for call in engine.calls if call[0] != "announce"],

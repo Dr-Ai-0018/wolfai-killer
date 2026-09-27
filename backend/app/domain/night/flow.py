@@ -26,6 +26,7 @@ async def prepare_night_phase(engine: Any) -> None:
     engine.night_kill_target = None
     engine.night_healed = False
     engine.night_poisoned = None
+    engine.night_guarded = None
     engine.add_log("phase", f"第{engine.night_count}夜：天黑请闭眼")
     await engine.emit_state()
     await resumable_sleep(engine, 1.5)

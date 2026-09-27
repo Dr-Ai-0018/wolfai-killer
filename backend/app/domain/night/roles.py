@@ -47,8 +47,17 @@ async def run_guard_action(engine: Any) -> None:
             target = parse_human_target_response(response, candidates)
         else:
             generated_target = await engine.generate_ai_guard_action(guard, candidates)
-            validation = validate_automatic_payload(engine, guard.seat, "guard", {"target": generated_target})
-            target = validation.payload.get("target") if validation else None
+            if guard.is_human:
+                # A takeover can arrive while the AI request is in flight.
+                response = await engine.wait_for_human(
+                    guard.seat,
+                    "guard",
+                    {"candidates": candidates, "message": "请选择今晚要守护的玩家（不能连续守护同一人）"},
+                )
+                target = parse_human_target_response(response, candidates)
+            else:
+                validation = validate_automatic_payload(engine, guard.seat, "guard", {"target": generated_target})
+                target = validation.payload.get("target") if validation else None
 
         if target and target in candidates:
             engine.night_guarded = target
