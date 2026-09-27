@@ -15,6 +15,7 @@ from app.domain.end import (
     build_game_record,
 )
 from app.domain.engine import Player
+from app.domain.engine.controller import Controller
 
 
 class GameEndHelpersTests(unittest.TestCase):
@@ -110,6 +111,23 @@ class GameEndHelpersTests(unittest.TestCase):
 
         self.assertIsNone(record["winner_camp"])
         self.assertEqual(record["end_reason"], "manual_termination")
+
+    def test_original_human_remains_human_in_archive_after_death(self):
+        player = Player(seat=7, role=Role.CUPID, camp=Camp.GOOD, is_human=True, alive=False)
+        player.controller = Controller.OBSERVER_DEAD
+        record = build_game_record(
+            game_id="dead-human",
+            start_time=None,
+            end_time=datetime(2026, 5, 27, 10, 2, 5),
+            players={7: player},
+            winner="好人阵营",
+            day_count=1,
+            logs=[],
+            day_summary={},
+            phantom_actions=[],
+        )
+        self.assertEqual(record["num_humans"], 1)
+        self.assertTrue(record["players"][0]["is_human"])
 
 
 if __name__ == "__main__":
