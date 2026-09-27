@@ -128,6 +128,16 @@ def build_skipped_vote_log(seat: int) -> Dict[str, Any]:
     }
 
 
+def build_abstained_vote_log(seat: int) -> Dict[str, Any]:
+    """模型未产生合法投票时公开弃票，不伪造一个随机目标。"""
+    return {
+        "type": "vote",
+        "content": f"{seat}号本轮未投票",
+        "seat": seat,
+        "meta": {"voter": seat, "abstained": True},
+    }
+
+
 def build_cast_vote_log(voter: int, target: int) -> Dict[str, Any]:
     """构建正常落票日志。"""
     return {

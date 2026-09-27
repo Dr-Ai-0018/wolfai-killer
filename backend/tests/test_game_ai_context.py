@@ -99,8 +99,8 @@ class GameAiContextTests(unittest.TestCase):
         self.assertIn("本轮已经发言的座位：[2]", context)
         self.assertIn("你之后尚未发言的座位：[2, 3]", context)
         self.assertIn("已经发言的人本轮不会再回应", context)
-        self.assertIn("当前已投票情况：", vote_context)
-        self.assertIn("2号 -> 3号", vote_context)
+        self.assertIn("先前玩家的落票数量不构成目标有罪的证据", vote_context)
+        self.assertNotIn("2号 -> 3号", vote_context)
         self.assertIn("预言家 -> 2号", vote_context)
 
     def test_last_speaker_is_told_no_one_will_reply_this_round(self):

@@ -19,7 +19,6 @@ from app.domain.day_ai import (
     build_llm_messages,
     build_llm_messages_with_params,
     build_speech_fallback,
-    choose_vote_fallback,
     normalize_ai_speech,
     parse_ai_vote_response,
     SpeechGeneration,
@@ -391,6 +390,12 @@ class _AIGeneratorsMixin:
         target = parse_ai_vote_response(response, candidates)
         if target is not None:
             return target
-        
-        scores = self.build_vote_scores(player, candidates, current_votes)
-        return choose_vote_fallback(candidates, scores)
+        reason = "llm_unavailable" if response is None else "invalid_llm_output"
+        self.add_log(
+            "ai_vote_abstain",
+            f"seat={player.seat} ns=day-vote reason={reason}",
+            seat=player.seat,
+            audience=LogAudienceType.GOD,
+            meta={"seat": player.seat, "cache_namespace": "day-vote", "reason": reason},
+        )
+        return None

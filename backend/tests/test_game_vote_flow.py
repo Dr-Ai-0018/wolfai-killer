@@ -96,6 +96,19 @@ class VoteFlowEngineStub:
 
 
 class GameVoteFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ai_without_valid_model_vote_abstains_instead_of_random_target(self):
+        engine = VoteFlowEngineStub()
+        engine.players = {
+            1: Player(seat=1, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+            2: Player(seat=2, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
+        }
+        engine.ai_votes = {1: None, 2: 1}
+
+        votes, _ = await collect_vote_round(engine)
+
+        self.assertEqual(votes, {2: 1})
+        self.assertTrue(any(log["meta"].get("abstained") and log["seat"] == 1 for log in engine.logs))
+
     async def test_collect_vote_round_respects_restricted_voters_and_logs_skips(self):
         engine = VoteFlowEngineStub()
         engine.players = {

@@ -211,7 +211,7 @@ class EffectiveObjectiveAITests(unittest.IsolatedAsyncioTestCase):
 
         target = await engine.generate_ai_vote(engine.players[1], [2, 3, 4], {})
 
-        self.assertIn(target, {3, 4})
+        self.assertIsNone(target)
         self.assertEqual(captured["namespace"], "day-vote")
         prompt_text = "\n".join(str(message.get("content") or "") for message in captured["messages"])
         self.assertIn("可投票目标：3, 4", prompt_text)

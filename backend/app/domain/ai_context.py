@@ -194,11 +194,9 @@ def build_vote_context(
         "",
     ]
 
-    if current_votes:
-        context_lines.append("当前已投票情况：")
-        for voter, target in current_votes.items():
-            context_lines.append(f"  {voter}号 -> {target}号")
-        context_lines.append("")
+    # 顺序投票会把前置位票型放大为伪证据；AI 独立根据完整发言和身份信息投票。
+    context_lines.append("请独立判断；先前玩家的落票数量不构成目标有罪的证据。")
+    context_lines.append("")
 
     context_lines.append("今天的发言记录：")
     for log in logs:

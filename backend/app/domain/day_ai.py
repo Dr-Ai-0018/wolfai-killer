@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-import random
+import json
 import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional
@@ -115,12 +115,13 @@ def parse_ai_vote_response(response: Optional[str], candidates: List[int]) -> Op
     """从模型返回中提取合法投票目标。"""
     if not response:
         return None
-    numbers = re.findall(r"\d+", response)
-    for number in numbers:
-        target = int(number)
-        if target in candidates:
-            return target
-    return None
+    text = response.strip()
+    try:
+        start, end = text.index("{"), text.rindex("}") + 1
+        target = json.loads(text[start:end]).get("target")
+    except (ValueError, AttributeError):
+        target = int(text) if text.isdecimal() else None
+    return target if type(target) is int and target in candidates else None
 
 
 def normalize_ai_speech(response: Optional[str], max_chars: int = 96) -> Optional[str]:
@@ -196,21 +197,6 @@ def choose_speech_fallback(seat: int, alive_candidates: List[int], *, day_count:
     """兼容旧调用方：只返回降级发言文本。"""
 
     return build_speech_fallback(seat, alive_candidates, day_count=day_count).content
-
-
-def choose_vote_fallback(
-    candidates: List[int],
-    scores: Dict[int, int],
-    threshold: int = -50,
-) -> Optional[int]:
-    """在模型投票不可用时，根据启发式得分回退到一个目标。"""
-    if scores:
-        ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
-        top_score = ranked[0][1]
-        top_targets = [seat for seat, score in ranked if score == top_score]
-        if top_score > threshold:
-            return random.choice(top_targets)
-    return random.choice(candidates) if candidates else None
 
 
 def build_llm_messages(system_prompt: str, user_prompt: str) -> List[Dict[str, Any]]:

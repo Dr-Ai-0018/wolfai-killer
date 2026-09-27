@@ -36,6 +36,20 @@ def _build_engine() -> GameEngine:
 
 
 class EngineLLMFailureLogTests(unittest.TestCase):
+    def test_invalid_ai_vote_abstains_with_god_only_audit(self):
+        engine = _build_engine()
+        engine.players[2] = Player(seat=2, role=Role.VILLAGER, camp=Camp.GOOD,
+                                   is_human=False, model_name="gpt-test",
+                                   personality=PERSONALITIES[1])
+        engine.call_llm = AsyncMock(return_value='{"target": 9, "note": "先出2"}')
+
+        target = asyncio.run(engine.generate_ai_vote(engine.players[1], [2], {}))
+
+        self.assertIsNone(target)
+        audit = next(log for log in engine.logs if log["type"] == "ai_vote_abstain")
+        self.assertEqual(audit["meta"]["reason"], "invalid_llm_output")
+        self.assertEqual(audit["audience"], [{"type": "god"}])
+
     def test_engines_share_process_llm_runtime(self):
         config = {
             "api": {

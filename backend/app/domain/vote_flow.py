@@ -11,6 +11,7 @@ from app.domain.catalog import Role
 from app.domain.lovers import forbidden_lover_vote_targets
 from app.domain.vote import (
     apply_vote_rights,
+    build_abstained_vote_log,
     build_cast_vote_log,
     build_human_vote_options,
     build_scapegoat_tie_log,
@@ -64,8 +65,14 @@ async def collect_vote_round(engine: Any, candidates_override: Optional[List[int
             engine.current_vote_candidates = list(valid_targets)
             try:
                 generated_target = await engine.generate_ai_vote(player, valid_targets, votes)
-                validation = validate_automatic_payload(engine, seat, "vote", {"target": generated_target})
-                target = validation.payload.get("target") if validation else None
+                if generated_target is None:
+                    target = None
+                    payload = build_abstained_vote_log(seat)
+                    engine.add_log(payload["type"], payload["content"], seat=payload["seat"], meta=payload["meta"])
+                    await engine.emit_state()
+                else:
+                    validation = validate_automatic_payload(engine, seat, "vote", {"target": generated_target})
+                    target = validation.payload.get("target") if validation else None
             finally:
                 engine.current_vote_candidates = None
 
