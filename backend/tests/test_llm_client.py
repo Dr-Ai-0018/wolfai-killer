@@ -350,6 +350,53 @@ class LLMClientRetryTests(unittest.TestCase):
         self.assertEqual(aggregates["primary"]["fallback_switches"], 1)
         self.assertEqual(aggregates["backup"]["successes"], 1)
 
+    def test_404_skips_same_channel_retries_and_tries_bound_backup(self):
+        hosts = []
+        logs = []
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            hosts.append(request.url.host)
+            if request.url.host == "primary.test":
+                return httpx.Response(404, text="model missing on primary")
+            return httpx.Response(200, content=_sse_completed("backup-ok"))
+
+        transport = httpx.MockTransport(handler)
+        client = LLMClient(
+            endpoints=[
+                Endpoint(id="primary", label="Primary", base_url="https://primary.test/v1", api_key="sk-primary", priority=0, supported_models=frozenset({"m1"})),
+                Endpoint(id="backup", label="Backup", base_url="https://fallback.test/v1", api_key="sk-fallback", priority=10, supported_models=frozenset({"m1"})),
+            ],
+            max_attempts_per_endpoint=3,
+            add_log=lambda *args, **kwargs: logs.append((args, kwargs)),
+            http_client_factory=lambda: httpx.AsyncClient(transport=transport),
+        )
+
+        result = _run(client.complete_with_retry(
+            model="m1", instructions="", input_messages=[{"role": "user", "content": "?"}],
+            prompt_cache_key="k",
+        ))
+        self.assertEqual(result.text, "backup-ok")
+        self.assertEqual(hosts, ["primary.test", "fallback.test"])
+        self.assertEqual(logs[0][1]["meta"]["event"], "endpoint_failover")
+        self.assertEqual(logs[0][1]["meta"]["status_code"], 404)
+
+    def test_404_without_bound_backup_fails_after_one_attempt(self):
+        attempts = 0
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            return httpx.Response(404, text="model missing")
+
+        client = _make_client(handler, max_attempts=3)
+        with self.assertRaises(LLMHttpError) as cm:
+            _run(client.complete_with_retry(
+                model="m1", instructions="", input_messages=[{"role": "user", "content": "?"}],
+                prompt_cache_key="k",
+            ))
+        self.assertEqual(cm.exception.status_code, 404)
+        self.assertEqual(attempts, 1)
+
     def test_all_endpoints_fail_raises_original_timeout_error(self):
         attempts = {"n": 0}
 

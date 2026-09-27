@@ -936,6 +936,10 @@ class LLMClient:
                     break
                 except LLMHttpError as e:
                     last_exc = e
+                    # A 404 can be specific to this channel's model route. Do not
+                    # retry the same URL, but give another bound channel a chance.
+                    if e.status_code == 404:
+                        break
                     if e.status_code not in self.retryable_http:
                         raise
                     if attempt + 1 < max_attempts:
