@@ -57,8 +57,6 @@ const FILTERS = [
   { key: 'speech', label: '发 言' },
   { key: 'vote',   label: '投 票' },
   { key: 'blood',  label: '命 案' },
-  { key: 'night',  label: '夜 录' },
-  { key: 'fault',  label: '故 障' },
 ]
 const activeFilter = ref('all')
 
@@ -66,14 +64,12 @@ const BLOOD_TYPES = new Set(['death', 'eliminate', 'wolf_king', 'hunter_shot'])
 const GOLD_TYPES  = new Set(['end', 'reveal'])
 const FAULT_TYPES = new Set(['llm_failure', 'llm_error', 'error'])
 
-/* 后端 logs 仅公开日志,夜间私密行动在 private_logs —— 复盘页两者合并按 seq 归位 */
+/* 公共卷宗只显示公开时间线；夜间行动和故障审计留在受控管理接口。 */
 const logs = computed(() => {
   const d = detail.value
   if (!d) return []
   const pub = d.logs || d.public_logs || []
-  const priv = d.private_logs || []
-  if (!priv.length) return pub
-  return [...pub, ...priv].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+  return pub
 })
 
 const filteredLogs = computed(() => {
@@ -85,8 +81,6 @@ const filteredLogs = computed(() => {
     if (f === 'speech') return ['speech', 'last_words'].includes(l.type)
     if (f === 'vote')   return l.type === 'vote'
     if (f === 'blood')  return BLOOD_TYPES.has(l.type)
-    if (f === 'night')  return l.is_public === false
-    if (f === 'fault')  return FAULT_TYPES.has(l.type)
     return true
   })
 })
