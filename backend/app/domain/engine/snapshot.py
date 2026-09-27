@@ -54,6 +54,7 @@ class _SnapshotMixin:
             "day_count": self.day_count,
             "night_count": self.night_count,
             "paused": self.paused,
+            "task_failed": self.task_failed,
             "winner": self.winner,
             "end_reason": self.end_reason,
             "day_aborted": self.day_aborted,
@@ -111,6 +112,7 @@ class _SnapshotMixin:
         engine.day_count = int(snap.get("day_count") or 0)
         engine.night_count = int(snap.get("night_count") or 0)
         engine.paused = bool(snap.get("paused", False))
+        engine.task_failed = bool(snap.get("task_failed", False))
         engine.winner = snap.get("winner")
         engine.end_reason = snap.get("end_reason")
         engine.day_aborted = bool(snap.get("day_aborted", False))

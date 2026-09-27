@@ -140,6 +140,7 @@ class EngineSnapshotTests(unittest.TestCase):
 
     def test_snapshot_round_trip_restores_public_state(self):
         engine = _build_engine()
+        engine.task_failed = True
 
         snapshot = engine.to_snapshot()
         restored = GameEngine.from_snapshot(snapshot, engine.config)
@@ -151,6 +152,7 @@ class EngineSnapshotTests(unittest.TestCase):
         self.assertEqual(restored.human_action_sequence, 7)
         self.assertEqual(restored.automatic_action_sequence, 11)
         self.assertEqual(restored.end_reason, "manual_termination")
+        self.assertTrue(restored.task_failed)
         self.assertEqual(restored.to_snapshot(), engine.to_snapshot())
         self.assertEqual(restored.players[1].role, Role.WOLF_KING)
         self.assertEqual(restored.players[2].has_heal, False)

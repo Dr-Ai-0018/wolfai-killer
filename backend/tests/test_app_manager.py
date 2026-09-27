@@ -64,6 +64,10 @@ class AppManagerTests(unittest.IsolatedAsyncioTestCase):
             "snapshot_already_paused",
         )
         self.assertEqual(
+            decide_recovery_action({"phase": "night", "task_failed": True}, now, policy, now=now).reason,
+            "task_failed",
+        )
+        self.assertEqual(
             decide_recovery_action({"phase": "bad"}, now, policy, now=now).action,
             RecoveryAction.REJECT_INVALID,
         )

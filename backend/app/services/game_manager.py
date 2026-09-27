@@ -148,6 +148,8 @@ def decide_recovery_action(
         return RecoveryDecision(RecoveryAction.SKIP_ENDED, "snapshot_ended")
     if phase == GamePhase.WAITING:
         return RecoveryDecision(RecoveryAction.LOAD_ONLY, "waiting_requires_explicit_start")
+    if bool(snapshot.get("task_failed", False)):
+        return RecoveryDecision(RecoveryAction.PAUSED_STALE, "task_failed")
 
     normalized = normalize_recovery_policy(policy)
     if bool(snapshot.get("paused", False)):

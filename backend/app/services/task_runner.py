@@ -76,9 +76,6 @@ def _on_done(task: asyncio.Task, engine: Any, label: str) -> None:
     except Exception as log_error:
         logger.error("Failed to write task_failure log for %s: %s", label, type(log_error).__name__)
 
-    broadcast = getattr(engine, "broadcast", None)
-    if broadcast is None:
-        return
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
@@ -104,3 +101,9 @@ async def _emit_error(engine: Any, label: str, exc: BaseException) -> None:
             await emit_state()
     except Exception as broadcast_error:
         logger.error("Failed to broadcast task failure state for %s: %s", label, type(broadcast_error).__name__)
+    try:
+        save_snapshot = getattr(engine, "_maybe_snapshot", None)
+        if callable(save_snapshot):
+            await save_snapshot()
+    except Exception as snapshot_error:
+        logger.error("Failed to save task failure state for %s: %s", label, type(snapshot_error).__name__)

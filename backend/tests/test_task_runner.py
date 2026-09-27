@@ -18,6 +18,10 @@ class DummyEngine:
     def __init__(self):
         self.logs = []
         self.emitted = []
+        self.snapshot_saves = 0
+
+    async def _maybe_snapshot(self):
+        self.snapshot_saves += 1
 
     def add_log(self, log_type, content, is_public=True, meta=None, seat=None, audience=None):
         scopes = normalize_log_audience(audience, is_public=is_public)
@@ -66,6 +70,7 @@ class TaskRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(errors[0]["data"]["label"], "unit_test")
         self.assertEqual(errors[0]["data"]["error_type"], "RuntimeError")
         self.assertTrue(engine.task_failed)
+        self.assertEqual(engine.snapshot_saves, 1)
         self.assertIsNone(engine.current_action_role)
         self.assertNotIn("simulated engine failure", errors[0]["data"]["message"])
 
