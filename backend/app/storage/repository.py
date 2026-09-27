@@ -252,6 +252,7 @@ class SqliteGameRepository:
                     "log_counts": game_record.get("log_counts"),
                     "llm_usage_summary": game_record.get("llm_usage_summary"),
                     "phantom_actions": game_record.get("phantom_actions"),
+                    "takeover_log": game_record.get("takeover_log"),
                 }.items()
                 if v is not None
             }
@@ -1085,6 +1086,7 @@ class SqliteGameRepository:
             "log_counts": meta.get("log_counts"),
             "llm_usage_summary": meta.get("llm_usage_summary"),
             "phantom_actions": meta.get("phantom_actions") or [],
+            "takeover_log": meta.get("takeover_log") or [],
         }
 
     def _serialize_log(self, log: GameLog) -> Dict[str, Any]:

@@ -94,6 +94,7 @@ class GameEndHelpersTests(unittest.TestCase):
             {"request_count": 2, "input_tokens": 16, "cached_tokens": 3, "output_tokens": 9},
         )
         self.assertEqual(record["players"][1]["personality_name"], "分析师")
+        self.assertEqual(record["takeover_log"], [])
 
     def test_manual_termination_record_has_no_winner(self):
         record = build_game_record(

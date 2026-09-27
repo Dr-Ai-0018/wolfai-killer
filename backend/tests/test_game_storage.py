@@ -53,6 +53,20 @@ class GameStorageTests(unittest.TestCase):
             finally:
                 manager.close()
 
+    def test_record_game_preserves_takeover_audit(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            manager = GameStatsManager(data_dir=tmpdir)
+            try:
+                manager.record_game({
+                    "game_id": "takeover-audit",
+                    "players": [],
+                    "takeover_log": [{"seat": 2, "action": "takeover"}],
+                })
+                detail = manager.get_game_detail("takeover-audit")
+                self.assertEqual(detail["takeover_log"], [{"seat": 2, "action": "takeover"}])
+            finally:
+                manager.close()
+
     def _do_record_game_check(self, manager):
         record = {
             "game_id": "test-game-1",

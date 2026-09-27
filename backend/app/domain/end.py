@@ -100,6 +100,7 @@ def build_game_record(
     logs: List[Dict[str, Any]],
     day_summary: Dict[str, Any],
     phantom_actions: List[Dict[str, Any]],
+    takeover_log: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     duration = 0
     if start_time:
@@ -127,4 +128,5 @@ def build_game_record(
         "log_counts": count_logs_by_type(logs),
         "llm_usage_summary": summarize_llm_usage(private_logs),
         "phantom_actions": list(phantom_actions),
+        "takeover_log": list(takeover_log or []),
     }

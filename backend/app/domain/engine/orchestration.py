@@ -267,6 +267,7 @@ class _OrchestrationMixin:
                 logs=self.logs,
                 day_summary=self.build_day_summary(),
                 phantom_actions=self.phantom_actions,
+                takeover_log=self.takeover_log,
             )
             
             stats_manager.record_game(game_record)
