@@ -82,7 +82,7 @@ const filteredLogs = computed(() => {
   return logs.value.filter(l => {
     // phase 分隔行永远保留,维持时间骨架
     if (l.type === 'phase') return true
-    if (f === 'speech') return l.type === 'speech'
+    if (f === 'speech') return ['speech', 'last_words'].includes(l.type)
     if (f === 'vote')   return l.type === 'vote'
     if (f === 'blood')  return BLOOD_TYPES.has(l.type)
     if (f === 'night')  return l.is_public === false
@@ -102,7 +102,7 @@ function rowClass(l) {
 }
 
 const TYPE_LABEL = {
-  phase: '相位', speech: '发言', vote: '投票', death: '死亡', eliminate: '放逐',
+  phase: '相位', speech: '发言', last_words: '遗言', vote: '投票', death: '死亡', eliminate: '放逐',
   wolf_action: '狼刀', seer_action: '查验', witch_action: '巫术', guard_action: '守护',
   cupid_action: '连情', fox_action: '狐探', wolf_king: '狼枪', hunter_shot: '猎枪',
   end: '终局', reveal: '揭示',

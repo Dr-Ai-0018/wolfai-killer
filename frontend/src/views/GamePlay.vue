@@ -172,7 +172,7 @@ const myPublicRoleEvents = computed(() => {
 const lastSpeech = computed(() => {
   const list = displayLogs.value
   for (let i = list.length - 1; i >= 0; i--) {
-    if (list[i].type === 'speech') return list[i]
+    if (['speech', 'last_words'].includes(list[i].type)) return list[i]
   }
   return null
 })
@@ -190,6 +190,7 @@ const shouldPromptDeathTakeover = computed(() => (
   && !gameState.value.winner
   && !deathTakeoverDismissed.value
   && !isTakeoverActive.value
+  && !['last_words', 'scapegoat'].includes(pendingAction.value?.action_type)
 ))
 const takeoverCandidatePlayers = computed(() => (
   // 后端 public 不吐 controller · 用 is_human 冻结值倒推可接管:开局是 AI + 仍存活 · 排除自己刚死那座
@@ -385,6 +386,7 @@ const loadGodModeData = async () => {
 let godModeRefreshInterval = null
 watch(shouldPromptDeathTakeover, (v) => {
   if (v && !showDeathTakeoverModal.value) showDeathTakeoverModal.value = true
+  if (!v && ['last_words', 'scapegoat'].includes(pendingAction.value?.action_type)) showDeathTakeoverModal.value = false
 }, { immediate: true })
 
 function onDeathStay() {
@@ -569,7 +571,7 @@ async function refreshObserver() {
     const fresh = lgRes.data?.logs || []
     if (fresh.length) {
       gameLogs.value = [...gameLogs.value, ...fresh]
-      const speech = [...fresh].reverse().find(l => l.type === 'speech')
+      const speech = [...fresh].reverse().find(l => ['speech', 'last_words'].includes(l.type))
       if (speech) latestSpeaker.value = speech.seat
       applyVoteSnapshot(gameLogs.value, st.day_count, st.day_summary, currentVotes, voteCounts)
       scrollLogToBottom(logContainer)
@@ -804,9 +806,10 @@ onUnmounted(() => {
           >
             <span class="llr-seat">{{ log.seat ? pad2(log.seat) : '—' }}</span>
             <span class="llr-content">
+              <strong v-if="log.type === 'last_words'">遗言 · </strong>
               {{ log.content }}
               <span
-                v-if="log.type === 'speech' && log.meta && log.meta.degraded === true"
+                v-if="['speech', 'last_words'].includes(log.type) && log.meta && log.meta.degraded === true"
                 class="deg-badge"
                 title="模型输出不可用，本条为安全模板兜底"
               >AI 降级 · 临时模板</span>
@@ -1057,13 +1060,13 @@ onUnmounted(() => {
           <p class="act-message">{{ pendingAction.message }}</p>
 
           <!-- 发言 -->
-          <div v-if="pendingAction.action_type === 'speech'" class="act-form">
+          <div v-if="['speech', 'last_words'].includes(pendingAction.action_type)" class="act-form">
             <textarea
               v-model="speechInput"
-              placeholder="陈词 …"
+              :placeholder="pendingAction.action_type === 'last_words' ? '留下遗言 …' : '陈词 …'"
               class="speech-input"
             ></textarea>
-            <button type="button" class="btn btn-primary act-cta" @click="submitSpeech">呈 上 发 言</button>
+            <button type="button" class="btn btn-primary act-cta" @click="submitSpeech">{{ pendingAction.action_type === 'last_words' ? '留 下 遗 言' : '呈 上 发 言' }}</button>
 
             <div v-if="pendingAction.options?.can_self_explode" class="explode">
               <div class="ex-title">白狼王 · 自爆</div>

@@ -91,7 +91,7 @@ export function applyStateEvent(data, refs) {
     if (data.logs.length > oldLogsCount) {
       const newLogs = data.logs.slice(oldLogsCount)
       for (const log of newLogs) {
-        if (log.type === 'speech' && log.seat) {
+        if (['speech', 'last_words'].includes(log.type) && log.seat) {
           showSpeechBubbleForLog(speechBubble, latestSpeaker, log.seat, log.content)
           break
         }
