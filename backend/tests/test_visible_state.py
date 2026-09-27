@@ -64,6 +64,7 @@ class VisibleStateTests(unittest.IsolatedAsyncioTestCase):
                 "day_count",
                 "night_count",
                 "paused",
+                "task_failed",
                 "winner",
                 "end_reason",
                 "viewer_mode",
@@ -81,6 +82,7 @@ class VisibleStateTests(unittest.IsolatedAsyncioTestCase):
             },
         )
         self.assertIsNone(state["waiting_for_human"])
+        self.assertFalse(state["task_failed"])
         self.assertEqual(state["viewer_mode"], "public")
         self.assertIsNone(state["human_action_type"])
         self.assertEqual(state["human_action_options"], {})
@@ -93,6 +95,16 @@ class VisibleStateTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("seat_secrets", state)
         self.assertNotIn("god_mode_password", state)
         self.assertNotIn("night_kill_target", state)
+
+    def test_task_failure_flag_is_visible_without_private_error_details(self):
+        engine = make_engine()
+        engine.task_failed = True
+        public = build_visible_state_for_seat(engine, None)
+        player = build_visible_state_for_seat(engine, 1)
+
+        self.assertTrue(public["task_failed"])
+        self.assertTrue(player["task_failed"])
+        self.assertNotIn("task_failure", public)
 
     def test_only_waiting_seat_receives_pending_contract(self):
         engine = make_engine()

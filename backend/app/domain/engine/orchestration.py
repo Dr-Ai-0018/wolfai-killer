@@ -223,6 +223,7 @@ class _OrchestrationMixin:
         """End the game"""
         self.phase = GamePhase.ENDED
         self.paused = False
+        self.task_failed = False
         self.winner = winner
         self.end_reason = end_reason
         self.waiting_for_human = None

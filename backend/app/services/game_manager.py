@@ -376,6 +376,7 @@ class GameManager:
     ) -> bool:
         if self.has_running_task(engine.game_id):
             return False
+        engine.task_failed = False
         task = spawn_engine_task(coro_factory(), engine, label=label)
         self.game_tasks[engine.game_id] = task
         task.add_done_callback(

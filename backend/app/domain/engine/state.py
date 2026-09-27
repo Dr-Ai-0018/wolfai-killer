@@ -303,6 +303,7 @@ class GameEngineBase:
         self.day_count = 0
         self.night_count = 0
         self.paused = False
+        self.task_failed = False
         self.winner: Optional[str] = None
         self.end_reason: Optional[str] = None
         self.logs: List[Dict[str, Any]] = []

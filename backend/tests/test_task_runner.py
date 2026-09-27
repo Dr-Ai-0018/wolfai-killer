@@ -65,6 +65,9 @@ class TaskRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(errors), 1)
         self.assertEqual(errors[0]["data"]["label"], "unit_test")
         self.assertEqual(errors[0]["data"]["error_type"], "RuntimeError")
+        self.assertTrue(engine.task_failed)
+        self.assertIsNone(engine.current_action_role)
+        self.assertNotIn("simulated engine failure", errors[0]["data"]["message"])
 
     async def test_success_path_no_log_no_broadcast(self):
         engine = DummyEngine()

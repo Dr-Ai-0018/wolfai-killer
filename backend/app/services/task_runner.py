@@ -55,6 +55,13 @@ def _on_done(task: asyncio.Task, engine: Any, label: str) -> None:
         label,
         type(exc).__name__,
     )
+    engine.task_failed = True
+    engine.current_action_role = None
+    engine.current_action_message = None
+    engine.waiting_for_human = None
+    engine.human_action_type = None
+    engine.human_action_options = {}
+    engine.human_action_phase_id = None
     try:
         engine.add_log(
             "task_failure",
@@ -86,8 +93,14 @@ async def _emit_error(engine: Any, label: str, exc: BaseException) -> None:
             {
                 "label": label,
                 "error_type": type(exc).__name__,
-                "message": "对局后台任务异常，请稍后重试或联系管理员",
+                "message": "对局流程异常中断，请终止本局或联系管理员",
             },
         )
     except Exception as broadcast_error:
         logger.error("Failed to broadcast task_error for %s: %s", label, type(broadcast_error).__name__)
+    try:
+        emit_state = getattr(engine, "emit_state", None)
+        if callable(emit_state):
+            await emit_state()
+    except Exception as broadcast_error:
+        logger.error("Failed to broadcast task failure state for %s: %s", label, type(broadcast_error).__name__)
