@@ -7,6 +7,10 @@ from typing import Any, Awaitable, Callable, Optional, Sequence, Tuple
 
 from app.domain.cancellation import resumable_sleep
 
+
+DEAD_HUMAN_DELAY_RANGE = (5.0, 30.0)
+
+
 async def sleep_for_missing_role(engine: Any, delay_range: Tuple[float, float]) -> None:
     """在角色不存在时模拟等待时长。"""
     await resumable_sleep(engine, random.uniform(*delay_range))
@@ -37,8 +41,13 @@ async def run_phantom_role_action(
         await run_live_action()
         return True
 
-    if role_player.is_human:
-        await sleep_for_dead_human(engine, delay_range)
+    # 死亡后的真人转为 observer_dead，is_human 会变为 False；原始座位来源才是
+    # 是否应模拟真人等待的稳定依据。旧测试桩仍可回退到 is_human。
+    was_original_human = bool(
+        getattr(role_player, "initial_is_human", getattr(role_player, "is_human", False))
+    )
+    if was_original_human:
+        await sleep_for_dead_human(engine, DEAD_HUMAN_DELAY_RANGE)
         return True
 
     await run_dead_ai_phantom()
