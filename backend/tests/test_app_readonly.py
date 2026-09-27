@@ -11,6 +11,8 @@ if str(ROOT) not in sys.path:
 
 from app.services.lookups import (
     build_admin_config_payload,
+    build_public_game_detail_payload,
+    build_public_history_payload,
     build_model_catalog,
     build_stats_overview_payload,
     count_active_games,
@@ -37,6 +39,18 @@ class DummyStatsManager:
 
 
 class AppReadonlyTests(unittest.TestCase):
+    def test_public_history_removes_god_only_records_and_local_paths(self):
+        full = {
+            "game_id": "g1", "logs": [{"type": "phase"}],
+            "private_logs": [{"type": "llm_failure", "content": "internal"}],
+            "phantom_actions": [{"seat": 1}], "takeover_log": [{"seat": 1}], "raw_record_path": "private-path",
+            "log_counts": {"llm_failure": 1},
+        }
+        public = build_public_game_detail_payload(full)
+        self.assertEqual(public, {"game_id": "g1", "logs": [{"type": "phase"}]})
+        self.assertEqual(build_public_history_payload({"games": [full]})["games"], [public])
+        self.assertIn("private_logs", full)
+
     def test_build_model_catalog_uses_normalized_ids(self):
         payload = build_model_catalog(["ignored"], lambda raw: ["gpt-5.4-mini", "gpt-5.2"])
 

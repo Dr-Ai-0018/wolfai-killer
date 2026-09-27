@@ -5,7 +5,12 @@
 from fastapi import APIRouter, Depends, Query
 
 from app.core.runtime import get_game_manager
-from app.services.lookups import build_stats_overview_payload, get_stats_game_detail_or_404
+from app.services.lookups import (
+    build_public_game_detail_payload,
+    build_public_history_payload,
+    build_stats_overview_payload,
+    get_stats_game_detail_or_404,
+)
 from app.services.stats_facade import stats_manager
 
 
@@ -79,10 +84,10 @@ async def get_dashboard(game_manager = Depends(get_game_manager)):
 @router.get("/history")
 async def get_history(page: int = 1, per_page: int = 20):
     """获取历史记录"""
-    return stats_manager.get_history(page, per_page)
+    return build_public_history_payload(stats_manager.get_history(page, per_page))
 
 
 @router.get("/game/{game_id}")
 async def get_game_detail(game_id: str):
     """获取单局游戏详情"""
-    return get_stats_game_detail_or_404(stats_manager, game_id)
+    return build_public_game_detail_payload(get_stats_game_detail_or_404(stats_manager, game_id))

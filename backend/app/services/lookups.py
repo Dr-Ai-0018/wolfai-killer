@@ -34,6 +34,19 @@ def get_stats_game_detail_or_404(stats_manager: Any, game_id: str) -> Dict[str, 
     return game
 
 
+def build_public_game_detail_payload(detail: Dict[str, Any]) -> Dict[str, Any]:
+    """Completed game history may reveal roles, but never god-only diagnostics."""
+    hidden = {"private_logs", "phantom_actions", "takeover_log", "raw_record_path", "log_counts"}
+    return {key: value for key, value in detail.items() if key not in hidden}
+
+
+def build_public_history_payload(history: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        **history,
+        "games": [build_public_game_detail_payload(game) for game in history.get("games", [])],
+    }
+
+
 def build_admin_config_payload(game_config: Dict[str, Any], normalize_model_ids: Callable[[Any], List[str]]) -> Dict[str, Any]:
     """构建管理员只读配置响应。"""
     api_config = ensure_gateway_config(game_config)

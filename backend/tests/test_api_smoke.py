@@ -403,6 +403,14 @@ class ApiSmokeTests(unittest.TestCase):
         self.assertEqual(overview.status_code, 200)
         self.assertIn("total_games", overview.json())
 
+        public_detail = self.client.get(f"/api/stats/game/{game_id}")
+        self.assertEqual(public_detail.status_code, 200)
+        self.assertNotIn("private_logs", public_detail.json())
+        self.assertNotIn("raw_record_path", public_detail.json())
+        admin_detail = self.client.get(f"/api/admin/stats/game/{game_id}", headers=headers)
+        self.assertEqual(admin_detail.status_code, 200)
+        self.assertEqual(admin_detail.json()["private_logs"][0]["type"], "llm_failure")
+
         llm_alias = self.client.get("/api/admin/stats/llm_stats", headers=headers)
         self.assertEqual(llm_alias.status_code, 200)
         self.assertIn("m-admin", llm_alias.json())
@@ -679,6 +687,9 @@ class ApiSmokeTests(unittest.TestCase):
             self.assertEqual(detail_json["winner_camp"], "好人阵营")
             self.assertEqual(detail_json["game_id"], game_id)
             self.assertTrue(any(log["type"] == "end" for log in detail_json.get("public_logs", [])))
+            self.assertNotIn("private_logs", detail_json)
+            self.assertNotIn("phantom_actions", detail_json)
+            self.assertNotIn("raw_record_path", detail_json)
 
             phantom = self.client.get(f"/api/game/{game_id}/phantom-actions")
             self.assertEqual(phantom.status_code, 200)
