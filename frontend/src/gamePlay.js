@@ -34,6 +34,7 @@ export function buildPlayStateSnapshot(source, overrides = {}) {
     day_count: source.day_count,
     night_count: source.night_count,
     paused: overrides.paused ?? source.paused ?? false,
+    task_failed: Boolean(source.task_failed),
     winner: overrides.winner ?? source.winner ?? null,
     waiting_for_human: source.waiting_for_human,
     human_action_type: source.human_action_type,

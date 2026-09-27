@@ -507,6 +507,9 @@ export class GameWebSocket {
         if (message.event === 'action_received' && this.callbacks.onActionReceived) {
           this.callbacks.onActionReceived(message.data)
         }
+        if (message.event === 'task_error' && this.callbacks.onTaskError) {
+          this.callbacks.onTaskError()
+        }
       } catch (e) {
         console.error('解析实时消息失败：', e)
       }

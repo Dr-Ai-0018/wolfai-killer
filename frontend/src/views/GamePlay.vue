@@ -44,6 +44,7 @@ const gameState = ref({
   day_count: 0,
   night_count: 0,
   paused: false,
+  task_failed: false,
   winner: null,
   waiting_for_human: null,
   human_action_type: null,
@@ -540,6 +541,10 @@ const handleWsActionReceived = (data) => {
   const suffix = data.code ? ` · ${data.code}` : ''
   _toast.error(`${label}${suffix}`)
 }
+const handleWsTaskError = () => {
+  gameState.value = { ...gameState.value, task_failed: true, current_action_role: null, current_action_message: null }
+  pendingAction.value = null
+}
 
 /* ============ 观战轮询 ============
  * 旁观者(无席位)没有 WS 通道 —— 每 2.5s 拉一次公开状态与增量日志,
@@ -613,6 +618,7 @@ onMounted(async () => {
       onFoxResult: handleWsFoxResult,
       onControllerChanged: handleWsControllerChanged,
       onActionReceived: handleWsActionReceived,
+      onTaskError: handleWsTaskError,
       onDisconnect: () => { wsConnected.value = false },
       // 握手失败（对局不存在 / 座位凭据无效）禁重连后给一句提示 · docs/ws-reconnect-checklist.md
       onTerminalError: (data) => {
@@ -691,7 +697,7 @@ onUnmounted(() => {
     <!-- ============ 角色宣告 ============ -->
     <transition name="announce">
       <div
-        v-if="gameState.current_action_role && !isMyTurnAction && !gameState.winner"
+        v-if="gameState.current_action_role && !gameState.task_failed && !isMyTurnAction && !gameState.winner"
         class="announce"
       >
         <img
@@ -845,6 +851,11 @@ onUnmounted(() => {
             type="button" class="pb-btn is-danger" @click="terminateGame"
           >终 止</button>
         </div>
+      </div>
+
+      <div v-if="gameState.task_failed && gameState.phase !== 'ended'" class="fault-banner" role="alert">
+        <span>对局流程异常中断，本局不会自动继续。请终止本局并反馈问题。</span>
+        <button type="button" class="fault-action" @click="terminateGame">终止本局</button>
       </div>
 
       <!-- 圆桌 -->
@@ -1331,6 +1342,29 @@ onUnmounted(() => {
   z-index: 2;
   flex-shrink: 0;
 }
+.fault-banner {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-6);
+  color: var(--color-text);
+  background: var(--color-surface-1);
+  border-bottom: 2px solid var(--color-blood-hover);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.fault-action {
+  flex-shrink: 0;
+  border: var(--border-hair) solid var(--color-border-strong);
+  background: transparent;
+  color: var(--color-gold);
+  padding: var(--space-2) var(--space-3);
+  cursor: pointer;
+}
+.fault-action:hover { background: var(--color-surface-2); }
 .pb-left {
   display: flex;
   align-items: baseline;
@@ -2074,6 +2108,7 @@ onUnmounted(() => {
   .log-toggle { display: block; }
 }
 @media (max-width: 900px) {
+  .fault-banner { flex-wrap: wrap; }
   .play { height: auto; flex-direction: column; overflow: visible; }
   .stage { min-height: 70vh; }
   .case-col { width: 100%; border-left: none; border-top: var(--border-hair) solid var(--color-border); }
