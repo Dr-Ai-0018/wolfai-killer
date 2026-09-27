@@ -17,8 +17,6 @@ from app.domain.special_roles import (
     build_wild_child_action_log,
     build_wild_child_info_payload,
     build_wild_child_phantom_decision,
-    choose_cupid_pair,
-    choose_wild_child_idol,
     parse_cupid_pair_response,
     parse_wild_child_target_response,
 )
@@ -54,17 +52,19 @@ async def run_cupid_action(engine: Any) -> None:
             )
             requested_pair = parse_cupid_pair_response(response, candidates)
         else:
-            generated_pair = choose_cupid_pair(candidates)
+            generated_pair = await engine.generate_ai_cupid_pair(cupid, candidates)
+            if not generated_pair:
+                return
             validation = validate_automatic_payload(engine, cupid.seat, "cupid", {"pair": generated_pair})
             if not validation:
                 return
             requested_pair = validation.payload.get("pair")
     else:
-        if not cupid.is_human:
-            pair = choose_cupid_pair(candidates)
+        if not cupid.initial_is_human:
+            pair = await engine.generate_ai_cupid_pair(cupid, candidates)
             engine.add_phantom_action("丘比特", cupid.seat, "cupid", None, build_cupid_phantom_decision(pair), engine.night_count)
         else:
-            await resumable_sleep(engine, random.uniform(2.0, 4.0))
+            await resumable_sleep(engine, random.uniform(5.0, 30.0))
         return
 
     await wait_if_paused_or_ended(engine)
@@ -141,7 +141,9 @@ async def run_wild_child_action(engine: Any) -> None:
             )
             requested_idol = parse_wild_child_target_response(response, candidates)
         else:
-            generated_idol = choose_wild_child_idol(candidates)
+            generated_idol = await engine.generate_ai_wild_child_idol(wild_child, candidates)
+            if generated_idol is None:
+                return
             validation = validate_automatic_payload(
                 engine,
                 wild_child.seat,
@@ -152,8 +154,8 @@ async def run_wild_child_action(engine: Any) -> None:
                 return
             requested_idol = validation.payload.get("target")
     else:
-        if not wild_child.is_human:
-            idol = choose_wild_child_idol(candidates)
+        if not wild_child.initial_is_human:
+            idol = await engine.generate_ai_wild_child_idol(wild_child, candidates)
             engine.add_phantom_action(
                 "野孩子",
                 wild_child.seat,
@@ -163,7 +165,7 @@ async def run_wild_child_action(engine: Any) -> None:
                 engine.night_count,
             )
         else:
-            await resumable_sleep(engine, random.uniform(2.0, 4.0))
+            await resumable_sleep(engine, random.uniform(5.0, 30.0))
         return
 
     await wait_if_paused_or_ended(engine)

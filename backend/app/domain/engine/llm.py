@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import random
 from typing import Dict, List, Optional
 
 from app.services.llm_client import LLMError, LLMRequestAbortedError, LLMResult, split_instructions
@@ -23,6 +22,8 @@ from app.domain.day_ai import (
     parse_ai_vote_response,
     SpeechGeneration,
 )
+from app.domain.special_roles import choose_cupid_pair, choose_wild_child_idol
+from app.services.prompt_repo import render
 from app.domain.night.ai import (
     build_beauty_messages,
     build_fox_target_messages,
@@ -147,6 +148,54 @@ class _LLMMixin:
 
 
 class _AIGeneratorsMixin:
+    async def generate_ai_cupid_pair(self, cupid: Player, candidates: List[int]) -> List[int]:
+        if len(candidates) < 2:
+            return []
+        system, user, params = render(
+            "first_night.cupid.pair",
+            {"seat": cupid.seat, "candidates": candidates},
+        )
+        messages = build_llm_messages_with_params(self.build_system_prompt(cupid) + "\n" + system, user, params)
+        response = await self.call_llm(cupid, messages, cache_namespace="first-night-cupid")
+        try:
+            body = json.loads(response[response.index("{"):response.rindex("}") + 1]) if response else {}
+            pair = choose_cupid_pair(candidates, body.get("pair"))
+        except (ValueError, AttributeError, TypeError):
+            pair = []
+        if not pair:
+            self._audit_invalid_ai_action(cupid, response, "first-night-cupid")
+        return pair
+
+    async def generate_ai_wild_child_idol(self, wild_child: Player, candidates: List[int]) -> Optional[int]:
+        if not candidates:
+            return None
+        system, user, params = render(
+            "first_night.wild_child.idol",
+            {"seat": wild_child.seat, "candidates": candidates},
+        )
+        messages = build_llm_messages_with_params(self.build_system_prompt(wild_child) + "\n" + system, user, params)
+        response = await self.call_llm(wild_child, messages, cache_namespace="first-night-wild-child")
+        target = choose_wild_child_idol(candidates, parse_ai_vote_response(response, candidates))
+        if target is None:
+            self._audit_invalid_ai_action(wild_child, response, "first-night-wild-child")
+        return target
+
+    def _audit_invalid_ai_action(self, player: Player, response: Optional[str], namespace: str) -> None:
+        reason = "llm_unavailable" if response is None else "invalid_llm_output"
+        self.add_log(
+            "ai_action_abstain",
+            f"seat={player.seat} ns={namespace} reason={reason}",
+            seat=player.seat,
+            audience=LogAudienceType.GOD,
+            meta={"seat": player.seat, "cache_namespace": namespace, "reason": reason},
+        )
+
+    def _resolve_ai_target(self, player: Player, response: Optional[str], candidates: List[int], namespace: str) -> Optional[int]:
+        target = parse_night_target_response(response, candidates)
+        if target is None:
+            self._audit_invalid_ai_action(player, response, namespace)
+        return target
+
     async def generate_ai_guard_action(self, guard: Player, candidates: List[int]) -> Optional[int]:
         """AI守卫决策"""
         if not candidates:
@@ -161,8 +210,7 @@ class _AIGeneratorsMixin:
             objective.description,
         )
         response = await self.call_llm(guard, messages, cache_namespace="night-guard")
-        target = parse_night_target_response(response, candidates)
-        return target if target is not None else random.choice(candidates)
+        return self._resolve_ai_target(guard, response, candidates, "night-guard")
 
     async def generate_ai_wolf_action(self, wolves: List[Player], candidates: List[int]) -> Optional[int]:
         """生成 wolves[0] 的独立狼刀意向；无有效模型结果时返回无意见。"""
@@ -182,8 +230,7 @@ class _AIGeneratorsMixin:
             objective.description,
         )
         response = await self.call_llm(leader, messages, cache_namespace="night-wolf")
-        target = parse_night_target_response(response, candidates)
-        return target
+        return self._resolve_ai_target(leader, response, candidates, "night-wolf")
 
     async def generate_ai_seer_action(self, seer: Player, candidates: List[int]) -> Optional[int]:
         """AI预言家决策"""
@@ -198,8 +245,7 @@ class _AIGeneratorsMixin:
             objective.description,
         )
         response = await self.call_llm(seer, messages, cache_namespace="night-seer")
-        target = parse_night_target_response(response, candidates)
-        return target if target is not None else random.choice(candidates)
+        return self._resolve_ai_target(seer, response, candidates, "night-seer")
 
     async def generate_ai_witch_heal(self, witch: Player, victim: int) -> bool:
         """AI女巫决策 - 是否救人"""
@@ -224,6 +270,13 @@ class _AIGeneratorsMixin:
         response = await self.call_llm(witch, messages, cache_namespace="night-witch-heal")
         if response:
             return should_use_heal_response(response)
+        self.add_log(
+            "ai_action_fallback",
+            f"seat={witch.seat} ns=night-witch-heal reason=llm_unavailable",
+            seat=witch.seat,
+            audience=LogAudienceType.GOD,
+            meta={"seat": witch.seat, "cache_namespace": "night-witch-heal", "reason": "llm_unavailable"},
+        )
         return should_witch_heal_fallback(
             self.night_count,
             victim,
@@ -268,8 +321,7 @@ class _AIGeneratorsMixin:
             objective.description,
         )
         response = await self.call_llm(beauty, messages, cache_namespace="night-beauty")
-        target = parse_night_target_response(response, candidates)
-        return target if target is not None else random.choice(candidates)
+        return self._resolve_ai_target(beauty, response, candidates, "night-beauty")
 
     async def generate_ai_fox_action(self, fox: Player, candidates: List[int]) -> Optional[int]:
         """AI 狐狸决策 - 选择今晚嗅探的中心目标。"""
@@ -285,8 +337,7 @@ class _AIGeneratorsMixin:
             objective.description,
         )
         response = await self.call_llm(fox, messages, cache_namespace="night-fox")
-        target = parse_night_target_response(response, candidates)
-        return target if target is not None else random.choice(candidates)
+        return self._resolve_ai_target(fox, response, candidates, "night-fox")
 
     async def generate_ai_hunter_shot(self, hunter: Player, candidates: List[int]) -> Optional[int]:
         """AI 猎人决策 - 死亡时开枪带走谁。"""
@@ -303,8 +354,7 @@ class _AIGeneratorsMixin:
             objective.description,
         )
         response = await self.call_llm(hunter, messages, cache_namespace="hunter-shoot")
-        target = parse_night_target_response(response, candidates)
-        return target if target is not None else random.choice(candidates)
+        return self._resolve_ai_target(hunter, response, candidates, "hunter-shoot")
 
     async def generate_ai_wolf_king_shot(self, wolf_king: Player, candidates: List[int], trigger_cause: str) -> Optional[int]:
         """AI 狼王决策 - 出局时开枪带走谁。"""
@@ -322,8 +372,7 @@ class _AIGeneratorsMixin:
             objective.description,
         )
         response = await self.call_llm(wolf_king, messages, cache_namespace="wolf-king-shoot")
-        target = parse_night_target_response(response, candidates)
-        return target if target is not None else random.choice(candidates)
+        return self._resolve_ai_target(wolf_king, response, candidates, "wolf-king-shoot")
 
     async def generate_ai_white_wolf_explode(self, white_wolf: Player, candidates: List[int]) -> Optional[int]:
         """AI 白狼王决策 - 是否自爆 + 带走目标。返回 None 表示不自爆。"""

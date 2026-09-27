@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import random
 from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -54,7 +53,6 @@ class WolfTeamDecisionProtocol:
         self.candidates = tuple(dict.fromkeys(int(seat) for seat in candidates))
         self.allow_skip = bool(self._rule("wolf_team.allow_skip", True))
         self.human_final_confirm = bool(self._rule("wolf_team.human_final_confirm", True))
-        self.random_fallback = bool(self._rule("wolf_team.random_fallback", False))
         self.decision_rule = str(self._rule("wolf_team.decision_rule", "majority"))
         self.tie_breaker = str(self._rule("wolf_team.tie_breaker", "leader"))
         self.leader = self._select_leader()
@@ -143,14 +141,6 @@ class WolfTeamDecisionProtocol:
         return WolfIntent(wolf.seat, None)
 
     def _fallback_without_opinion(self, intents: Sequence[WolfIntent]) -> WolfTeamDecision:
-        if self.random_fallback and self.candidates:
-            return WolfTeamDecision(
-                random.choice(list(self.candidates)),
-                "random_fallback",
-                self.leader.seat,
-                {},
-                tuple(intents),
-            )
         return WolfTeamDecision(None, "no_valid_opinion", self.leader.seat, {}, tuple(intents))
 
     def _aggregate(self, intents: Sequence[WolfIntent]) -> WolfTeamDecision:

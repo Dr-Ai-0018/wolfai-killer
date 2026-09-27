@@ -1,5 +1,4 @@
 import pathlib
-import random
 import sys
 import unittest
 
@@ -27,21 +26,13 @@ from app.domain.special_roles import (
 
 
 class GameSpecialRolesTests(unittest.TestCase):
-    def test_choose_cupid_pair_accepts_valid_pair_and_repairs_invalid_one(self):
+    def test_choose_cupid_pair_accepts_valid_pair_and_rejects_invalid_one(self):
         self.assertEqual(choose_cupid_pair([1, 2, 3], [1, 3]), [1, 3])
+        self.assertEqual(choose_cupid_pair([1, 2, 3], [1, 1]), [])
 
-        random.seed(5)
-        repaired = choose_cupid_pair([1, 2, 3], [1, 1])
-        self.assertEqual(len(repaired), 2)
-        self.assertNotEqual(repaired[0], repaired[1])
-        self.assertTrue(all(seat in [1, 2, 3] for seat in repaired))
-
-    def test_choose_wild_child_idol_accepts_valid_target_and_repairs_invalid_one(self):
+    def test_choose_wild_child_idol_accepts_valid_target_and_rejects_invalid_one(self):
         self.assertEqual(choose_wild_child_idol([2, 3, 4], 3), 3)
-
-        random.seed(6)
-        repaired = choose_wild_child_idol([2, 3, 4], 9)
-        self.assertIn(repaired, {2, 3, 4})
+        self.assertIsNone(choose_wild_child_idol([2, 3, 4], 9))
 
     def test_apply_helpers_write_player_relationships(self):
         players = {

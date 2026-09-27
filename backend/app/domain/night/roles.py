@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import random
 from typing import Any, List, Optional
 
 from app.domain.catalog import Camp, Role
@@ -28,7 +27,7 @@ from app.domain.night.actions import (
     parse_human_target_response,
     parse_human_witch_heal_response,
 )
-from app.domain.phantom import pick_random_candidate, run_phantom_role_action
+from app.domain.phantom import run_phantom_role_action
 from app.domain.action_pipeline import validate_automatic_payload
 from app.domain.log_audience import private_audience_with_god
 from app.domain.wolf_team import WolfTeamDecisionProtocol
@@ -139,7 +138,7 @@ async def run_beauty_action(engine: Any) -> None:
             seat for seat in engine.get_alive_seats()
             if seat != beauty.seat and seat != beauty.charm_target
         ]
-        phantom_target = pick_random_candidate(candidates)
+        phantom_target = await engine.generate_ai_beauty_action(beauty, candidates)
         if phantom_target:
             engine.add_phantom_action(
                 "狼美人",
@@ -200,7 +199,7 @@ async def run_fox_action(engine: Any) -> None:
         if not fox.fox_power_active:
             return
         candidates = engine.get_alive_seats()
-        phantom_target = pick_random_candidate(candidates)
+        phantom_target = await engine.generate_ai_fox_action(fox, candidates)
         if phantom_target:
             engine.add_phantom_action("狐狸", fox.seat, "fox", phantom_target, build_fox_phantom_summary(phantom_target), engine.night_count)
 

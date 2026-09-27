@@ -3,6 +3,7 @@ import importlib.util
 import pathlib
 import sys
 import unittest
+from unittest.mock import AsyncMock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -371,12 +372,8 @@ class ExtensionRoleTests(unittest.IsolatedAsyncioTestCase):
             5: Player(seat=5, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
         }
 
-        original_choice = __import__("random").choice
-        __import__("random").choice = lambda options: 2
-        try:
-            await engine.fox_action_with_phantom()
-        finally:
-            __import__("random").choice = original_choice
+        engine.call_llm = AsyncMock(return_value="2")
+        await engine.fox_action_with_phantom()
 
         self.assertEqual(engine.players[1].fox_checks[2], "没有狼人")
         self.assertFalse(engine.players[1].fox_power_active)
@@ -674,12 +671,8 @@ class ExtensionRoleTests(unittest.IsolatedAsyncioTestCase):
         }
         engine.night_count = 2
 
-        original_choice = __import__("random").choice
-        __import__("random").choice = lambda options: options[0]
-        try:
-            await engine.beauty_action()
-        finally:
-            __import__("random").choice = original_choice
+        engine.call_llm = AsyncMock(return_value="3")
+        await engine.beauty_action()
 
         self.assertNotEqual(engine.players[1].charm_target, 2)
         self.assertIn(engine.players[1].charm_target, {3, 4})

@@ -1,7 +1,6 @@
 import pathlib
 import sys
 import unittest
-from unittest.mock import patch
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -27,6 +26,8 @@ class FirstNightEngineStub:
         self.responses = {}
         self.automatic_action_sequence = 0
         self.config = {}
+        self.ai_pair = []
+        self.ai_idol = None
 
     def get_player_by_role_any(self, role):
         for player in self.players.values():
@@ -39,6 +40,12 @@ class FirstNightEngineStub:
 
     async def wait_for_human(self, seat, action_type, options):
         return self.responses.get((seat, action_type))
+
+    async def generate_ai_cupid_pair(self, _cupid, _candidates):
+        return self.ai_pair
+
+    async def generate_ai_wild_child_idol(self, _wild_child, _candidates):
+        return self.ai_idol
 
     def add_log(self, log_type, content, seat=None, is_public=True, meta=None, audience=None):
         if audience is not None:
@@ -112,6 +119,7 @@ class GameFirstNightTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_run_cupid_action_records_dead_ai_phantom_decision(self):
         engine = FirstNightEngineStub()
+        engine.ai_pair = [2, 3]
         engine.players = {
             1: Player(seat=1, role=Role.CUPID, camp=Camp.GOOD, is_human=False, alive=False),
             2: Player(seat=2, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
@@ -176,6 +184,7 @@ class GameFirstNightTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_run_cupid_action_validates_ai_pair_before_applying(self):
         engine = FirstNightEngineStub()
+        engine.ai_pair = [2, 3]
         engine.players = {
             1: Player(seat=1, role=Role.CUPID, camp=Camp.GOOD, is_human=False),
             2: Player(seat=2, role=Role.VILLAGER, camp=Camp.GOOD, is_human=False),
@@ -238,8 +247,8 @@ class GameFirstNightTests(unittest.IsolatedAsyncioTestCase):
             3: Player(seat=3, role=Role.WOLF, camp=Camp.WOLF, is_human=False),
         }
 
-        with patch("app.domain.first_night.choose_wild_child_idol", return_value=99):
-            await run_wild_child_action(engine)
+        engine.ai_idol = 99
+        await run_wild_child_action(engine)
 
         self.assertIsNone(engine.players[4].idol)
         rejection = next(log for log in engine.logs if log["type"] == "action_rejected")

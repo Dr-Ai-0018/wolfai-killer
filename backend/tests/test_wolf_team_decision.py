@@ -1,7 +1,6 @@
 import pathlib
 import sys
 import unittest
-from unittest.mock import patch
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -85,7 +84,6 @@ class WolfTeamDecisionTests(unittest.IsolatedAsyncioTestCase):
                 "leader_policy": "lowest_seat",
                 "human_final_confirm": True,
                 "allow_skip": True,
-                "random_fallback": False,
             },
         )
 
@@ -197,7 +195,7 @@ class WolfTeamDecisionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(decision.target, 5)
         self.assertEqual(decision.resolution, "leader_decision")
 
-    async def test_no_valid_opinion_defaults_to_no_kill_and_random_requires_opt_in(self):
+    async def test_no_valid_opinion_never_invents_a_kill_target(self):
         engine = WolfProtocolEngineStub([wolf(1), wolf(2)])
         decision = await WolfTeamDecisionProtocol(engine, engine.get_alive_wolves(), [4, 5]).decide()
         self.assertIsNone(decision.target)
@@ -207,14 +205,13 @@ class WolfTeamDecisionTests(unittest.IsolatedAsyncioTestCase):
             [wolf(1), wolf(2)],
             rules={"random_fallback": True},
         )
-        with patch("app.domain.wolf_team.random.choice", return_value=5):
-            random_decision = await WolfTeamDecisionProtocol(
-                random_engine,
-                random_engine.get_alive_wolves(),
-                [4, 5],
-            ).decide()
-        self.assertEqual(random_decision.target, 5)
-        self.assertEqual(random_decision.resolution, "random_fallback")
+        random_decision = await WolfTeamDecisionProtocol(
+            random_engine,
+            random_engine.get_alive_wolves(),
+            [4, 5],
+        ).decide()
+        self.assertIsNone(random_decision.target)
+        self.assertEqual(random_decision.resolution, "no_valid_opinion")
 
     async def test_run_wolf_action_records_private_no_kill_decision(self):
         engine = WolfProtocolEngineStub([wolf(1), wolf(2)])

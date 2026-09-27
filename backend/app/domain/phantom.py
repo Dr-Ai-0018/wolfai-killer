@@ -3,7 +3,7 @@
 """
 
 import random
-from typing import Any, Awaitable, Callable, Optional, Sequence, Tuple
+from typing import Any, Awaitable, Callable, Tuple
 
 from app.domain.cancellation import resumable_sleep
 
@@ -52,8 +52,3 @@ async def run_phantom_role_action(
 
     await run_dead_ai_phantom()
     return True
-
-
-def pick_random_candidate(candidates: Sequence[int]) -> Optional[int]:
-    """从候选列表中随机选取一个目标。"""
-    return random.choice(list(candidates)) if candidates else None

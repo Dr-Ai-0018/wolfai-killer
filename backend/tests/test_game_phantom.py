@@ -8,7 +8,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.domain.phantom import pick_random_candidate, run_phantom_role_action
+from app.domain.phantom import run_phantom_role_action
 from app.domain.catalog import Camp, Role
 from app.domain.engine.controller import Controller
 from app.domain.engine import GameEngine, GamePhase, Player
@@ -89,9 +89,6 @@ class GamePhantomTests(unittest.IsolatedAsyncioTestCase):
             exists = await run_phantom_role_action(engine, DummyRolePlayer(alive=False, is_human=True), (1.0, 2.0), live_action, dead_ai_action)
             self.assertTrue(exists)
             self.assertEqual(calls, ["live", "dead_ai"])
-
-    def test_pick_random_candidate_returns_none_for_empty_candidates(self):
-        self.assertIsNone(pick_random_candidate([]))
 
     async def test_run_phantom_role_action_can_execute_dead_ai_side_effects(self):
         state = {"summary": None}

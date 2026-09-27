@@ -2,7 +2,6 @@
 首夜特殊角色辅助逻辑。
 """
 
-import random
 from typing import Any, Dict, List, Optional
 
 
@@ -10,23 +9,21 @@ def choose_cupid_pair(
     candidates: List[int],
     requested_pair: Optional[List[int]] = None,
 ) -> List[int]:
-    """规范化丘比特配对结果，不合法时回退到随机有效配对。"""
+    """只接受合法配对，模型输出无效时不代其掷骰子。"""
     pair = list(requested_pair or [])
-    if len(pair) == 2 and pair[0] != pair[1] and all(seat in candidates for seat in pair):
+    if len(pair) == 2 and all(type(seat) is int for seat in pair) and pair[0] != pair[1] and all(seat in candidates for seat in pair):
         return pair
-
-    available = list(candidates)
-    return random.sample(available, 2) if len(available) >= 2 else []
+    return []
 
 
 def choose_wild_child_idol(
     candidates: List[int],
     requested_target: Optional[int] = None,
 ) -> Optional[int]:
-    """规范化野孩子榜样选择，不合法时回退到随机有效目标。"""
-    if requested_target in candidates:
+    """只接受合法榜样，模型输出无效时不代其掷骰子。"""
+    if type(requested_target) is int and requested_target in candidates:
         return requested_target
-    return random.choice(candidates) if candidates else None
+    return None
 
 
 def parse_cupid_pair_response(response: Optional[Dict[str, Any]], candidates: List[int]) -> Optional[List[int]]:

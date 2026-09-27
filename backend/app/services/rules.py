@@ -39,7 +39,6 @@ DEFAULT_RULES: Dict[str, Any] = {
         "leader_policy": "lowest_seat",
         "human_final_confirm": True,
         "allow_skip": True,
-        "random_fallback": False,
     },
     "beauty_chain_causes": ["vote", "hunter_shot", "wolf_king_shot"],
     "wolf_king_shoot_causes": ["vote", "wolf_kill", "hunter_shot", "wolf_king_shot", "white_wolf_explode"],

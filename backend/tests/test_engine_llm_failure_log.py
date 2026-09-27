@@ -36,6 +36,36 @@ def _build_engine() -> GameEngine:
 
 
 class EngineLLMFailureLogTests(unittest.TestCase):
+    def test_first_night_ai_choices_use_model_output_and_invalid_choice_is_audited(self):
+        engine = _build_engine()
+        engine.players[1].role = Role.CUPID
+        engine.call_llm = AsyncMock(side_effect=['{"pair": [2, 3]}', '{"target": 9}'])
+
+        pair = asyncio.run(engine.generate_ai_cupid_pair(engine.players[1], [1, 2, 3]))
+        engine.players[1].role = Role.WILD_CHILD
+        idol = asyncio.run(engine.generate_ai_wild_child_idol(engine.players[1], [2, 3]))
+
+        self.assertEqual(pair, [2, 3])
+        self.assertIsNone(idol)
+        self.assertEqual(engine.call_llm.await_count, 2)
+        audit = next(log for log in engine.logs if log["type"] == "ai_action_abstain")
+        self.assertEqual(audit["meta"]["cache_namespace"], "first-night-wild-child")
+
+    def test_guard_without_model_target_does_not_randomly_protect_a_seat(self):
+        engine = _build_engine()
+        engine.players[1].role = Role.GUARD
+        engine.players[2] = Player(seat=2, role=Role.VILLAGER, camp=Camp.GOOD,
+                                   is_human=False, model_name="gpt-test",
+                                   personality=PERSONALITIES[1])
+        engine.call_llm = AsyncMock(return_value=None)
+
+        target = asyncio.run(engine.generate_ai_guard_action(engine.players[1], [1, 2]))
+
+        self.assertIsNone(target)
+        audit = next(log for log in engine.logs if log["type"] == "ai_action_abstain")
+        self.assertEqual(audit["meta"]["cache_namespace"], "night-guard")
+        self.assertEqual(audit["audience"], [{"type": "god"}])
+
     def test_invalid_ai_vote_abstains_with_god_only_audit(self):
         engine = _build_engine()
         engine.players[2] = Player(seat=2, role=Role.VILLAGER, camp=Camp.GOOD,
