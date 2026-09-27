@@ -76,7 +76,7 @@ class _ActionsMixin:
         )
         return await self.settle_elimination_events([event])
 
-    async def scapegoat_choose_voters(self, scapegoat_seat: int) -> list[int]:
+    async def scapegoat_choose_voters(self, scapegoat_seat: int, *, was_human: Optional[bool] = None) -> list[int]:
         scapegoat = self.players[scapegoat_seat]
         alive_others = [seat for seat in self.get_alive_seats() if seat != scapegoat_seat]
         allowed: list[int] = []
@@ -86,7 +86,8 @@ class _ActionsMixin:
             self.restricted_voters_next_day = set()
             return []
 
-        if scapegoat.is_human:
+        is_human_controller = scapegoat.is_human if was_human is None else was_human
+        if is_human_controller:
             response = await self.wait_for_human(scapegoat_seat, "scapegoat", {
                 "candidates": alive_others,
                 "message": "你是替罪羊，请选择下一天仍然保有投票权的玩家（可多选）",

@@ -51,7 +51,7 @@ class ActionValidationResult:
 
 
 _HUMAN_SOURCES = {ActionSource.HUMAN_WS, ActionSource.HUMAN_REST}
-_DEAD_ACTOR_ACTIONS = {"hunter", "wolf_king", "scapegoat"}
+_DEAD_ACTOR_ACTIONS = {"hunter", "wolf_king", "scapegoat", "last_words"}
 _REQUIRED_TARGET_ACTIONS = {
     "guard",
     "seer",
@@ -76,6 +76,7 @@ _AUTOMATIC_ACTION_PHASES = {
     "wolf_king": {"night", "day", "vote"},
     "white_wolf_explode": "day",
     "speech": "day",
+    "last_words": "vote",
     "vote": "vote",
     "scapegoat": "vote",
 }
@@ -182,8 +183,8 @@ def _validate_payload(
         if not bool(options.get("allow_skip", False)):
             return _reject("skip_not_allowed", "当前规则不允许狼队主动空刀")
         return ActionValidationResult(True, "ok", payload={"skip": True})
-    if action_type == "speech":
-        if payload.get("self_explode") is True:
+    if action_type in {"speech", "last_words"}:
+        if action_type == "speech" and payload.get("self_explode") is True:
             target = _coerce_seat(payload.get("target"))
             if target is None or not _is_candidate_allowed(options, target, "self_explode_candidates"):
                 return _reject("target_not_allowed", "白狼王自爆目标无效")
@@ -312,7 +313,7 @@ def _automatic_action_options(engine: Any, action: GameAction, player: Any) -> A
         candidates = [seat for seat in engine.get_alive_seats() if seat != action.actor_seat]
         return ActionValidationResult(True, "ok", payload={"candidates": candidates})
 
-    if action.action_type == "speech":
+    if action.action_type in {"speech", "last_words"}:
         return ActionValidationResult(True, "ok", payload={})
 
     if action.action_type == "vote":
@@ -370,9 +371,16 @@ def validate_action(engine: Any, action: GameAction) -> ActionValidationResult:
     if isinstance(players, Mapping) and player is None:
         return _reject("actor_not_found", "行动座位不存在")
     if player is not None:
+        if action.action_type == "last_words" and bool(getattr(player, "alive", True)):
+            return _reject("actor_alive", "只有被投票出局的玩家可以留遗言")
         if not bool(getattr(player, "alive", True)) and action.action_type not in _DEAD_ACTOR_ACTIONS:
             return _reject("actor_dead", "死亡玩家不能提交该行动")
-        if action.source in _HUMAN_SOURCES and hasattr(player, "is_human") and not player.is_human:
+        is_dead_speaker = (
+            action.action_type in {"last_words", "scapegoat"}
+            and not player.alive
+            and getattr(getattr(player, "controller", None), "value", None) == "observer_dead"
+        )
+        if action.source in _HUMAN_SOURCES and hasattr(player, "is_human") and not (player.is_human or is_dead_speaker):
             return _reject("actor_not_human", "该座位当前不由真人控制")
         if action.source == ActionSource.AI and hasattr(player, "is_human") and player.is_human:
             return _reject("actor_not_ai", "真人控制的座位不能伪装成 AI 行动")

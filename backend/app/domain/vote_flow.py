@@ -24,6 +24,8 @@ from app.domain.vote import (
     resolve_vote_round,
 )
 from app.domain.action_pipeline import validate_automatic_payload
+from app.domain.day import resolve_human_speech
+from app.domain.day_ai import SpeechGeneration
 
 
 async def collect_vote_round(engine: Any, candidates_override: Optional[List[int]] = None) -> Tuple[Dict[int, int], Dict[int, int]]:
@@ -96,6 +98,7 @@ async def resolve_vote_outcome(engine: Any, votes: Dict[int, int], last_voter_by
     if not resolution.is_tie:
         eliminated = resolution.eliminated_seat
         assert eliminated is not None
+        was_human = engine.players[eliminated].is_human
         eliminated_chain = await engine.eliminate_player(
             eliminated,
             "vote",
@@ -106,6 +109,8 @@ async def resolve_vote_outcome(engine: Any, votes: Dict[int, int], last_voter_by
         else:
             payload = build_vote_result_log(resolution)
         engine.add_log(payload["type"], payload["content"], meta=payload["meta"])
+        if eliminated in eliminated_chain:
+            await run_voted_last_words(engine, eliminated, was_human)
         return
 
     tie_resolution = engine.get_rule("vote.tie_resolution", "scapegoat_or_skip") if hasattr(engine, "get_rule") else "scapegoat_or_skip"
@@ -120,6 +125,7 @@ async def resolve_vote_outcome(engine: Any, votes: Dict[int, int], last_voter_by
             if not revote_resolution.is_tie:
                 eliminated = revote_resolution.eliminated_seat
                 assert eliminated is not None
+                was_human = engine.players[eliminated].is_human
                 eliminated_chain = await engine.eliminate_player(
                     eliminated,
                     "vote",
@@ -127,6 +133,8 @@ async def resolve_vote_outcome(engine: Any, votes: Dict[int, int], last_voter_by
                 )
                 payload = build_vote_eliminate_log(revote_resolution, eliminated_chain) if eliminated_chain else build_vote_result_log(revote_resolution)
                 engine.add_log(payload["type"], payload["content"], meta=payload["meta"])
+                if eliminated in eliminated_chain:
+                    await run_voted_last_words(engine, eliminated, was_human)
                 return
             current_resolution = revote_resolution
         payload = build_vote_tie_log(current_resolution)
@@ -136,14 +144,45 @@ async def resolve_vote_outcome(engine: Any, votes: Dict[int, int], last_voter_by
     scapegoat = engine.get_player_by_role(Role.SCAPEGOAT)
     if scapegoat:
         scapegoat_seat = scapegoat.seat
+        was_human = scapegoat.is_human
         eliminated_chain = await engine.eliminate_player(
             scapegoat_seat,
             "scapegoat",
             allow_hunter=False,
             context={"tie_targets": list(resolution.top_targets)},
         )
-        await engine.scapegoat_choose_voters(scapegoat_seat)
+        await engine.scapegoat_choose_voters(scapegoat_seat, was_human=was_human)
         payload = build_scapegoat_tie_log(resolution, scapegoat_seat, eliminated_chain)
     else:
         payload = build_vote_tie_log(resolution)
     engine.add_log(payload["type"], payload["content"], meta=payload["meta"])
+    if scapegoat and scapegoat_seat in eliminated_chain:
+        await run_voted_last_words(engine, scapegoat_seat, was_human, cause="scapegoat")
+
+
+async def run_voted_last_words(engine: Any, seat: int, was_human: bool, *, cause: str = "vote") -> None:
+    """The directly voted player speaks once after death skills, before night."""
+    await wait_if_paused_or_ended(engine)
+    if getattr(engine, "angel_victory_seat", None) == seat:
+        return
+    if was_human:
+        response = await engine.wait_for_human(
+            seat, "last_words", {
+                "message": "你因平票替死，请留下遗言" if cause == "scapegoat" else "你被公投出局，请留下遗言",
+                "timeout": 60,
+            }, timeout=60,
+        )
+        content = resolve_human_speech(response) if response else "（未留遗言）"
+        generation_meta = {"speaker_kind": "human"}
+    else:
+        generated = await engine.generate_ai_last_words(engine.players[seat])
+        if isinstance(generated, SpeechGeneration):
+            content = generated.content
+            generation_meta = generated.to_log_meta()
+        else:
+            content = str(generated)
+            generation_meta = {"speaker_kind": "ai"}
+        validation = validate_automatic_payload(engine, seat, "last_words", {"content": content})
+        content = validation.payload.get("content") if validation else "（未留遗言）"
+    engine.add_log("last_words", content, seat=seat, meta={"cause": cause, **generation_meta})
+    await engine.emit_state()

@@ -18,6 +18,8 @@ from app.domain.action_pipeline import (
 )
 from app.domain.catalog import Camp, Role
 from app.domain.log_audience import normalize_log_audience
+from app.domain.engine import Player
+from app.domain.engine.controller import Controller
 
 
 class DummyPhase:
@@ -101,6 +103,24 @@ def make_action(engine, **overrides):
 
 
 class ActionPipelineTests(unittest.TestCase):
+    def test_voted_original_human_can_leave_last_words_after_entering_afterlife(self):
+        engine = DummyEngine("last_words", {"message": "请留下遗言"})
+        speaker = Player(seat=3, role=Role.VILLAGER, camp=Camp.GOOD, is_human=True, alive=False)
+        speaker.controller = Controller.OBSERVER_DEAD
+        engine.players[3] = speaker
+        result = validate_action(engine, make_action(engine, payload={"content": "请回看票型"}))
+        self.assertTrue(result)
+        self.assertEqual(result.payload["content"], "请回看票型")
+        self.assertEqual(validate_action(engine, make_action(engine, payload={"self_explode": True})).code, "content_required")
+
+    def test_dead_human_scapegoat_can_choose_voters_after_afterlife_transition(self):
+        engine = DummyEngine("scapegoat", {"candidates": [5, 6]})
+        player = Player(seat=3, role=Role.SCAPEGOAT, camp=Camp.GOOD, is_human=True, alive=False)
+        player.controller = Controller.OBSERVER_DEAD
+        engine.players[3] = player
+        result = validate_action(engine, make_action(engine, payload={"allowed_voters": [5]}))
+        self.assertTrue(result)
+
     def test_accepts_valid_target_and_normalizes_numeric_string(self):
         engine = DummyEngine()
 

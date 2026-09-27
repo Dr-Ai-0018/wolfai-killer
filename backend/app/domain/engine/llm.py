@@ -416,6 +416,25 @@ class _AIGeneratorsMixin:
             degraded_reason=degraded_reason,
         )
 
+    async def generate_ai_last_words(self, player: Player) -> SpeechGeneration:
+        """Generate a voted player's final statement with an audited fallback."""
+        messages = build_llm_messages(
+            self.build_system_prompt(player),
+            f"你是{player.seat}号，刚因白天投票结算出局。根据公开局势和自身身份，留一段不超过80字的遗言。"
+            "只说此刻已发生的事；不要要求已经发过言的人稍后回应，也不要编造查验或技能结果。\n"
+            f"局势：{self.build_context_for_player(player)}",
+        )
+        response = await self.call_llm(player, messages, cache_namespace="vote-last-words")
+        content = normalize_ai_speech(response, max_chars=80)
+        if content:
+            return SpeechGeneration(content=content)
+        return SpeechGeneration(
+            content="我的票型和发言都在场上，留给大家回看。",
+            source="fallback_template",
+            degraded=True,
+            degraded_reason="llm_unavailable" if response is None else "invalid_llm_output",
+        )
+
     async def generate_ai_vote(self, player: Player, candidates: List[int], current_votes: Dict[int, int]) -> Optional[int]:
         """AI玩家投票决策 - 使用LLM"""
         candidates = self.get_ai_hostile_candidates(player, candidates)

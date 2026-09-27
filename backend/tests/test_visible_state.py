@@ -9,6 +9,7 @@ if str(ROOT) not in sys.path:
 
 from app.domain.catalog import Camp, Role
 from app.domain.engine import GameEngine, GamePhase, Player
+from app.domain.engine.controller import Controller
 from app.domain.log_audience import audience_scope
 from app.services.visible_state import (
     build_private_player_view,
@@ -53,6 +54,24 @@ def make_engine() -> GameEngine:
 
 
 class VisibleStateTests(unittest.IsolatedAsyncioTestCase):
+    def test_afterlife_seat_recovers_only_its_own_last_words_pending_action(self):
+        engine = make_engine()
+        engine.phase = GamePhase.VOTE
+        engine.players[1].alive = False
+        engine.players[1].controller = Controller.OBSERVER_DEAD
+        engine.observer_dead_seats.add(1)
+        engine.human_action_type = "last_words"
+        engine.human_action_options = {"message": "请留遗言"}
+        engine.human_action_phase_id = "vote:1:2:last_words:8"
+        own = build_visible_state_for_seat(engine, 1)
+        other = build_visible_state_for_seat(engine, 2)
+        self.assertEqual(own["human_action_type"], "last_words")
+        self.assertEqual(own["human_action_phase_id"], "vote:1:2:last_words:8")
+        self.assertIsNone(other["human_action_type"])
+        engine.human_action_type = "scapegoat"
+        engine.human_action_options = {"candidates": [2]}
+        self.assertEqual(build_visible_state_for_seat(engine, 1)["human_action_type"], "scapegoat")
+
     def test_public_observer_does_not_receive_pending_details_or_private_logs(self):
         state = build_visible_state_for_seat(make_engine(), None)
 

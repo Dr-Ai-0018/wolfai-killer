@@ -24,6 +24,7 @@ class VoteFlowEngineStub:
         self.ai_votes = {}
         self.eliminate_calls = []
         self.scapegoat_choices = []
+        self.scapegoat_was_human = None
         self.state_emits = 0
         self.rules = {"vote": {"tie_resolution": "scapegoat_or_skip", "revote_max_rounds": 2}}
         self.config = {"rules": self.rules}
@@ -56,7 +57,9 @@ class VoteFlowEngineStub:
     async def emit_state(self):
         self.state_emits += 1
 
-    async def wait_for_human(self, seat, action_type, options):
+    async def wait_for_human(self, seat, action_type, options, timeout=120):
+        if action_type == "last_words":
+            return {"content": f"{seat}号的遗言"}
         if self.vote_rounds and action_type == "vote":
             return {"target": self.vote_rounds[0].get(seat)}
         return {"target": self.human_votes.get(seat)}
@@ -68,6 +71,9 @@ class VoteFlowEngineStub:
                 self.vote_rounds.pop(0)
             return value
         return self.ai_votes.get(player.seat)
+
+    async def generate_ai_last_words(self, player):
+        return f"{player.seat}号的遗言"
 
     async def eliminate_player(self, seat, cause, allow_hunter=True, context=None):
         self.eliminate_calls.append(
@@ -82,8 +88,9 @@ class VoteFlowEngineStub:
                 return player
         return None
 
-    async def scapegoat_choose_voters(self, scapegoat_seat):
+    async def scapegoat_choose_voters(self, scapegoat_seat, *, was_human=None):
         self.scapegoat_choices.append(scapegoat_seat)
+        self.scapegoat_was_human = was_human
         self.restricted_voters_next_day = {2, 3}
         self.players[scapegoat_seat].scapegoat_allow_voters = [2, 3]
         self.add_log(
@@ -141,6 +148,7 @@ class GameVoteFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(engine.eliminate_calls[0]["seat"], 2)
         self.assertEqual(engine.eliminate_calls[0]["context"], {"last_voter": 3})
         self.assertTrue(any(log["type"] == "eliminate" for log in engine.logs))
+        self.assertEqual([log["content"] for log in engine.logs if log["type"] == "last_words"], ["2号的遗言"])
 
     async def test_collect_vote_round_can_forbid_lovers_voting_each_other(self):
         engine = VoteFlowEngineStub()
@@ -172,6 +180,8 @@ class GameVoteFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(engine.eliminate_calls[0]["cause"], "scapegoat")
         self.assertEqual(engine.eliminate_calls[0]["context"], {"tie_targets": [3, 2]})
         self.assertEqual(engine.scapegoat_choices, [1])
+        self.assertTrue(engine.scapegoat_was_human)
+        self.assertEqual([log["content"] for log in engine.logs if log["type"] == "last_words"], ["1号的遗言"])
         self.assertTrue(any(log["type"] == "scapegoat_choice" for log in engine.logs))
         self.assertTrue(any("替罪羊替死出局" in log["content"] for log in engine.logs))
 

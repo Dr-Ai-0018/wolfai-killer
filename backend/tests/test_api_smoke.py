@@ -607,6 +607,7 @@ class ApiSmokeTests(unittest.TestCase):
         original_wolf = engine.generate_ai_wolf_action
         original_seer = engine.generate_ai_seer_action
         original_speech = engine.generate_ai_speech
+        original_last_words = engine.generate_ai_last_words
         original_vote = engine.generate_ai_vote
 
         async def fast_sleep(_seconds):
@@ -642,11 +643,15 @@ class ApiSmokeTests(unittest.TestCase):
             wolf_targets = [seat for seat in candidates if engine.players[seat].camp == GAME_ENGINE_MODULE.Camp.WOLF]
             return wolf_targets[0] if wolf_targets else candidates[0]
 
+        async def fake_last_words(player):
+            return f"{player.seat}号已出局，请回看票型。"
+
         GAME_ENGINE_MODULE.asyncio.sleep = fast_sleep
         cancellation_module.asyncio.sleep = fast_sleep
         engine.generate_ai_wolf_action = fake_wolf_action
         engine.generate_ai_seer_action = fake_seer_action
         engine.generate_ai_speech = fake_speech
+        engine.generate_ai_last_words = fake_last_words
         engine.generate_ai_vote = fake_vote
 
         try:
@@ -684,6 +689,7 @@ class ApiSmokeTests(unittest.TestCase):
             engine.generate_ai_wolf_action = original_wolf
             engine.generate_ai_seer_action = original_seer
             engine.generate_ai_speech = original_speech
+            engine.generate_ai_last_words = original_last_words
             engine.generate_ai_vote = original_vote
 
 
