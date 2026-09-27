@@ -143,6 +143,16 @@ def build_context_for_player(
         f"这是第 {day_count} 天 / 第 {night_count} 夜之后的局面。",
         f"当前存活玩家座位号：{sorted(alive_seats)}。",
     ]
+    spoken_seats = [
+        log["seat"] for log in logs
+        if log.get("is_public") and log.get("type") == "speech"
+        and log.get("day") == day_count and log.get("seat") in alive_seats
+    ]
+    remaining_seats = [seat for seat in sorted(alive_seats) if seat > player.seat]
+    lines.append(f"本轮发言按存活座位号从小到大进行，现在轮到{player.seat}号。")
+    lines.append(f"本轮已经发言的座位：{spoken_seats or '无'}；你之后尚未发言的座位：{remaining_seats or '无'}。")
+    lines.append("已经发言的人本轮不会再回应；可以评价其刚才的话，但不要让其稍后再发言。")
+    lines.append("不用重复报自己的座位号；提出怀疑时给出自己的依据，不要只复述前面玩家的怀疑。")
 
     recent_deaths = [log for log in logs[-10:] if log["type"] == "death"]
     if recent_deaths:

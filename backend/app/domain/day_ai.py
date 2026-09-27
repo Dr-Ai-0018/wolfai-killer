@@ -130,6 +130,8 @@ def normalize_ai_speech(response: Optional[str], max_chars: int = 96) -> Optiona
 
     speech = re.sub(r"^\s*[\-*\d]+[、.)]\s*", "", response.strip())
     speech = re.sub(r"\s+", " ", speech).strip()
+    # 圆桌已有座位标识；移除模型惯用的空洞报号开场，但保留“我是3号预言家”等有效声明。
+    speech = re.sub(r"^我是\s*\d+\s*号[，,：:]\s*", "", speech)
     if not speech:
         return None
 

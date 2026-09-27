@@ -108,9 +108,15 @@ class GameDayAiTests(unittest.TestCase):
 
         self.assertEqual(
             speech,
-            "我是6号，先说结论我暂时不想冲3号。"
+            "先说结论我暂时不想冲3号。"
             "1号跳预言家但信息还不够，我想再听2号怎么聊。"
             "如果后面有人硬带票我会反踩。",
+        )
+
+    def test_normalize_ai_speech_keeps_meaningful_role_claim(self):
+        self.assertEqual(
+            normalize_ai_speech("我是3号预言家，昨夜查到4号是狼人。"),
+            "我是3号预言家，昨夜查到4号是狼人。",
         )
 
     def test_normalize_ai_speech_truncates_overlong_model_output(self):

@@ -202,7 +202,7 @@ class EngineLLMFailureLogTests(unittest.TestCase):
         result = asyncio.run(engine.generate_ai_speech(engine.players[1]))
 
         self.assertIsInstance(result, SpeechGeneration)
-        self.assertEqual(result.content, "我是1号，先听2号怎么聊。")
+        self.assertEqual(result.content, "先听2号怎么聊。")
         self.assertFalse(result.degraded)
         self.assertEqual(result.to_log_meta()["generation_status"], "normal")
         self.assertEqual(result.to_log_meta()["generation_source"], "llm")

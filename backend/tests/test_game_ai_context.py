@@ -96,6 +96,22 @@ class GameAiContextTests(unittest.TestCase):
         self.assertIn("昨夜死亡的是 4 号", context)
         self.assertIn("当前公开身份声明：预言家：2号", context)
         self.assertIn("【2号发言】我是2号，身份是预言家。", context)
+        self.assertIn("本轮已经发言的座位：[2]", context)
+        self.assertIn("你之后尚未发言的座位：[2, 3]", context)
+        self.assertIn("已经发言的人本轮不会再回应", context)
         self.assertIn("当前已投票情况：", vote_context)
         self.assertIn("2号 -> 3号", vote_context)
         self.assertIn("预言家 -> 2号", vote_context)
+
+    def test_last_speaker_is_told_no_one_will_reply_this_round(self):
+        player = Player(seat=8, role=Role.VILLAGER, camp=Camp.GOOD,
+                        is_human=False, personality=PERSONALITIES[0])
+        context = build_context_for_player(
+            player=player, day_count=1, night_count=1,
+            alive_seats=list(range(1, 9)),
+            logs=[{"type": "speech", "seat": 4, "content": "先听后置位。",
+                   "is_public": True, "day": 1}],
+            claim_summary={},
+        )
+        self.assertIn("本轮已经发言的座位：[4]", context)
+        self.assertIn("你之后尚未发言的座位：无", context)
