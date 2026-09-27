@@ -1,4 +1,21 @@
 const storageKey = (gameId) => `werewolf_seat_secrets:${gameId}`
+const deathChoiceKey = (gameId, seat) => `werewolf_death_choice:${gameId}:${seat}`
+
+export function getDeathStayChoice(gameId, seat) {
+  if (!gameId || seat == null) return false
+  try {
+    return localStorage.getItem(deathChoiceKey(gameId, seat)) === 'stay'
+  } catch (_) {
+    return false
+  }
+}
+
+export function storeDeathStayChoice(gameId, seat) {
+  if (!gameId || seat == null) return
+  try {
+    localStorage.setItem(deathChoiceKey(gameId, seat), 'stay')
+  } catch (_) {}
+}
 
 export function storeSeatSecrets(gameId, seatSecrets) {
   if (!gameId || !seatSecrets || typeof seatSecrets !== 'object') return

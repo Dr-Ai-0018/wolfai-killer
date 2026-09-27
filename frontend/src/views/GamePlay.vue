@@ -22,7 +22,7 @@ import {
 } from '@/gameSession'
 import IdentityNotes from '@/components/game/IdentityNotes.vue'
 import DeathTakeoverModal from '@/components/game/DeathTakeoverModal.vue'
-import { storeSeatSecret } from '@/gameSeatAccess'
+import { getDeathStayChoice, storeDeathStayChoice, storeSeatSecret } from '@/gameSeatAccess'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 
@@ -389,7 +389,12 @@ watch(shouldPromptDeathTakeover, (v) => {
 
 function onDeathStay() {
   deathTakeoverDismissed.value = true
+  storeDeathStayChoice(gameId.value, mySeat.value)
   showDeathTakeoverModal.value = false
+}
+
+function reopenDeathTakeover() {
+  showDeathTakeoverModal.value = true
 }
 
 async function onConfirmTakeover({ target_seat, password }) {
@@ -594,6 +599,7 @@ watch(
 onMounted(async () => {
   try {
     const initialContext = await fetchInitialPlayerContext(gameApi, gameId.value, seatFromRoute.value)
+    deathTakeoverDismissed.value = getDeathStayChoice(gameId.value, initialContext.mySeat)
     players.value = initialContext.players
     totalPlayers.value = initialContext.players.length
     mySeat.value = initialContext.mySeat
@@ -835,6 +841,10 @@ onUnmounted(() => {
         <div class="pb-rule"></div>
         <div class="pb-right">
           <span v-if="pendingAction" class="pb-timer">{{ formatCountdown(timer) }}</span>
+          <button
+            v-if="isSelfDead && deathTakeoverDismissed && !isTakeoverActive && !gameState.winner"
+            type="button" class="pb-btn" @click="reopenDeathTakeover"
+          >接 管 AI</button>
           <span v-if="isTakeoverActive" class="pb-takeover">
             接 管 中 · 座 {{ pad2(mySeat) }}
             <button type="button" class="pb-release" :disabled="takeoverBusy" @click="releaseSeat">松 手</button>
