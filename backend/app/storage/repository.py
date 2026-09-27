@@ -293,13 +293,17 @@ class SqliteGameRepository:
                     }},
                 ))
 
-            # 灌全部日志（public + private 合起来）；按出现顺序记 seq
+            # 原始日志按 audience 拆桶保存；合并入库时恢复原始发生顺序。
             logs_combined: List[Dict[str, Any]] = []
             logs_combined.extend(game_record.get("public_logs") or [])
             logs_combined.extend(game_record.get("private_logs") or [])
             if not logs_combined:
                 # 兜底：record 只带 logs（未拆 public/private）
                 logs_combined = list(game_record.get("logs") or [])
+
+            original_seq = [log.get("seq") for log in logs_combined]
+            if all(isinstance(seq, int) and not isinstance(seq, bool) for seq in original_seq) and len(set(original_seq)) == len(original_seq):
+                logs_combined.sort(key=lambda log: log["seq"])
 
             for seq, log in enumerate(logs_combined):
                 normalized_log = normalize_log_entry(log)
@@ -312,7 +316,7 @@ class SqliteGameRepository:
                     is_public=bool(normalized_log.get("is_public", True)),
                     audience=normalized_log.get("audience"),
                     meta=normalized_log.get("meta") or {},
-                    created_at=_parse_iso(normalized_log.get("timestamp")),
+                    created_at=_parse_iso(normalized_log.get("timestamp") or normalized_log.get("time")),
                 ))
 
             session.commit()

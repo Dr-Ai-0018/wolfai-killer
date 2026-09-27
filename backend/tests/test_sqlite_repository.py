@@ -443,6 +443,22 @@ class SqliteRepoAggregationTests(unittest.TestCase):
             self.assertEqual(detail["day_summary"], {"summary": "ok"})
             self.assertEqual(detail["log_counts"]["speech"], 12)
 
+    def test_record_game_restores_original_public_private_log_order(self):
+        with _RepoCtx() as repo:
+            record = _make_record("ordered", players=[_wolf(1), _good(2)])
+            record["public_logs"] = [
+                {"seq": 1, "type": "phase", "content": "入夜", "is_public": True, "time": "2026-07-04T00:00:01Z"},
+                {"seq": 3, "type": "death", "content": "天亮", "is_public": True},
+            ]
+            record["private_logs"] = [
+                {"seq": 2, "type": "wolf_action", "content": "狼刀", "is_public": False},
+            ]
+            repo.record_game(record)
+            detail = repo.get_game_detail("ordered")
+            combined = sorted(detail["public_logs"] + detail["private_logs"], key=lambda log: log["seq"])
+            self.assertEqual([log["type"] for log in combined], ["phase", "wolf_action", "death"])
+            self.assertEqual(combined[0]["timestamp"], "2026-07-04T00:00:01Z")
+
     def test_get_game_detail_missing_returns_none(self):
         with _RepoCtx() as repo:
             self.assertIsNone(repo.get_game_detail("nope"))
