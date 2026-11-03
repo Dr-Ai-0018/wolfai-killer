@@ -83,3 +83,7 @@ llm_raw_*.log
 # 文档 / 设计资源都是本地迭代物,别的仓库贡献者不需要
 docs/
 design-assets/
+
+# 本地 QA 脚本,不进 git
+backend/scripts/live_p0_3_action_qa.py
+frontend/scripts/
