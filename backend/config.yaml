@@ -1,97 +1,280 @@
-# AI Werewolf Game Configuration
-
 api:
-  base_url: "https://api.killerbest.com/v1"
-  api_key: ""  # Set via environment variable WEREWOLF_API_KEY
-  primary:
-    base_url: "https://api.killerbest.com/v1"
-    api_key_ref: WEREWOLF_API_KEY
-  fallbacks:
-    - id: secondary
-      label: Environment Secondary
-      base_url_ref: WEREWOLF_API_FALLBACK_SECONDARY_URL
-      api_key_ref: WEREWOLF_API_FALLBACK_SECONDARY_KEY
-      priority: 10
-      active: true
-  max_concurrent_requests: 4
+  api_key: ''
+  base_url: https://api.awz707.com/v1
   circuit_breaker:
+    cooldown_seconds: 30.0
+    endpoint_failure_model_threshold: 2
+    endpoint_failure_window_seconds: 15.0
     failure_threshold: 2
-    cooldown_seconds: 30
     half_open_max_probes: 1
-  retry_policy:
-    max_attempts_per_endpoint: 3
-    realtime_max_attempts_per_endpoint: 3
-    background_max_attempts_per_endpoint: 1
-    jitter_ratio: 0.2
-    backoff_seconds:
-      - 0.6
-      - 1.8
-    retryable_http:
-      - 408
-      - 425
-      - 429
-      - 500
-      - 502
-      - 503
-      - 504
   default_timeout: 60
+  fallbacks:
+  - active: true
+    api_key_ref: WEREWOLF_API_FALLBACK_SECONDARY_KEY
+    base_url: https://api.awz707.com/v1
+    id: secondary
+    label: Environment Secondary
+    priority: 10
+    updated_at: '2026-07-29T10:02:08.328850Z'
+  max_concurrent_requests: 4
   model_timeout_map:
     gpt-5.2: 90
     gpt-5.3-codex: 90
     gpt-5.4: 90
     gpt-5.4-mini: 60
-
-models:  # Configured model id pool used for random/manual AI assignment
-  - gpt-5.4-mini
-  - gpt-5.4
-  - gpt-5.3-codex
-  - gpt-5.2
-
-recovery:
-  auto_resume: true
-  auto_resume_max_age_minutes: 30
-  max_auto_resume_games: 1
-  auto_resume_phases:
-    - day
-    - night
-    - vote
-
+  primary:
+    api_key_ref: WEREWOLF_API_KEY
+    base_url: https://api.awz707.com/v1
+  retry_policy:
+    background_max_attempts_per_endpoint: 1
+    backoff_seconds:
+    - 0.6
+    - 1.8
+    jitter_ratio: 0.2
+    max_attempts_per_endpoint: 3
+    realtime_max_attempts_per_endpoint: 3
+    retryable_http:
+    - 408
+    - 425
+    - 429
+    - 500
+    - 502
+    - 503
+    - 504
+  updated_at: '2026-07-29T10:02:08.328850Z'
 game:
   default_players: 12
   default_wolves: 3
-  human_action_timeout: 120  # seconds for human player to act
-
+  human_action_timeout: 120
+llm_registry:
+  models:
+  - id: gpt-5.6
+    label: gpt-5.6
+    group: OpenAI
+    enabled: false
+    deleted: false
+    source: legacy
+    created_at: '2026-07-29T08:04:25.563627Z'
+    updated_at: '2026-09-26T09:39:22.272162Z'
+  - id: gpt-5.6-luna
+    label: gpt-5.6-luna
+    group: OpenAI
+    enabled: true
+    deleted: false
+    source: legacy
+    created_at: '2026-07-29T08:04:25.563627Z'
+    updated_at: '2026-07-29T08:04:25.563627Z'
+  - id: gpt-5.6-sol
+    label: gpt-5.6-sol
+    group: OpenAI
+    enabled: true
+    deleted: false
+    source: legacy
+    created_at: '2026-07-29T08:04:25.563627Z'
+    updated_at: '2026-07-29T08:04:25.563627Z'
+  - id: gpt-5.6-terra
+    label: gpt-5.6-terra
+    group: OpenAI
+    enabled: true
+    deleted: false
+    source: legacy
+    created_at: '2026-07-29T08:04:25.563627Z'
+    updated_at: '2026-07-29T08:04:25.563627Z'
+  - id: gpt-5.5
+    label: gpt-5.5
+    group: OpenAI
+    enabled: true
+    deleted: false
+    source: legacy
+    created_at: '2026-07-29T08:04:25.563627Z'
+    updated_at: '2026-07-29T08:04:25.563627Z'
+  - id: gpt-5.4
+    label: gpt-5.4
+    group: OpenAI
+    enabled: true
+    deleted: false
+    source: legacy
+    created_at: '2026-07-29T08:04:25.563627Z'
+    updated_at: '2026-07-29T09:52:34.224262Z'
+  - id: gpt-5.4-mini
+    label: gpt-5.4-mini
+    group: OpenAI
+    enabled: true
+    deleted: false
+    source: legacy
+    created_at: '2026-07-29T08:04:25.563627Z'
+    updated_at: '2026-07-29T08:04:25.563627Z'
+  - id: gpt-6-astra
+    label: gpt-6-astra
+    group: OpenAI
+    enabled: true
+    deleted: false
+    source: discovered:primary
+    created_at: '2026-09-26T07:42:40.915165Z'
+    updated_at: '2026-09-26T09:45:06.904654Z'
+  - id: gpt-6-luna
+    label: gpt-6-luna
+    group: OpenAI
+    enabled: true
+    deleted: false
+    source: discovered:primary
+    created_at: '2026-09-26T07:42:40.915165Z'
+    updated_at: '2026-09-26T07:42:40.915165Z'
+  - id: gpt-6-sol
+    label: gpt-6-sol
+    group: OpenAI
+    enabled: true
+    deleted: false
+    source: discovered:primary
+    created_at: '2026-09-26T07:42:40.915165Z'
+    updated_at: '2026-09-26T07:42:40.915165Z'
+  endpoint_models:
+    primary:
+    - gpt-5.6
+    - gpt-5.6-luna
+    - gpt-5.6-sol
+    - gpt-5.6-terra
+    - gpt-5.5
+    - gpt-5.4
+    - gpt-5.4-mini
+    - gpt-6-astra
+    - gpt-6-luna
+    - gpt-6-sol
+    secondary:
+    - gpt-5.6
+    - gpt-5.6-luna
+    - gpt-5.6-sol
+    - gpt-5.6-terra
+    - gpt-5.5
+    - gpt-5.4
+    - gpt-5.4-mini
+    - gpt-6-astra
+  priority_overrides: {}
+  discoveries:
+    secondary:
+      endpoint_id: secondary
+      fetched_at: '2026-09-26T09:39:56.720199Z'
+      success: true
+      category: success
+      model_ids:
+      - gpt-5.6-sol-openai-compact
+      - gpt-5.3-codex-spark
+      - gpt-5.5-openai-compact
+      - gpt-5.4
+      - gpt-5.4-mini
+      - gpt-5.4-openai-compact
+      - gpt-5.6-terra
+      - codex-auto-review
+      - gpt-5.3-codex-spark-openai-compact
+      - gpt-6-astra
+      - gpt-5.5
+      - gpt-5.4-mini-openai-compact
+      - gpt-5.6-sol
+      total: 13
+      duration_ms: 8437.0
+      new_since_previous_model_ids: []
+      missing_since_previous_model_ids: []
+      new_model_ids:
+      - codex-auto-review
+      - gpt-5.3-codex-spark
+      - gpt-5.3-codex-spark-openai-compact
+      - gpt-5.4-mini-openai-compact
+      - gpt-5.4-openai-compact
+      - gpt-5.5-openai-compact
+      - gpt-5.6-sol-openai-compact
+      existing_model_ids:
+      - gpt-5.4
+      - gpt-5.4-mini
+      - gpt-5.5
+      - gpt-5.6-sol
+      - gpt-5.6-terra
+      - gpt-6-astra
+      missing_upstream_model_ids:
+      - gpt-5.6
+      - gpt-5.6-luna
+    primary:
+      endpoint_id: primary
+      fetched_at: '2026-09-26T09:40:42.446355Z'
+      success: true
+      category: success
+      model_ids:
+      - codex-auto-review
+      - gpt-5.5
+      - gpt-5.6-sol
+      - gpt-5.6-terra
+      - gpt-6-astra
+      - gpt-6-luna
+      - gpt-6-sol
+      - gpt-image-2
+      total: 8
+      duration_ms: 8516.0
+      new_since_previous_model_ids: []
+      missing_since_previous_model_ids: []
+      new_model_ids:
+      - codex-auto-review
+      - gpt-image-2
+      existing_model_ids:
+      - gpt-5.5
+      - gpt-5.6-sol
+      - gpt-5.6-terra
+      - gpt-6-astra
+      - gpt-6-luna
+      - gpt-6-sol
+      missing_upstream_model_ids:
+      - gpt-5.4
+      - gpt-5.4-mini
+      - gpt-5.6
+      - gpt-5.6-luna
+  updated_at: '2026-09-26T09:45:06.904654Z'
+models:
+- gpt-5.6-luna
+- gpt-5.6-sol
+- gpt-5.6-terra
+- gpt-5.5
+- gpt-5.4
+- gpt-5.4-mini
+- gpt-6-astra
+- gpt-6-luna
+- gpt-6-sol
+recovery:
+  auto_resume: true
+  auto_resume_max_age_minutes: 30
+  auto_resume_phases:
+  - day
+  - night
+  - vote
+  max_auto_resume_games: 1
 rules:
+  beauty_chain_causes:
+  - vote
+  - hunter_shot
+  - wolf_king_shot
   defaults:
-    total_players: 12
-    num_wolves: 3
-    human_action_timeout: 120
     ai_action_timeout_upper: 90
+    human_action_timeout: 120
+    num_wolves: 3
+    total_players: 12
+  elder_powers_lost_causes:
+  - vote
+  - poison
+  - hunter_shot
+  - wolf_king_shot
+  - white_wolf_explode
+  - scapegoat
+  - super_saint
   first_night:
-    protect_all: true
     angel_can_win: true
+    protect_all: true
+  presets_editable: true
+  updated_at: ''
   vote:
-    tie_resolution: scapegoat_or_skip
     allow_abstain: true
     revote_max_rounds: 2
-  beauty_chain_causes:
-    - vote
-    - hunter_shot
-    - wolf_king_shot
-  wolf_king_shoot_causes:
-    - vote
-    - wolf_kill
-    - hunter_shot
-    - wolf_king_shot
-    - white_wolf_explode
-  elder_powers_lost_causes:
-    - vote
-    - poison
-    - hunter_shot
-    - wolf_king_shot
-    - white_wolf_explode
-    - scapegoat
-    - super_saint
+    tie_resolution: scapegoat_or_skip
   wolf_explode: true
-  presets_editable: true
-  updated_at: ""
+  wolf_king_shoot_causes:
+  - vote
+  - wolf_kill
+  - hunter_shot
+  - wolf_king_shot
+  - white_wolf_explode
